@@ -39,9 +39,9 @@ def skill_names(hub):
 
 
 def test_data_root(ws):
-    """Test data bytes (ADR-011), as resolved by the workspace, when present on this host."""
+    """Protect the configured location even before bytes are copied or mounted."""
     root, _ = ws.data_root
-    return root if root and os.path.isdir(root) else None
+    return root
 
 
 def repo_map(ws):
@@ -61,6 +61,7 @@ class Plan:
     def __init__(self):
         self.items = []      # (kind, path, value)
         self.notes = []
+        self.issues = []       # required inputs that sync cannot safely create or replace
 
     def file(self, path, content, protect_handwritten=False):
         self.items.append(("file", path, (content, protect_handwritten)))
@@ -71,8 +72,8 @@ class Plan:
     def prune_links(self, directory, keep):
         self.items.append(("prune", directory, set(keep)))
 
-    def claude_settings(self, path, dirs, denied, managed):
-        self.items.append(("claude", path, (dirs, denied, managed)))
+    def claude_settings(self, path, dirs, denied):
+        self.items.append(("claude", path, (dirs, denied)))
 
     def opencode(self, path, instructions, external, deny_edit):
         self.items.append(("opencode", path, (instructions, external, deny_edit)))
@@ -109,14 +110,23 @@ def build_plan(ws):
             "## Repository map (generated from platform/repos)", "",
             repo_map(ws), ""]), protect_handwritten=True)
     else:
-        plan.notes.append("platform is not cloned: root AGENTS.md and skill links not generated")
+        plan.issues.append("platform rules/skills missing: root instructions and skill links not generated")
     plan.file(os.path.join(ws.topdir, "CLAUDE.md"), SHIM)
     plan.file(os.path.join(ws.topdir, "GEMINI.md"), SHIM)
     skill_links(ws.topdir)
 
     legacy_paths = [r.abspath for r in ws.legacy_repos()]
     data_root = test_data_root(ws)
+    td = ws.get("testdata")
+    golden_paths = list(dict.fromkeys(p for p in
+                      (data_root, os.path.join(td.abspath, "golden") if td else None) if p))
+    protected = legacy_paths + [os.path.join(ws.topdir, "archive")] + golden_paths
     siblings = [r for r in ws.repos if not r.is_legacy and r.cloned]
+
+    # Root sessions need the same generated protections as repository sessions.
+    plan.claude_settings(os.path.join(ws.topdir, ".claude", "settings.local.json"),
+                         golden_paths, [f"Edit(/{p}/**)" for p in protected])
+    plan.opencode(os.path.join(ws.topdir, "opencode.json"), [], [ws.topdir], protected)
     # Per-repo files only in repos under development; `support` and `legacy` repos are
     # modified only on explicit request (engineering process §6).
     for r in [m for m in ws.repos if m.cloned and (m.is_dev or m.path == "platform")]:
@@ -125,26 +135,23 @@ def build_plan(ws):
         refs = [x for x in ws.legacy_informing([r.name]) if x.cloned]
         dirs = [x.abspath for x in refs] + [s.abspath for s in siblings if s is not r]
         # Claude Code: an Edit(path) rule covers every file-writing tool; Write(path) never matches.
-        denied = [f"Edit(/{x.abspath}/**)" for x in refs]
-        if data_root and r.name != "testdata":
-            dirs.append(data_root)
-            denied.append(f"Edit(/{data_root}/**)")
-        managed = legacy_paths + [s.abspath for s in siblings] + ([data_root] if data_root else [])
-        plan.claude_settings(os.path.join(r.abspath, ".claude", "settings.local.json"), dirs, denied, managed)
+        denied = [f"Edit(/{p}/**)" for p in protected]
+        dirs += golden_paths
+        plan.claude_settings(os.path.join(r.abspath, ".claude", "settings.local.json"), dirs, denied)
         # OpenCode: load the platform rules, allow the workspace as external directory, deny edits to
         # legacy references and golden data (its project config stops at the git root).
         hub_rules = [os.path.join(hub, "AGENTS.md")] if hub and r.path != "platform" else []
         plan.opencode(os.path.join(r.abspath, "opencode.json"), hub_rules, [ws.topdir],
-                      [x.abspath for x in ws.legacy_repos()] + ([data_root] if data_root else []))
+                      protected)
         # platform holds the canonical skills in .agents/skills: never ignore them there.
         lines = GITIGNORE_LINES if r.path != "platform" else [l for l in GITIGNORE_LINES if "/skills/" not in l]
         plan.gitignore(os.path.join(r.abspath, ".gitignore"), lines)
         if not os.path.isfile(os.path.join(r.abspath, "AGENTS.md")):
-            plan.notes.append(f"{r.path}: no AGENTS.md; see platform/templates/project/")
+            plan.issues.append(f"{r.path}: no AGENTS.md; see platform/templates/project/")
         for shim in ("CLAUDE.md", "GEMINI.md"):
             sp = os.path.join(r.abspath, shim)
             if not os.path.isfile(sp) or "@AGENTS.md" not in open(sp, encoding="utf-8").read():
-                plan.notes.append(f"{r.path}: {shim} missing or does not import @AGENTS.md")
+                plan.issues.append(f"{r.path}: {shim} missing or does not import @AGENTS.md")
         for x in ws.legacy_informing([r.name]):
             if not x.cloned:
                 plan.notes.append(f"{r.path}: legacy repo {x.path} not cloned (run `muon ws sync --legacy`)")
@@ -161,7 +168,7 @@ def _claude_record_path(path):
     return os.path.join(os.path.dirname(path), CLAUDE_RECORD)
 
 
-def _claude_merge(path, dirs, denied, managed):
+def _claude_merge(path, dirs, denied):
     data = {}
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as f:
@@ -175,12 +182,11 @@ def _claude_merge(path, dirs, denied, managed):
         with open(rec, encoding="utf-8") as f:
             previous = set(json.load(f).get("entries", []))
 
-    def is_managed(entry):
-        # Entries muon wrote before (even for a workspace that has since moved) or for current paths.
-        return entry in previous or any(m and m in entry for m in managed)
-
-    perms["additionalDirectories"] = [d for d in perms.get("additionalDirectories", []) if not is_managed(d)] + dirs
-    perms["deny"] = [d for d in perms.get("deny", []) if not is_managed(d)] + denied
+    # A path occurring in a user's rule is not evidence that muon owns that rule.
+    perms["additionalDirectories"] = list(dict.fromkeys(
+        [d for d in perms.get("additionalDirectories", []) if d not in previous] + dirs))
+    perms["deny"] = list(dict.fromkeys(
+        [d for d in perms.get("deny", []) if d not in previous] + denied))
     for k in ("additionalDirectories", "deny"):
         if not perms[k]:
             del perms[k]
@@ -265,7 +271,21 @@ def run(plan, check=False, force=False, log=print):
             instructions, external, deny_edit = value
             marker = os.path.join(os.path.dirname(path), OPENCODE_MARKER)
             if os.path.isfile(path) and not os.path.isfile(marker):
-                log(f"  note: {path} is hand-written; OpenCode adapter not applied")
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        custom = json.load(f)
+                    perms = custom.get("permission", {})
+                    present = (all(p in custom.get("instructions", []) for p in instructions)
+                               and all(perms.get("external_directory", {}).get(f"{p}/**") == "allow" for p in external)
+                               and all(perms.get("edit", {}).get(f"{p}/**") == "deny" for p in deny_edit))
+                except (ValueError, AttributeError, TypeError):
+                    present = False
+                if not present:
+                    issue = f"UNVERIFIED {path}: custom OpenCode config lacks required adapter entries; merge them manually"
+                    stale.append(issue)
+                    log(f"  {issue} (file preserved)")
+                else:
+                    log(f"  note: {path}: custom OpenCode config contains required adapter entries (file preserved)")
                 continue
             new = json.dumps({
                 "$schema": "https://opencode.ai/config.json",
@@ -300,6 +320,9 @@ def run(plan, check=False, force=False, log=print):
         log(f"  note: {n}")
         if n.startswith("STALE"):
             stale.append(n)
+    for issue in plan.issues:
+        stale.append(issue)
+        log(f"  INCOMPLETE {issue}")
     return stale
 
 

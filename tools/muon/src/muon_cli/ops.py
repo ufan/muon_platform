@@ -120,20 +120,27 @@ def format_status(rows):
 def verify(repos, log=print):
     results = []
     for r in repos:
+        if not r.cloned:
+            results.append((r.path, "MISSING"))
+            log(f"=== {r.path}: checkout missing at {r.abspath}")
+            continue
         cmd = r.meta.get("verify")
         if not cmd:
-            results.append((r.path, "no-verify"))
+            results.append((r.path, "NO-VERIFY"))
+            log(f"=== {r.path}: no repository-owned verify command configured")
             continue
-        if not r.cloned:
-            results.append((r.path, "missing"))
-            continue
+        branch = git(r.abspath, "branch", "--show-current") or "detached"
+        head = git(r.abspath, "rev-parse", "--short", "HEAD") or "unknown"
+        dirty = ", dirty" if git(r.abspath, "status", "--porcelain") else ""
+        log(f"=== checkout {r.abspath} ({branch} @ {head}{dirty})")
         log(f"=== verify {r.path}: {cmd}")
+        sys.stdout.flush()
         rc = subprocess.run(cmd, shell=True, cwd=r.abspath).returncode
         results.append((r.path, "PASS" if rc == 0 else f"FAIL({rc})"))
     log("=== summary")
     for path, status in results:
         log(f"  {status:10} {path}")
-    return not any(s.startswith("FAIL") for _, s in results)
+    return bool(results) and all(s == "PASS" for _, s in results)
 
 
 # ---------------------------------------------------------------- branch
@@ -179,7 +186,7 @@ def launcher_info():
 
 def min_launcher(ws):
     try:
-        text = open(os.path.join(ws.topdir, "platform", "tools", "muon", "pyproject.toml"), encoding="utf-8").read()
+        text = open(os.path.join(ws.platform_dir, "tools", "muon", "pyproject.toml"), encoding="utf-8").read()
     except OSError:
         return None
     m = re.search(r'^min-launcher\s*=\s*"([^"]+)"', text, re.M)
@@ -188,7 +195,7 @@ def min_launcher(ws):
 
 def which(ws, impl_dir):
     lv, lp = launcher_info()
-    plat = os.path.join(ws.topdir, "platform")
+    plat = ws.platform_dir
     rev = git(plat, "rev-parse", "--short", "HEAD") or "?"
     dirty = "dirty" if git(plat, "status", "--porcelain") else "clean"
     root, source = ws.data_root
@@ -220,7 +227,7 @@ def doctor(ws, log=print):
 
     log(f"workspace: {ws.topdir}")
     impl = os.path.dirname(os.path.abspath(__file__))
-    own = os.path.join(ws.topdir, "platform", "tools", "muon")
+    own = os.path.join(ws.platform_dir, "tools", "muon")
     check(os.path.commonpath([impl, own]) == own, f"implementation is this workspace's ({impl})",
           "run muon through the launcher (muon-workspace), not an installed copy")
     lv, _ = launcher_info()
@@ -242,7 +249,9 @@ def doctor(ws, log=print):
             continue
         check(r.cloned, f"{r.path} cloned", "muon ws sync")
     stale = agents.run(agents.build_plan(ws), check=True, log=lambda *_: None)
-    check(not stale, "agent files up to date", "muon agents sync")
+    check(not stale, "agent configuration files complete and synchronized", "muon agents sync --check")
+    for issue in stale:
+        log(f"       {issue}")
     root, source = ws.data_root
     check(bool(root) and os.path.isdir(root), f"golden test data root: {root or '-'} ({source})",
           "copy golden bytes, or set data_root in .muon/workspace.yml (developer guide §1)")

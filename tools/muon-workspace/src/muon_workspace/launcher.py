@@ -35,7 +35,7 @@ Inside a workspace every command runs that workspace's own muon (platform/tools/
 """
 
 
-def find_topdir(start):
+def _find_above(start):
     d = os.path.abspath(start)
     while True:
         if os.path.isfile(os.path.join(d, MARKER)):
@@ -44,6 +44,36 @@ def find_topdir(start):
         if parent == d:
             return None
         d = parent
+
+
+def _common_dir(path):
+    result = subprocess.run(["git", "-C", path, "rev-parse", "--git-common-dir"],
+                            capture_output=True, text=True)
+    return os.path.realpath(os.path.join(path, result.stdout.strip())) if result.returncode == 0 else None
+
+
+def _worktree_info(start):
+    result = subprocess.run(["git", "-C", start, "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True)
+    if result.returncode:
+        return None
+    root = result.stdout.strip()
+    gitfile = os.path.join(root, ".git")
+    if not os.path.isfile(gitfile):
+        return None
+    common = _common_dir(root)
+    with open(gitfile, encoding="utf-8") as f:
+        target = f.read().strip()
+    if (common and target.startswith("gitdir: ")
+            and os.path.realpath(os.path.join(root, target[len("gitdir: "):])) != common):
+        return root, common
+    return None
+
+
+def find_topdir(start):
+    worktree = _worktree_info(start)
+    source = _find_above(worktree[1]) if worktree else None
+    return source or _find_above(start)
 
 
 def _version_tuple(v):
@@ -69,6 +99,9 @@ def impl_command(project, argv):
 
 def delegate(ws, argv, run=subprocess.call):
     project = os.path.join(ws, IMPL_DIR)
+    worktree = _worktree_info(os.getcwd())
+    if worktree and worktree[1] == _common_dir(os.path.join(ws, "platform")):
+        project = os.path.join(worktree[0], "tools", "muon")
     if not os.path.isfile(os.path.join(project, "pyproject.toml")):
         print(f"error: {ws} has no {IMPL_DIR} (is platform cloned?)", file=sys.stderr)
         return 2
