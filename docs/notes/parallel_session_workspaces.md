@@ -47,12 +47,18 @@ tasks. A conversation ending does not release or delete its worktrees.
 | Work | Proposed arrangement |
 |---|---|
 | Discussion and inspection without writes | Existing checkout can be used read-only; no worktree or session-file creation required |
+| Small, bounded and coordinated edits, such as an additive design note | Existing checkout can be used on its unchanged branch when files do not overlap and staging/committing is coordinated |
 | Single-repository implementation | Fresh Git worktree and unique attempt branch, or an explicitly assigned dedicated checkout |
 | Cross-repository implementation | One session directory containing dedicated worktrees/checkouts for every writable repository |
 | Review that generates build/test outputs | Dedicated review checkout, normally pinned to the submitted commit |
 | Changes to shared Git administration | Separate clone when worktree-level isolation is insufficient |
 
-Different concurrent writing sessions never share a worktree. Use the same branch name across
+Owner clarification for the design: a dedicated worktree is not mandatory for every write. Scope
+reduces file-conflict risk but does not establish ownership or remove the shared branch/index risk.
+Independent concurrent implementation, uncertain ownership or overlapping writes should use isolation;
+a small coordinated edit must not switch another session's checkout to a new branch.
+
+Independent concurrent writing sessions do not share a worktree. Use the same branch name across
 repositories within an attempt, but distinct attempt branches between concurrent writers. Existing
 worktree discovery is not permission to reuse it. A later session resumes an existing attempt only
 after an explicit handoff establishes that its previous writer has stopped. Otherwise create a new
@@ -70,8 +76,10 @@ Session startup establishes the boundary; it need not allocate a worktree immedi
 
 1. Infer the authorized scope from the request. Discussion/review alone does not authorize fixes.
 2. Before the first edit, in-place branch change, build or other command producing mutable task
-   outputs, establish the assigned isolated workspace. Do not switch the source checkout to create
-   the task branch. Worktree registration in shared Git metadata is an intentional preparation step.
+   outputs, establish the assigned workspace: an isolated worktree for independent implementation,
+   or the explicitly coordinated existing-checkout arrangement in section 2. Do not switch the source
+   checkout to create the task branch. Worktree registration in shared Git metadata is an intentional
+   preparation step.
 3. Report the selected paths, branches and committed baselines. Do not stash, move or silently copy
    another session's uncommitted changes. If the task depends on them, coordinate with their owner.
 4. Bind subsequent file tools, shell commands, builds, verification and commits to those paths.
@@ -196,7 +204,23 @@ this proposal introduces neither reviewer delegation nor autonomous integration.
 
 Use harmless tasks; record commands, selected paths/revisions, observations and failures.
 
+### Host clients and owner authorization
+
+On 2026-10-27 the owner reported that **Codex, Claude Code, agy CLI and OpenCode** are available
+on this host and explicitly authorized their use for pilot testing the parallel-session
+implementation. A future pilot session may select and use these existing clients without requesting
+that authorization again. Record the actual executable versions and capabilities when the pilot runs;
+host availability is owner-reported here, not a successful integration test.
+
+This authorization is distinct from approval of the eventual design. Existing scope, immutable-data
+protections and owner approval gates continue to apply. No client pilot was launched while adding
+this record.
+
+### Acceptance checks
+
 - A discussion-only session creates no workspace and changes no source branch/files.
+- A small coordinated documentation edit can use an existing checkout without switching its branch
+  or mixing staged changes with another writer; a fresh worktree is not required merely because it writes.
 - Two writers edit/build/verify/commit independently; original checkout branch, HEAD, index and
   files stay unchanged apart from deliberate Git worktree registration metadata.
 - Verification uses each assigned checkout and its current repository-owned command. Missing
