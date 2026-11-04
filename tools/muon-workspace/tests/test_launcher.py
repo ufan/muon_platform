@@ -1,6 +1,7 @@
 """Tests for the muon launcher (developer guide §1): it finds the workspace and runs that workspace's muon."""
 
 import pytest
+import subprocess
 
 from muon_workspace import launcher
 
@@ -86,3 +87,46 @@ def test_old_launcher_warns_but_still_delegates(tmp_path, monkeypatch, capsys):
     run = Recorder()
     assert launcher.main(["status"], run=run) == 0
     assert "wants muon launcher >= 99.0" in capsys.readouterr().err and run.calls
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
+
+
+def commit_repo(path):
+    git(path, "init", "-q", "-b", "main")
+    git(path, "add", ".")
+    git(path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture")
+
+
+@pytest.mark.parametrize("location", ["inside", "outside", "other-workspace"])
+def test_launcher_discovers_the_source_workspace_of_component_worktrees(tmp_path, monkeypatch, location):
+    ws = make_ws(tmp_path / "source")
+    core = ws / "core"
+    core.mkdir()
+    (core / "tracked").touch()
+    commit_repo(core)
+    parent = ws if location == "inside" else tmp_path
+    if location == "other-workspace":
+        parent = make_ws(tmp_path / "other")
+    worker = parent / "worker with spaces"
+    git(core, "worktree", "add", "-b", "worker", str(worker))
+    monkeypatch.chdir(worker)
+    run = Recorder()
+    assert launcher.main(["verify", "core"], run=run) == 0
+    cmd, env = run.calls[0]
+    assert env["MUON_WORKSPACE"] == str(ws)
+    assert cmd[5] == str(ws / "platform" / "tools" / "muon")
+
+
+def test_launcher_uses_the_platform_worktrees_own_implementation(tmp_path, monkeypatch):
+    ws = make_ws(tmp_path / "source")
+    commit_repo(ws / "platform")
+    worker = tmp_path / "platform-worker"
+    git(ws / "platform", "worktree", "add", "-b", "worker", str(worker))
+    monkeypatch.chdir(worker)
+    run = Recorder()
+    assert launcher.main(["verify", "platform"], run=run) == 0
+    cmd, env = run.calls[0]
+    assert env["MUON_WORKSPACE"] == str(ws)
+    assert cmd[5] == str(worker / "tools" / "muon")

@@ -131,6 +131,7 @@ def main(argv=None):
             return cmd_init(args)
         ws = Workspace()
         if args.cmd == "ws":
+            ws.require_isolated()
             return 0 if ops.sync(ws, update=args.update, with_legacy=args.legacy) else 1
         if args.cmd == "status":
             print(ops.format_status([ops.repo_status(r) for r in ws.select(args.repos, include_legacy=True)]))
@@ -138,7 +139,9 @@ def main(argv=None):
         if args.cmd == "verify":
             return 0 if ops.verify(ws.select(args.repos)) else 1
         if args.cmd == "branch":
-            ops.branch(ws.select(args.repos), args.name)
+            repos = ws.select(args.repos)
+            ws.require_isolated(repos)
+            ops.branch(repos, args.name)
             return 0
         if args.cmd == "freeze":
             text = ops.freeze(ws, ws.select(include_legacy=args.legacy))
@@ -163,9 +166,12 @@ def main(argv=None):
                 for k, v in agents.ADAPTERS.items():
                     print(f"  {k:12} {v}")
                 return 0
+            if not args.check:
+                ws.require_isolated()
             stale = agents.run(agents.build_plan(ws), check=args.check, force=args.force)
             if args.check and stale:
-                print("stale:\n  " + "\n  ".join(stale) + "\n(run `muon agents sync`)")
+                print("agent configuration needs attention:\n  " + "\n  ".join(stale)
+                      + "\n(run `muon agents sync`; missing rules and custom configurations need manual changes)")
                 return 1
             if not stale or args.check:
                 print("agent files are up to date")

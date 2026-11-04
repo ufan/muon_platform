@@ -82,6 +82,26 @@ only iteration work updates that iteration's pending actions. Pushing needs the 
 Commands: `muon status`, `muon verify [repo…]`, `muon branch <name> <repo…>`,
 `muon ws sync [--update]`, `muon freeze`, `muon doctor`, `muon testdata …`.
 
+**Verification belongs to each repository.** Its `.muon/repo.yml` supplies a plain shell command;
+the repository chooses the checks appropriate to its domain and current stage, and improves them as
+implementation and evidence develop. `muon` runs that command unchanged from the selected checkout.
+It prints the checkout path, branch, commit and dirty state, command and outcome. Exit zero means
+the configured commands ran and succeeded, not that every requirement or hardware path was validated.
+Missing repositories (`MISSING`) and absent commands (`NO-VERIFY`) make the result incomplete and
+return nonzero. Report the gap; do not add a placeholder passing command to hide it. Repositories and
+task handoffs describe the current coverage and unperformed checks. A lightweight check can be valid
+at an early stage; no fixed workspace-wide test suite or permanent verification implementation is required.
+
+**Component worktrees.** From a registered repository's linked Git worktree, `muon` selects that
+checkout and reads its own `.muon/repo.yml`; the other repositories stay at their workspace locations.
+Use explicit repository names for verification and status. Workspace-wide mutations (`ws sync`,
+`agents sync`) and branch changes in other repositories are refused from a component worktree:
+use a complete isolated workspace for those operations and for concurrent changes spanning repositories.
+Launcher 0.2.0 discovers worktrees outside the workspace and uses a platform worktree's own
+implementation. Until that launcher is released and installed, component worktrees can select their
+source workspace with `muon -C <workspace> …`; for a platform worktree, run its launcher directly:
+`uv run --project <platform-worktree>/tools/muon-workspace python -m muon_workspace …`.
+
 `muon ws sync --update` only fast-forwards repositories that are clean and on their pinned branch.
 It never rewrites your work.
 
@@ -148,6 +168,12 @@ repository to `platform/repos/workspace.repos`, and give it `.muon/repo.yml` and
   repository's `AGENTS.md` starts with a read-first block because Codex and Antigravity (agy) do not
   load `platform/AGENTS.md` from outside the git root; agy also needs `read_file(<workspace>)` and
   `command(muon status)` in its host settings (`muon doctor` checks the first).
+- **Adapter checks:** generated Claude and OpenCode settings cover both workspace-root and development
+  repository sessions, including configured golden-data paths before they exist. Synchronization
+  preserves user-written Claude rules and custom OpenCode files. `muon agents sync --check` reports
+  missing repository instructions/shims and custom OpenCode configurations missing required entries;
+  merge those entries manually. `muon doctor` includes the details. These checks inspect configuration
+  files; client behavior and host permissions still need the fresh-session check below.
 - **Keep the rules lean.** `muon doctor` checks the size limits. Put details in skills or docs.
 - **One fact, one home.** Decisions go in an ADR or the document they change, or in `governance/decision_log.md` if they pass its log test (product entries land in their home, engineering process §4) (folded entries move to `governance/decision_log/<year>.md`); behaviour specs and changes in each component repository's `openspec/`, iteration plans in their task records, pending iteration actions in `tasks.md` `## Next`, and worker results in their assigned handoff (see the work scope protocol).
   Tool memories are caches only.

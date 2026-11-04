@@ -12,6 +12,7 @@ Metadata of a repository is its optional `muon:` block in the `.repos` entry, ov
 """
 
 import os
+import subprocess
 from dataclasses import dataclass, field
 
 import yaml
@@ -61,11 +62,32 @@ class Repo:
         return os.path.exists(os.path.join(self.abspath, ".git"))
 
 
-def find_topdir(start=None):
-    env = os.environ.get("MUON_WORKSPACE")
-    if env:
-        return os.path.abspath(env)
-    d = os.path.abspath(start or os.getcwd())
+def git_common_dir(path):
+    result = subprocess.run(["git", "-C", path, "rev-parse", "--git-common-dir"],
+                            capture_output=True, text=True)
+    if result.returncode:
+        return None
+    return os.path.realpath(os.path.join(path, result.stdout.strip()))
+
+
+def checkout_root(start):
+    result = subprocess.run(["git", "-C", start, "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def is_linked_checkout(path, common):
+    gitfile = os.path.join(path, ".git") if path else ""
+    if not os.path.isfile(gitfile) or not common:
+        return False
+    with open(gitfile, encoding="utf-8") as f:
+        target = f.read().strip()
+    return (target.startswith("gitdir: ")
+            and os.path.realpath(os.path.join(path, target[len("gitdir: "):])) != common)
+
+
+def _find_above(start):
+    d = os.path.abspath(start)
     while True:
         if os.path.isfile(os.path.join(d, REPOS_FILES[0])):
             return d
@@ -73,6 +95,20 @@ def find_topdir(start=None):
         if parent == d:
             return None
         d = parent
+
+
+def find_topdir(start=None):
+    env = os.environ.get("MUON_WORKSPACE")
+    if env:
+        return os.path.abspath(env)
+    start = os.path.abspath(start or os.getcwd())
+    checkout = checkout_root(start)
+    common = git_common_dir(checkout) if checkout else None
+    if is_linked_checkout(checkout, common):
+        source = _find_above(common) if common else None
+        if source:
+            return source
+    return _find_above(start)
 
 
 def load_repos_file(path):
@@ -92,6 +128,12 @@ class Workspace:
             raise WorkspaceError("not inside a muon workspace (no platform/repos/workspace.repos above "
                                  "this directory); create one with `muon ws init <dir>`")
         self.repos = []
+        self.worktree = None
+        self.checkout = checkout_root(self.start)
+        self.common_dir = git_common_dir(self.checkout) if self.checkout else None
+        self.platform_dir = os.path.join(self.topdir, HUB)
+        if self.common_dir and self.common_dir == git_common_dir(self.platform_dir):
+            self.platform_dir = self.checkout
         self.config = {}
         cf = os.path.join(self.topdir, CONFIG_FILE)
         if os.path.isfile(cf):
@@ -102,7 +144,8 @@ class Workspace:
     def _load(self):
         by_path = {}
         for rel in REPOS_FILES:
-            f = os.path.join(self.topdir, rel)
+            f = (os.path.join(self.platform_dir, rel[len(HUB) + 1:])
+                 if rel.startswith(HUB + "/") else os.path.join(self.topdir, rel))
             if not os.path.isfile(f):
                 continue
             for path, entry in load_repos_file(f).items():
@@ -115,11 +158,25 @@ class Workspace:
                 by_path[path] = r
         for r in by_path.values():
             r.abspath = os.path.normpath(os.path.join(self.topdir, r.path))
+            if self.common_dir and self.common_dir == git_common_dir(r.abspath):
+                if os.path.realpath(r.abspath) != os.path.realpath(self.checkout):
+                    r.abspath = self.checkout
+                    self.worktree = r
             mf = os.path.join(r.abspath, META_FILE)
             if os.path.isfile(mf):
                 with open(mf, encoding="utf-8") as fh:
                     r.meta = {**r.meta, **(yaml.safe_load(fh) or {})}
         self.repos = list(by_path.values())
+        if (is_linked_checkout(self.checkout, self.common_dir)
+                and not any(os.path.realpath(r.abspath) == os.path.realpath(self.checkout) for r in self.repos)):
+            raise WorkspaceError("current Git worktree is not a repository in the selected workspace; "
+                                 "select its source workspace with muon -C <workspace>")
+
+    def require_isolated(self, repos=None):
+        """A component worktree isolates that repo, not shared workspace maintenance."""
+        if self.worktree and (repos is None or any(r is not self.worktree for r in repos)):
+            raise WorkspaceError("this component worktree does not isolate the other workspace repositories; "
+                                 "use a complete isolated workspace for workspace-wide mutations")
 
     @property
     def data_root(self):

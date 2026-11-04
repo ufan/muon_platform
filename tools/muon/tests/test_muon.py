@@ -53,6 +53,7 @@ def remotes(tmp_path):
         "legacy/old": {"type": "git", "url": old, "version": "deploy", "muon": {"maturity": "legacy", "informs": ["core"]}}}}
     platform = make_remote(tmp_path, "platform", {
         "AGENTS.md": "# platform rules\n",
+        "CLAUDE.md": "@AGENTS.md\n", "GEMINI.md": "@AGENTS.md\n",
         "repos/workspace.repos": yaml.safe_dump(repos),
         "repos/legacy.repos": yaml.safe_dump(leg),
         ".agents/skills/muon-demo/SKILL.md": "---\nname: muon-demo\n---\n"})
@@ -265,3 +266,158 @@ def test_workspace_config_sets_data_root_for_testdata(remotes, monkeypatch, caps
     assert cli.main(["which"]) == 0
     out = capsys.readouterr().out
     assert "launcher        none" in out and str(shared) in out
+
+
+@pytest.mark.parametrize("state", ["missing", "no-command"])
+def test_verify_requires_a_present_repo_and_its_own_command(tmp_path, state):
+    from muon_cli import ops
+    from muon_cli.workspace import Repo
+    repo = Repo(path="component", abspath=str(tmp_path / "component"), meta={"verify": "true"})
+    if state == "no-command":
+        (tmp_path / "component" / ".git").mkdir(parents=True)
+        repo.meta = {}
+    logs = []
+    assert not ops.verify([repo], log=logs.append)
+    assert any(("MISSING" if state == "missing" else "NO-VERIFY") in line for line in logs)
+    assert not ops.verify([], log=lambda *_: None)
+
+
+def test_verify_uses_the_repos_evolving_command(remotes, monkeypatch, capsys):
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    monkeypatch.chdir(top / "core")
+    metadata = top / "core" / ".muon" / "repo.yml"
+    metadata.write_text('maturity: active\nverify: "false"\n')
+    assert cli.main(["verify", "core"]) == 1
+    metadata.write_text('maturity: active\nverify: "test -f AGENTS.md"\n')
+    assert cli.main(["verify", "core"]) == 0
+    out = capsys.readouterr().out
+    assert f"checkout {top / 'core'}" in out and "main @ " in out
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_component_worktree_uses_its_own_metadata_and_verification(remotes, monkeypatch, capsys, outside):
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    worker = (tmp_path if outside else top) / "worker with spaces"
+    git("worktree", "add", "-b", "worker", str(worker), cwd=top / "core")
+    (worker / ".muon" / "repo.yml").write_text('maturity: active\nverify: "test -f worker-only"\n')
+    (worker / "worker-only").touch()
+    monkeypatch.chdir(worker)
+    ws = Workspace()
+    assert ws.topdir == str(top) and ws.get("core").abspath == str(worker)
+    assert cli.main(["verify", "core"]) == 0
+    out = capsys.readouterr().out
+    assert f"checkout {worker} (worker @ " in out and "test -f worker-only" in out
+    (worker / "worker-only").unlink()
+    assert cli.main(["verify", "core"]) == 1
+    assert cli.main(["agents", "sync"]) == 2
+    assert cli.main(["ws", "sync"]) == 2
+    assert cli.main(["branch", "unexpected", "platform"]) == 2
+    assert cli.main(["branch", "worker-next", "core"]) == 0
+    assert "complete isolated workspace" in capsys.readouterr().err
+
+
+def test_platform_worktree_loads_its_own_workspace_definition(remotes, monkeypatch):
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    worker = tmp_path / "platform-worker"
+    git("worktree", "add", "-b", "worker", str(worker), cwd=top / "platform")
+    manifest = worker / "repos" / "workspace.repos"
+    data = yaml.safe_load(manifest.read_text())
+    data["repositories"]["core"]["muon"]["worker-marker"] = "worker manifest"
+    manifest.write_text(yaml.safe_dump(data))
+    monkeypatch.chdir(worker)
+    ws = Workspace()
+    assert ws.hub.abspath == str(worker)
+    assert ws.get("core").meta["worker-marker"] == "worker manifest"
+
+
+def test_worktree_rejects_an_unrelated_explicit_workspace(remotes, monkeypatch):
+    from muon_cli.workspace import WorkspaceError
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    worker = tmp_path / "worker"
+    git("worktree", "add", "-b", "worker", str(worker), cwd=top / "core")
+    unrelated = tmp_path / "unrelated"
+    (unrelated / "platform" / "repos").mkdir(parents=True)
+    (unrelated / "platform" / "repos" / "workspace.repos").write_text("repositories: {}\n")
+    monkeypatch.setenv("MUON_WORKSPACE", str(unrelated))
+    with pytest.raises(WorkspaceError, match="not a repository in the selected workspace"):
+        Workspace(start=str(worker))
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_agent_sync_preserves_user_claude_rules_mentioning_managed_paths(remotes, monkeypatch, recorded):
+    import json
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    settings = top / "core" / ".claude" / "settings.local.json"
+    data = json.loads(settings.read_text())
+    rule = f"Edit(/{top}/platform/docs/**)"
+    directory = str(top / "platform" / "private")
+    data["permissions"]["deny"].append(rule)
+    data["permissions"]["additionalDirectories"].append(directory)
+    settings.write_text(json.dumps(data))
+    if not recorded:
+        (settings.parent / ".muon-adapter.json").unlink()
+    monkeypatch.chdir(top)
+    assert cli.main(["agents", "sync"]) == 0
+    updated = json.loads(settings.read_text())["permissions"]
+    assert rule in updated["deny"] and directory in updated["additionalDirectories"]
+    assert cli.main(["agents", "sync", "--check"]) == 0
+
+
+def test_root_and_repo_adapters_protect_absent_and_default_golden_paths(remotes, monkeypatch):
+    import json
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    shared = tmp_path / "not-mounted"
+    (top / ".muon").mkdir(exist_ok=True)
+    (top / ".muon" / "workspace.yml").write_text(yaml.safe_dump({"data_root": str(shared)}))
+    with open(top / "platform" / "repos" / "workspace.repos", "a") as f:
+        f.write("  testdata: {muon: {maturity: support}}\n")
+    monkeypatch.chdir(top)
+    assert cli.main(["agents", "sync"]) == 0
+    for base in (top, top / "platform", top / "core"):
+        claude = json.loads((base / ".claude" / "settings.local.json").read_text())["permissions"]["deny"]
+        opencode = json.loads((base / "opencode.json").read_text())["permission"]["edit"]
+        for path in (shared, top / "testdata" / "golden", top / "archive", top / "legacy" / "old"):
+            assert f"Edit(/{path}/**)" in claude and opencode[f"{path}/**"] == "deny"
+    assert not shared.exists()
+    assert cli.main(["agents", "sync", "--check"]) == 0
+
+
+@pytest.mark.parametrize("filename", ["AGENTS.md", "CLAUDE.md", "GEMINI.md"])
+def test_agent_check_reports_missing_required_inputs(remotes, monkeypatch, capsys, filename):
+    from muon_cli import ops
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    (top / "core" / filename).unlink()
+    monkeypatch.chdir(top)
+    assert cli.main(["agents", "sync", "--check"]) == 1
+    assert filename in capsys.readouterr().out
+    logs = []
+    ops.doctor(Workspace(), log=logs.append)
+    assert any(filename in line for line in logs)
+    assert any("[!!] agent configuration" in line for line in logs)
+
+
+def test_agent_check_validates_custom_opencode_entries_without_replacing_them(remotes, monkeypatch, capsys):
+    import json
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    cfg = top / "core" / "opencode.json"
+    generated = cfg.read_text()
+    (top / "core" / ".muon" / "opencode.generated").unlink()
+    monkeypatch.chdir(top)
+    for custom in ("{}", "not valid json"):
+        cfg.write_text(custom)
+        assert cli.main(["agents", "sync", "--check"]) == 1
+        assert "UNVERIFIED" in capsys.readouterr().out
+        assert cfg.read_text() == custom
+    data = json.loads(generated)
+    data["model"] = "custom-model"
+    cfg.write_text(json.dumps(data))
+    assert cli.main(["agents", "sync", "--check"]) == 0
+    assert json.loads(cfg.read_text())["model"] == "custom-model"

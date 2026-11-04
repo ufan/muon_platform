@@ -48,6 +48,7 @@ guides live in [`governance/`](../governance/README.md).
 | [instrument.md](notes/instrument.md) | proposed | Instrument layer: orchestration, operating states and policies, operator CLI, external API. |
 | [instrument_management_bus.md](notes/instrument_management_bus.md) | proposed | Future custom slow-control protocol (COBS/protobuf RPC); not decided, see ADR-014. |
 | [agent_coordination_options.md](notes/agent_coordination_options.md) | reference | Agent-coordination tool research (2026-10-24). |
+| [parallel_session_workspaces.md](notes/parallel_session_workspaces.md) | proposed | Isolation before writing, attempt ownership, lifecycle/cleanup, resource caveats and existing-tool integration for concurrent sessions. |
 
 Outside `docs/`, the platform repository holds the workspace machinery: `repos/` (the repositories, in vcs2l
 format), `tools/muon/` (the `muon` CLI), `AGENTS.md` (rules for all AI tools), `iterations/` (system-level
