@@ -28,7 +28,7 @@ stream and the control/status API) are the inputs of every later domain.
 
 **Rewrite from spec** (decided 2026-10). Legacy code is a behaviour reference only:
 
-- `jw-1404/usb_app2` (`daemon-dev` = lab hardware, `deploy` = field). This is the primary prototype reference.
+- `jw-1404/usb_app2` (`daemon-dev` = lab hardware/firmware, `deploy-*` = field hardware/firmware; they differ in threshold extraction — absolute vs pedestal-subtracted relative — and in `deploy-*`'s per-file quasi-online pipeline and track publishing, while the recorded raw data format is identical). This is the primary prototype reference.
 - `legacy/muon400_process/src/fx3` (gitee `chinamyworld/fx3`, branch `hotfix`). This is the older FX3 readout.
 
 Hardware source of truth: `core/daq/ref/fx3/gen1/`. DAQ's own phase plan and order are in
@@ -41,9 +41,9 @@ In scope:
 - as-is spec of the prototype's command sequencing, configuration, acquisition lifecycle and recovery;
 - golden data: recorded raw captures from `jw-muon-150test` with known run conditions;
 - the provisional cross-project contracts that DAQ produces:
-  - raw-capture format and run/segment metadata (`contracts/persistence/`, `contracts/pipeline/`);
-  - service API (`contracts/api/`);
-  - device state machine as a table (`contracts/fsm/daq_device.yaml`);
+  - raw-capture format and run/segment metadata (`core/contracts/science/persistence/`, `core/contracts/science/pipeline/`);
+  - service API (`core/contracts/science/api/`);
+  - device state machine as a table (`core/contracts/science/fsm/daq_device.yaml`);
 - DAQ implementation following `daq/doc/implementation-priorities.md`.
 
 Out of scope: preprocess rewrite (iteration 2), online event building beyond what `daq:FR-012` needs as a consumer interface.
@@ -69,7 +69,7 @@ Converted 2026-10-27 from the former "Decisions needed" list. Approved requests 
 | DAQ-11 | show | raw capture | D15 data loss | never drop raw data (already in requirements) | `as-is.md` §5 D15 | silent data loss | now | raw capture baseline change (core) | approved — owner, human, 2026-10-27, authority: owner |
 | DAQ-12 | show | raw capture | D16 frame alignment of files | the capture format must not rely on files starting on frame boundaries | `as-is.md` §5 D16 | replay breaks on split frames | now | raw capture baseline change (core) | approved — owner, human, 2026-10-27, authority: owner |
 
-The hardware and firmware questions D1–D4 and D9–D14 are `blocked: external` (task 9).
+The hardware and firmware questions D1–D4, D9–D12 and D14 are `blocked: external` (task 9; D13 was resolved by the owner on 2026-11-12).
 
 ## Delegation
 

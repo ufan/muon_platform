@@ -1,17 +1,24 @@
 # As-is specification: legacy DAQ (task 2)
 
-Status: provisional (2026-10-23; disputed facts are decision requests DAQ-7 … DAQ-12, external questions task 9). Iteration step 1 (engineering process §1). Legacy code is reference only.
+Status: done (2026-11-12; citations verified; DAQ-7 … DAQ-12 approved; D13 resolved by owner; external questions D1–D4, D9–D12, D14 tracked in task 9). Iteration step 1 (engineering process §1). Legacy code is reference only.
 
 **Sources examined (read-only, locked):**
 
 | Reference | Revision | What it is |
 |---|---|---|
-| `legacy/usb_app2`, branch `daemon-dev` | `3a00ac2` (2025-12-19) | PyQt5 operator GUI that controls the FX3/DCM and writes raw captures. Lab-hardware version. |
-| `legacy/usb_app2`, branch `deploy` | `f9ba4e0` (2026-03-03) | Field version: different defaults; runs the legacy chain after every file. `deploy-device-2` is identical; `deploy-device-3` (`5659534`) changes only the device id. |
+| `legacy/usb_app2`, branch `daemon-dev` | `3a00ac2` (2025-12-19) | PyQt5 operator GUI that controls the FX3/DCM and writes raw captures. Lab-hardware version (matches lab firmware: extracts and configures absolute thresholds). |
+| `legacy/usb_app2`, branch `deploy` | `f9ba4e0` (2026-03-03) | Field version (matches field firmware: extracts and configures pedestal-subtracted relative thresholds; integrates quasi-online `data_process.sh` pipeline and muon track publishing after every file). `deploy-device-2` is identical; `deploy-device-3` (`5659534`) changes only the device id. |
 | `legacy/usb_app2`, branch `v3-dev` | `c3ecfc1` | "online recon added for windows". Not examined in detail. |
 | `legacy/muon400_process/src/fx3`, branch `hotfix` | `153382e` | **Offline converter**, not a USB reader: parses a raw capture and repacks it into the "USTC format" used by the legacy chain. |
 | Authoritative | `core/daq/ref/fx3/gen1/formal_protocol_spec.md` | Device ↔ host protocol (source document dated 2025-11-07/11). |
 | Evidence | `testdata` raw captures (see `golden-data.md`) | Byte-level checks with an independent scanner written to the spec. |
+
+**Branch relationship (`daemon-dev` vs `deploy-*`, owner clarification 2026-11-12):**
+`daemon-dev` and `deploy-*` target different on-board firmware versions and differ in two ways:
+1. **Threshold extraction & board configuration:** `daemon-dev` extracts and configures an **absolute** threshold (`floor(0x4000 − kσ)`), whereas `deploy-*` extracts and configures a **relative** threshold subtracting the pedestal center (`floor(mean + kσ) − 0x4000`).
+2. **Quasi-online pipeline & track publishing:** `deploy-*` runs the offline processing chain and publishes muon tracks after each rotated file (`online/bin/data_process.sh -p ...`), whereas `daemon-dev` is acquisition/control only.
+
+Despite these firmware and workflow differences, they affect only configuration and threshold extraction; **the recorded raw capture format (`ffab53xx` frames) is identical across both versions.**
 
 Citations use `repo:path:lines@commit`. "Evidence" means checked against recorded raw captures.
 
@@ -116,7 +123,7 @@ Physics and hardware constants used by the legacy code:
 - **Temperature:** `T[°C] = (raw − 0x5DAC)/80 + 25` (`fx3:inc/unpack.h:50-55@153382e`).
 - **Voltage test:** `V = (end0 & 0xFFFF) × 28.924e-6 + 0.602` (`unpack.h:56`).
 - **ADC:** 24-bit; baseline offset **`0x4000` (16384)**.
-- **Thresholds:** `floor(mean + kσ) − 0x4000`, clipped to ≥0, and values above `0x3000` are replaced by `0x4000` (treated as EMI, which masks the channel). This is on `deploy`. `daemon-dev` uses `floor(0x4000 − kσ)` ("absolute threshold", negative k allowed). k defaults to 3 per layer (`analysis.py` on both branches).
+- **Thresholds:** `deploy-*` extracts a **relative** threshold subtracting the pedestal center (`floor(mean + kσ) − 0x4000`, clipped to ≥0, with values above `0x3000` replaced by `0x4000` to mask EMI channels). `daemon-dev` extracts an **absolute** threshold (`floor(0x4000 − kσ)`, negative k allowed). Each matches its corresponding on-board firmware version; `k` defaults to 3 per layer (`analysis.py:331-340` on both branches).
 - **Channel key:** `fec(3) | chip(5) | channel(8)` (`threads.py:190-198`).
 
 ## 5. Discrepancies with the authoritative references
@@ -137,7 +144,7 @@ None of these is resolved here; they need owner or hardware decisions.
 | D10 | `frame_index` | never checked | evidence: DCM-wide, reset at Start | Confirm, add to the spec, check continuity (FR-009) |
 | D11 | Timestamp width | 32-bit read | evidence: 32-bit, wraps ~34 s | Confirm; affects the clock-correlation design (system architecture §6) (DAQ decision 5) |
 | D12 | Chips per ADM | default 24 / 6 / fixed 6 | evidence: 6 | Is 6 fixed for gen1, or does it vary by ADM variant? |
-| D13 | Threshold algorithm | branches disagree (relative vs absolute) | — | Which one does the firmware expect? (affects baseline tooling, not DAQ) |
+| D13 | Threshold algorithm | `daemon-dev` absolute vs `deploy-*` relative (pedestal-subtracted) | owner 2026-11-12: each matches a different on-board firmware version | Resolved: affects baseline extraction and board configuration only; recorded raw data format is identical |
 | D14 | Stop scope | broadcast `FF` | `adm_select` selects boards | Always broadcast? |
 | D15 | Data loss | silent drop when queue is full | DAQ integrity (FR-004/006) | Rewrite never drops raw data (already in requirements) |
 | D16 | Frame alignment of files | files start on frame boundaries in the evidence | — | Capture format must not rely on it |

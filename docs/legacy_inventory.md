@@ -22,7 +22,7 @@ List and state: `muon legacy status`. Fetch and lock: `muon ws sync --legacy`. A
 
 | Project / path | Remote | What it is | Informs | Runnable |
 |---|---|---|---|---|
-| `legacy/usb_app2` (`jw-1404/usb_app2`; `daemon-dev` = lab hardware `3a00ac2`, `deploy` = field `f9ba4e0`, also `deploy-device-2/3`, `v3-dev`) | github jw-1404 | PyQt5 operator GUI: FX3/DCM control, raw capture to `<prefix>-<n>.dat`, threshold tooling; `deploy` runs the legacy chain after every file | **DAQ iteration 1**: as-is spec in `changes/2026-10-daq-iteration-1/as-is.md` | needs hardware; Windows-oriented (libusb dll); not headless |
+| `legacy/usb_app2` (`jw-1404/usb_app2`; `daemon-dev` = lab hardware/firmware `3a00ac2`, `deploy` = field hardware/firmware `f9ba4e0`, also `deploy-device-2/3`, `v3-dev`) | github jw-1404 | PyQt5 operator GUI: FX3/DCM control, raw capture to `<prefix>-<n>.dat`, threshold tooling (`daemon-dev` extracts absolute thresholds, `deploy-*` extracts pedestal-subtracted relative thresholds; `deploy-*` also runs the quasi-online `data_process.sh` pipeline and track publishing after every file; recorded raw format is identical) | **DAQ iteration 1**: as-is spec in `iterations/2026-10-daq-iteration-1/as-is.md` | needs hardware; Windows-oriented (libusb dll); not headless |
 | `legacy/muon400_process/` (branch `deploy`) | gitee | C++ offline chain for MUON400 | DAQ (fx3), preprocess, recon | unknown |
 | ├ `src/fx3` (submodule `chinamyworld/fx3`, branch `hotfix` `153382e`) | gitee | **offline converter**: raw FX3 capture → "USTC format" 4096-byte packages for the chain (not a USB reader) | preprocess (decode); DAQ as-is §4/D20 | builds (C++20, Boost), not run |
 | ├ `src/usb_data_separate` | | split the USB stream by board/link | preprocess | unknown |
