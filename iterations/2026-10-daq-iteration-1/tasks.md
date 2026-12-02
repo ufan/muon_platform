@@ -13,7 +13,7 @@ Statuses: `todo | draft | provisional | blocked: owner | blocked: external | don
 | 6 | core | `contracts/system/domain_service/` pattern + `contracts/science/api/` DAQ service API on top of it | daq:FR-007 | schema review | todo |
 | 7 | — | ~~Pin the new `contracts` revision in `west.yml`~~: obsolete, because contracts change together with core (engineering process §4) | — | — | obsolete |
 | 8 | core | Implementation following `core/daq/doc/implementation-priorities.md` | daq:FR-001…daq:FR-012 | `muon verify core` + hardware tests | draft (exploration prototype) |
-| 9 | (external) | Hardware/firmware answers to `as-is.md` D1–D4, D9–D12, D14; record them in `core/daq/ref/fx3/gen1/` | daq:FR-001…daq:FR-006 | answers recorded | blocked: external |
+| 9 | (external) | Hardware/firmware answers to `as-is.md` D1, D2, D4, D9–D12, D14; record them in `core/daq/ref/fx3/gen1/` | daq:FR-001…daq:FR-006 | answers recorded | blocked: external |
 | 10 | core, testdata | Hardware reference session on `jw-muon-150test` (`golden-data.md` §5) → `fx3-gen1-session@v1` | daq:FR-001, daq:FR-002 | session recorded | blocked: owner (hardware access) |
 | 11 | core | Set up `core/openspec/` from `platform/templates/project/openspec/` (`openspec init`; `openspec/config.yaml` with core's placeholders), needed before any baseline change (step 3) | — | `openspec validate --all --strict`; `muon verify core` | done (core 5488135) |
 
@@ -26,6 +26,6 @@ Statuses: `todo | draft | provisional | blocked: owner | blocked: external | don
 - Task 4 exit: owner review of `core/contracts/science/fsm/daq_device.yaml` and decision requests DAQ-13 … DAQ-16 on branch `daq/fsm-table`.
 - Agents, without waiting: task 3 up to the import (T0 cuts, spec scanner as a test helper in
   `core/daq/tests/`, `golden.yml` with the exact values). The import into `testdata/golden` waits for DAQ-6.
-- External (task 9): questions D1, D2, D3, D4, D9, D10, D11, D12, D14 for the hardware/firmware side.
+- External (task 9): questions D1, D2, D4, D9, D10, D11, D12, D14 for the hardware/firmware side (D3 resolved unsupported 2026-12-02).
 - Owner with hardware (task 10): reference session on `jw-muon-150test`.
 - Hardware tests: none run (archaeology only).

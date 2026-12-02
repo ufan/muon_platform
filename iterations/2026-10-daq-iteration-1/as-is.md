@@ -1,6 +1,6 @@
 # As-is specification: legacy DAQ (task 2)
 
-Status: done (2026-11-12; citations verified; DAQ-7 … DAQ-12 approved; D13 resolved by owner; external questions D1–D4, D9–D12, D14 tracked in task 9). Iteration step 1 (engineering process §1). Legacy code is reference only.
+Status: done (2026-11-12; citations verified; DAQ-7 … DAQ-12 approved; D13 resolved 2026-11-12 and D3 resolved 2026-12-02 by owner; external questions D1, D2, D4, D9–D12, D14 tracked in task 9). Iteration step 1 (engineering process §1). Legacy code is reference only.
 
 **Sources examined (read-only, locked):**
 
@@ -134,7 +134,7 @@ None of these is resolved here; they need owner or hardware decisions.
 |---|---|---|---|---|
 | D1 | op 0x05 | "Th_value", 0x07 / 0x02 | "threshold count" | Same thing? What are valid values? |
 | D2 | op 0x04 `op_value` | chip index | `ram_id` | Is `ram_id` the chip index, or a separate RAM selector? |
-| D3 | op 0x08 "Filter" | sent per board, value 0 | not defined | Does firmware implement it? Keep or drop? |
+| D3 | op 0x08 "Filter" | sent per board, value 0 | not defined; owner 2026-12-02: unsupported and will not be supported | Resolved: drop; do not implement |
 | D4 | Register naming | `02-Reg02`→op 0x02, `02-Reg03`→op 0x03 | 0x02=REG1, 0x03=REG0 | Confirm default values and their meaning |
 | D5 | Status timeout | 1000 ms (300 ms for thresholds) | 0..2 s | Use the spec's 2 s? |
 | D6 | Failure handling | abort sequence | Stop → recover → reconfigure | Spec wins (FR-002) |
