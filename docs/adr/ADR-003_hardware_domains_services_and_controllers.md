@@ -1,6 +1,6 @@
 # ADR-003 Hardware domains: services and controllers
 
-Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26; former ADR-005 merged in 2026-10-26)
+Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26; former ADR-005 merged in 2026-10-26); partially superseded by [ADR-016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) (HTTP/JSON + WebSocket/SSE and hybrid SHM/segment DAQ tap on Buildroot edge targets)
 Related: [ADR-014](ADR-014_hardware_domains_transports.md) (transports and stages)
 
 ## Decision

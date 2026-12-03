@@ -15,8 +15,8 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 
 | ADR | Decision | Status |
 |---|---|---|
-| [001](ADR-001_reconstruction_runtime.md) | Reconstruction is an in-process DAG (Taskflow), not services | Accepted |
-| [002](ADR-002_muon_edm_serialization.md) | Muon EDM is the scientific contract; serialization outside algorithms | Accepted |
+| [001](ADR-001_reconstruction_runtime.md) | Reconstruction is an in-process DAG (Taskflow), not services | Accepted; extended by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
+| [002](ADR-002_muon_edm_serialization.md) | Muon EDM is the scientific contract; serialization outside algorithms | Accepted; partially superseded by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
 | [008](ADR-008_data_sources_and_verification.md) | Offline data for components, live and replay for the online pipeline; no physics simulation | Accepted |
 | [011](ADR-011_test_data.md) | Versioned, immutable test datasets; bytes host-local, catalog in git | Accepted; amended 2026-10-23 |
 
@@ -24,7 +24,7 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 
 | ADR | Decision | Status |
 |---|---|---|
-| [003](ADR-003_hardware_domains_services_and_controllers.md) | Hardware domains: services and controllers. gRPC domain services over controllers that own control and safety; DAQ on a dedicated link | Accepted |
+| [003](ADR-003_hardware_domains_services_and_controllers.md) | Hardware domains: services and controllers. gRPC domain services over controllers that own control and safety; DAQ on a dedicated link | Accepted; partially superseded by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
 | [014](ADR-014_hardware_domains_transports.md) | Hardware domains: slow-control transports. Device map, bus owner per port, Modbus RTU now | Accepted |
 
 ### Product and deployment
@@ -32,7 +32,8 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 | ADR | Decision | Status |
 |---|---|---|
 | [007](ADR-007_digital_twin.md) | Layered product architecture with a digital twin | Accepted |
-| [004](ADR-004_deployment_and_updates.md) | ARM64 edge, systemd, Debian packages; versioned config; version model open | Accepted |
+| [004](ADR-004_deployment_and_updates.md) | ARM64 edge, systemd, Debian packages; versioned config; version model open | Accepted; partially superseded by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
+| [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) | OK3568-C Buildroot C++17 target, hybrid DAQ tap, HTTP/WS edge API and multi-backend EDM I/O (Binary, ROOT, Parquet) | Accepted |
 
 ### Repositories
 

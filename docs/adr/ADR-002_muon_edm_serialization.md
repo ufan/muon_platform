@@ -1,6 +1,6 @@
 # ADR-002 Muon EDM and serialization
 
-Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26)
+Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26); partially superseded by [ADR-016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) (uniform C++17 `IFrameWriter`/`IFrameReader` over compact binary, dictionary-free CERN ROOT `TTree`/`RNTuple`, and Arrow/Parquet; `AIDASoft/podio` reference)
 
 ## Decision
 

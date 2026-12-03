@@ -1,6 +1,6 @@
 # ADR-004 Deployment and updates
 
-Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26)
+Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26); partially superseded by [ADR-016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) (adds Forlinx OK3568-C Buildroot C++17 target and dual `/dev/watchdog` + `systemd` supervision)
 
 ## Decision
 

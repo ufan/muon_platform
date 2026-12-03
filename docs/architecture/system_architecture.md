@@ -61,7 +61,7 @@ Application -> instrument -> domain service API
 - Domain services expose typed operations plus lifecycle, status, health, alarms and capabilities,
   with a simulator or fake backend for tests. The interface does not change when a transport or
   controller form changes.
-- Service interfaces use protobuf/gRPC. Other messaging (Zenoh, ZeroMQ) needs a demonstrated use.
+- Service interfaces use protobuf/gRPC on rich Linux servers/gateways, or HTTP/JSON + WebSocket/SSE on Buildroot embedded edge targets ([ADR-003](../adr/ADR-003_hardware_domains_services_and_controllers.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)). High-rate DAQ raw streams use a local SHM/RAM ring tap paired with optional segmented disk recording rather than wrapping per-packet bytes in gRPC.
 - DAQ uses a dedicated high-rate link (USB today) and is never on a slow-control bus.
 - Slow control ([ADR-014](../adr/ADR-014_hardware_domains_transports.md)): devices are Modbus
   RTU slaves on host RS-485 ports. A versioned device map assigns each device to a domain and
@@ -107,9 +107,9 @@ downstream of imaging (§5.2).
 | analysis | Validate, calibrate and study outputs. |
 | conditions | Resolve geometry, mapping, alignment, calibration and telemetry intervals into immutable snapshots (§6). |
 
-Reconstruction is a configurable DAG (Taskflow initially). Algorithms consume EDM objects and
-immutable conditions; serialization stays outside algorithm logic. Every product carries quality and
-uncertainty. Analytics storage uses Arrow/Parquet.
+Reconstruction is a configurable DAG (`Taskflow v3.11.x` C++17 initially, [ADR-001](../adr/ADR-001_reconstruction_runtime.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)). Algorithms consume EDM objects (`AIDASoft/podio` reference semantics) and
+immutable conditions; serialization stays behind a uniform `IFrameWriter`/`IFrameReader` interface outside algorithm logic. Every product carries quality and
+uncertainty. Offline and cloud exports support compact binary, dictionary-free CERN ROOT (`TTree`/`RNTuple`) and Arrow/Parquet ([ADR-002](../adr/ADR-002_muon_edm_serialization.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)).
 
 ### 5.2 Processing stages
 

@@ -1,6 +1,6 @@
 # ADR-001 Reconstruction runtime
 
-Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26)
+Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26); extended by [ADR-016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) (pins C++17 `Taskflow v3.11.x` for ARM64 Buildroot compatibility)
 
 ## Decision
 
