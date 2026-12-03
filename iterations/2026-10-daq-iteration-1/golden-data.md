@@ -37,7 +37,7 @@ These become a curated dataset, proposed id `fx3-gen1-raw@v1`. It is imported wi
 | F3 cosmic, 4 ADMs | `150fullsys@v1 detector1/gain0x17/845v860v_3sigma_neg10sigma/run-110.dat` | 2.8 MB | 4 ADMs |
 | F4 cosmic, full 10-min file | `nankeda@v1 run-1.dat` | 24 MB | 123,864 frames; 18 timestamp wraps |
 
-Small cuts of F1 and F2 (the first ~200 frames, including the status frames) are committed in `core/daq/tests/fixtures/` as tier T0 (ADR-011). They record their source `id@version`, so unit tests run without the data root.
+Small cuts of F1 and F2 (198 frames each, including the status frames: bytes `[0:640740]` of F1 with its 3 leading status frames `fa0602fe`, `fa0604fe`, `fa0707fe`, and the final 198 frames `[769112:855560]` of F2 because F2's mid-stream status frame `fa8207fe` occurs before frame 1953) are committed in `core/daq/tests/fixtures/` as tier T0 (ADR-011). They record their source `id@version` and SHA-256 digests in `core/daq/tests/fixtures/README.md`, so unit tests (`daq.fx3_stream_demux_t0`) run without the data root.
 
 ## 4. Expected values and tolerances
 
@@ -50,7 +50,7 @@ All values are exact (tolerance 0). They come from the scan on 2026-10-23.
 | F3 | 2,560 | 0–3 | 6 | 640 each | 0 | 23292…, no gaps | 18 | all valid |
 | F4 | 123,864 | 0–3 | 6 | 30,966 each | 0 | 57640…, no gaps | 18 | all valid |
 
-The CRC check covered the first 300 frames of each of the four files; task 3 verifies every frame. In all four files, `dcm_sync == adm_sync` and `word_count = hits + 4` held for every frame.
+Full-frame verification completed on 2026-12-03 (`daq.fx3_golden_replay`, C++17 `Fx3StreamDemuxer` + `ScanFx3RawStream`): all **148,234** USB frames across F1–F4 passed `CRC-32/MPEG-2`, modulo-65536 `frame_index` continuity (`F4` wraps twice to end at `50431`), `dcm_sync == adm_sync`, and `word_count = hits + 4` with zero errors. Fault-injection tests (`daq.fx3_stream_demux_t0`) verify single-error detection for flipped bits, dropped frames, truncated tails, and sync mismatches across `1 B`, `13 B`, `512 B`, and `4096 B` chunk splits.
 
 - **Capture/replay (FR-004/005):** the rewrite's persisted data stream must be **byte-identical** to the input data frames. Status frames go to a separate status log and are excluded from the data stream (as-is D8).
 - **Validation counters (FR-009):** zero CRC, continuity and sync errors on these fixtures. Corrupted copies (a flipped bit, a dropped frame, a truncated tail) must raise exactly one error of the right kind.

@@ -7,7 +7,7 @@ Statuses: `todo | draft | provisional | blocked: owner | blocked: external | don
 |---|---|---|---|---|---|
 | 1 | platform, core | Decide wire-protocol ownership (DAQ-1): `daq/ref` owns it; `contracts/wire` removed | — | decision recorded in proposal | done |
 | 2 | (legacy) | Archaeology of `usb_app2` and `legacy/muon400_process/src/fx3` → `as-is.md`, `golden-data.md` (skill `muon-legacy-archaeology`) | daq:FR-001…daq:FR-006 | reviewer check (owner, citations); owner settles DAQ-7 … DAQ-12 | done (2026-11-12: citations verified; DAQ-7 … DAQ-12 approved; D13 and `daemon-dev` vs `deploy-*` recorded) |
-| 3 | core, testdata | Golden-data plan: pick raw datasets from `testdata` (placeholders today, ADR-011), add the first recorded captures from `jw-muon-150test` as new `testdata` ids, pin them in `core/daq/tests/golden.yml` → `golden-data.md` | daq:FR-004, daq:FR-005 | fixtures replay | todo, ready up to the import (DAQ-6 provisional; import is `ask`) |
+| 3 | core, testdata | Golden-data plan: pick raw datasets from `testdata` (placeholders today, ADR-011), add the first recorded captures from `jw-muon-150test` as new `testdata` ids, pin them in `core/daq/tests/golden.yml` → `golden-data.md` | daq:FR-004, daq:FR-005, daq:FR-009 | fixtures replay (`daq.fx3_stream_demux_t0`, `daq.fx3_golden_replay`) | blocked: owner (core T0 cuts, `Fx3StreamDemuxer`, `golden.yml` & 148,234-frame CRC check done 2026-12-03; `muon testdata import fx3-gen1-raw` awaits owner `ask` approval on DAQ-6) |
 | 4 | core | `contracts/science/fsm/daq_device.yaml` from the state machine spec | daq:FR-001 | table review; transition tests generated or checked | done (2026-12-03: 9-state board-independent v2 contract, `fx3/gen1/profile.yaml`, C++17 coordinator + `IBoardAdapter` interfaces & exhaustive tests; DAQ-13 … DAQ-16 approved) |
 | 5 | core | Raw-capture format + run metadata (proposes DAQ-2; builds on provisional DAQ-4 and DAQ-5), including provenance and time-sync fields; `contracts/system/time/` | daq:FR-004, daq:FR-005, daq:FR-011 | schema review | todo |
 | 6 | core | `contracts/system/domain_service/` pattern + `contracts/science/api/` DAQ service API on top of it | daq:FR-007 | schema review | todo |
@@ -24,8 +24,7 @@ Statuses: `todo | draft | provisional | blocked: owner | blocked: external | don
   DAQ-4 and DAQ-2 with task 5, DAQ-5 after the firmware answer (task 9).
 - Settled 2026-11-12: Task 2 complete (`as-is.md` citations verified; `daemon-dev` vs `deploy-*` firmware/threshold distinction and D13 recorded).
 - Settled 2026-12-03: Task 4 complete (`daq_device.yaml` v2 9-state contract, `fx3/gen1/profile.yaml`, C++17 coordinator & `IBoardAdapter` interfaces; DAQ-13 … DAQ-16 approved; platform ADR-016 and core architecture recorded).
-- Agents, without waiting: task 3 up to the import (T0 cuts, spec scanner as a test helper in
-  `core/daq/tests/`, `golden.yml` with the exact values). The import into `testdata/golden` waits for DAQ-6.
+- Completed up to `ask` gate 2026-12-03: Task 3 in `core` (T0 cuts `f1_baseline_t0.dat` & `f2_cosmic_midstatus_t0.dat`, C++17 `Fx3StreamDemuxer` + `ScanFx3RawStream`, `core/daq/tests/golden.yml`, and full-frame CRC-32/MPEG-2 verification across all 148,234 frames of F1–F4). Ready for owner `ask` approval on `DAQ-6` to run `muon testdata import fx3-gen1-raw`.
 - External (task 9): questions D1, D2, D4, D9, D10, D11, D12, D14 for the hardware/firmware side (D3 resolved unsupported 2026-12-02).
 - Owner with hardware (task 10): reference session on `jw-muon-150test`.
 - Hardware tests: none run (archaeology only).
