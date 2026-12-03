@@ -23,6 +23,12 @@ changed and hardened. Procedures are in the [developer guide](developer_guide.md
   - port: the logic is valuable, the language, runtime or structure is not; import history so
     provenance survives;
   - rewrite from spec: legacy is only a behaviour reference and a golden-data source (DAQ, 2026-10).
+- **Technical stack gate (after architecture, before coding):** before defining custom schemas,
+  container/wire formats, API dialects or runtime plumbing, survey established standards, protocols,
+  DSLs and open-source libraries for each layer and evaluate a candidate stack table against
+  platform constraints (target SBC/Buildroot, C++ standard, license, footprint, cross-language
+  tooling). Choose bespoke designs only when existing standards/tools demonstrably fail a hard
+  constraint, and record the comparison (`show` decision request or ADR).
 
 ## 2. Specification levels
 
