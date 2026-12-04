@@ -33,11 +33,13 @@ changed and hardened. Procedures are in the [developer guide](developer_guide.md
   2. *Stage 2 (deep source & prototype verification):* use dedicated subagents in scratch space to
      inspect official docs/DeepWiki, clone and index candidate repositories (`codebase-memory-mcp`),
      audit build/packaging files, and compile/benchmark small prototypes against real fixtures.
-  3. *Owner selection & bench-driven deferral:* present **2–3 verified options per layer** for the
-     owner to decide (`show` decision request or ADR). When an immediate decision cannot be made on
-     paper, keep the valid candidates behind a clean interface/CMake switch and decide via quick
-     prototyping (including real hardware bench tests). Choose bespoke designs only when existing
-     standards/tools demonstrably fail a hard constraint.
+  3. *Priority-ranked baseline & fallbacks:* present **2–3 verified candidates ranked by priority
+     (`P1` > `P2` > `P3`)** per layer for the owner to confirm or reorder (`show` decision request
+     or ADR). Implement **`P1` as the baseline** behind a clean interface boundary and record
+     `P2`/`P3` as vetted fallback alternatives; if development or hardware bench testing reveals
+     `P1` is unsuitable, switch to `P2` behind that boundary (or prototype side by side when
+     explicitly needed). Choose bespoke designs only when existing standards/tools demonstrably
+     fail a hard constraint.
 
 ## 2. Specification levels
 
