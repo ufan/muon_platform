@@ -35,7 +35,7 @@ requests in completed iterations.
 
 ## Active decisions
 
-- 2026-12-03 [process] After architecture design and before coding or defining schemas/formats, always investigate established standards, protocols, DSLs and open-source tools/libraries and evaluate a technical stack list against platform constraints rather than reinventing the wheel. Home: `governance/engineering_process.md`.
+- 2026-12-04 [process] Two-stage technical stack evaluation gate (after architecture, before coding) & two-phase target strategy (`x86_64` Ubuntu desktop + hardware bench first, then OK3568-C/ARM64 SBC cross-compile): Stage 1 surveys standards/tools (`search_web`) to form and show an initial decision; Stage 2 uses dedicated subagents + official docs/DeepWiki + cloned repo source (`codebase-memory-mcp`) + minimal prototypes before locking the final stack decision. Home: `governance/engineering_process.md`.
 
 - 2026-10-27 [process] Adopt the agent-native workflow gradually: review stays human in the loop (owner, or a separate agent session at the owner's request) until DAQ iteration 1 is complete; no agent review skill or delegation before then. Why: the project is still in its documentation and infrastructure phase; finish one iteration and fix more serious gaps first. Revisit at the end of DAQ iteration 1. Home: log-only.
 
