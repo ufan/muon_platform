@@ -25,16 +25,19 @@ changed and hardened. Procedures are in the [developer guide](developer_guide.md
   - rewrite from spec: legacy is only a behaviour reference and a golden-data source (DAQ, 2026-10).
 - **Technical stack gate (two-stage, after architecture, before coding):** before defining custom
   schemas, container/wire formats, API dialects or runtime plumbing:
-  1. *Stage 1 (landscape & initial decision):* survey established standards, protocols, DSLs and
+  1. *Stage 1 (landscape & candidate options):* survey established standards, protocols, DSLs and
      open-source libraries via web search, evaluate candidates against constraints (`x86_64` Ubuntu
      desktop prototyping + hardware bench first, then ARM64 SBC/Buildroot cross-compile; C++
-     standard; license; footprint; tooling), share the initial assessment with the owner, and
-     proceed to Stage 2.
+     standard; license; footprint; tooling), share **2–3 viable options per layer** with an initial
+     recommendation, and proceed to Stage 2.
   2. *Stage 2 (deep source & prototype verification):* use dedicated subagents in scratch space to
      inspect official docs/DeepWiki, clone and index candidate repositories (`codebase-memory-mcp`),
-     audit build/packaging files, and compile/benchmark small prototypes against real fixtures
-     before locking the final stack decision (`show` decision request or ADR). Choose bespoke
-     designs only when existing standards/tools demonstrably fail a hard constraint.
+     audit build/packaging files, and compile/benchmark small prototypes against real fixtures.
+  3. *Owner selection & bench-driven deferral:* present **2–3 verified options per layer** for the
+     owner to decide (`show` decision request or ADR). When an immediate decision cannot be made on
+     paper, keep the valid candidates behind a clean interface/CMake switch and decide via quick
+     prototyping (including real hardware bench tests). Choose bespoke designs only when existing
+     standards/tools demonstrably fail a hard constraint.
 
 ## 2. Specification levels
 
