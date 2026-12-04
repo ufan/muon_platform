@@ -34,6 +34,7 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 | [007](ADR-007_digital_twin.md) | Layered product architecture with a digital twin | Accepted |
 | [004](ADR-004_deployment_and_updates.md) | ARM64 edge, systemd, Debian packages; versioned config; version model open | Accepted; partially superseded by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
 | [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) | OK3568-C Buildroot C++17 target, hybrid DAQ tap, HTTP/WS edge API and multi-backend EDM I/O (Binary, ROOT, Parquet) | Accepted |
+| [017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md) | Calibration, online DQM (`muon_dqm`), SQLite+CSV conditions store, Standalone Asio + unified `HFSM2` instrument coordination | Accepted |
 
 ### Repositories
 
