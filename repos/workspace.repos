@@ -17,7 +17,12 @@ repositories:
     type: git
     url: git@github.com:ufan/muon_contracts.git
     version: main
-    muon: {maturity: incubating, role: "future system contracts (domain-service pattern, telemetry, time); placeholder until a second consumer exists"}
+    muon: {maturity: active, role: "system contracts: domain-service pattern, telemetry, time base (shared by core and instrument)"}
+  instrument:
+    type: git
+    url: git@github.com:ufan/muon_instrument.git
+    version: main
+    muon: {maturity: incubating, role: "instrument coordinator (muon_instrumentd): 7x24 campaign orchestration, autonomous/manual control lease, calibration & microphonics policy", spec: instrument/SPEC.md}
   testdata:
     type: git
     url: git@github.com:ufan/muon_testdata.git
