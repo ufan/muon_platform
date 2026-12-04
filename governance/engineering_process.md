@@ -25,6 +25,10 @@ changed and hardened. Procedures are in the [developer guide](developer_guide.md
   - rewrite from spec: legacy is only a behaviour reference and a golden-data source (DAQ, 2026-10).
 - **Technical stack gate (two-stage, after architecture, before coding):** before defining custom
   schemas, container/wire formats, API dialects or runtime plumbing:
+  - *Selection criteria:* well-designed architecture, maintainability, operational stability and
+    formalized standards take priority over raw speed once domain rate/latency targets are met.
+    Evaluate buffer/memory store design alongside in-process queues and cross-process IPC, and
+    avoid DIY IPC/container/protocol designs unless established options fail a verified constraint.
   1. *Stage 1 (landscape & candidate options):* survey established standards, protocols, DSLs and
      open-source libraries via web search, evaluate candidates against constraints (`x86_64` Ubuntu
      desktop prototyping + hardware bench first, then ARM64 SBC/Buildroot cross-compile; C++
