@@ -45,7 +45,7 @@ guides live in [`governance/`](../governance/README.md).
 | [event_builder.md](notes/event_builder.md) | historical | Migrated to `core/daq/doc/specs/event-builder*.md` and `core/contracts/science/pipeline/`; the file maps each former section. |
 | [online_pipeline.md](notes/online_pipeline.md) | historical | Migrated to `core/daq/doc/specs/acquisition-sources.md`, the pipeline record contracts and system architecture §7; the file maps each former section. |
 | [recon_draft.md](notes/recon_draft.md) | proposed | Internal layout of the future recon module. |
-| [instrument.md](notes/instrument.md) | proposed | Instrument layer: orchestration, operating states and policies, operator CLI, external API. |
+| [instrument.md](notes/instrument.md) | proposed, partly promoted | §§1–4, 7 promoted to `ADR-017`, `ADR-018` and `instrument/`; §5 (`muonctl`) and §6 auth remain proposed; the file maps each promoted section. |
 | [instrument_management_bus.md](notes/instrument_management_bus.md) | proposed | Future custom slow-control protocol (COBS/protobuf RPC); not decided, see ADR-014. |
 | [agent_coordination_options.md](notes/agent_coordination_options.md) | reference | Agent-coordination tool research (2026-10-24). |
 | [parallel_session_workspaces.md](notes/parallel_session_workspaces.md) | proposed | Isolation before writing, attempt ownership, lifecycle/cleanup, resource caveats and existing-tool integration for concurrent sessions. |

@@ -29,24 +29,25 @@ Micromegas detector -> front-end/FPGA -> DAQ -> scientific pipeline -> data prod
                                           |                              |
                                immutable raw archive          applications / digital twin
 
-HV / gas / LV / pose / environment -> domain services -> instrument coordination
-                  |                                              |
-            telemetry archive <---------------------------- status and operation
-                  |
-          conditions providers -> scientific pipeline
+HV / gas / LV / pose / environment / vibration -> domain services -> instrument coordination (sole system entry in field & lab)
+                          |                                                  |
+                telemetry / pure-consumer TSDB tap <--------------- status, safety & operation
+                          |
+       ConditionsBridge (deadband IOVs) -> conditions.db -> scientific pipeline
 ```
 
 | Domain | Responsibility |
 |---|---|
 | DAQ | Detector readout and device control, high-rate transport, raw capture and acquisition metadata. |
-| HV | Bias generation, ramping, voltage and current measurement, protection. |
-| Gas | Flow regulation, pressure monitoring, protection. |
-| LV | Power for the instrument electronics. |
-| Pose | Detector orientation and position. Active motion control is not required. |
-| Environment | Pressure, temperature and humidity. |
-| Instrument | Operating modes, sequencing, interlock policy, service aggregation and operator access. |
-| Core | DAQ, preprocess, event building, reconstruction and conditions interpretation (one repository). |
-| Applications | Application products (density inversion, anomaly maps, reports), visualization and digital twin; a layer above the scientific chain. |
+| HV | Bias generation (meshes and drift), ramping, voltage and nanoamp current measurement, protection (`safe_standby` controlled ramp-down vs. `abort` cut). |
+| Gas | Flow regulation, `auto_cycle` gas-saving duty cycle, 3 s valve lead/lag sequencing, outlet leak check and autonomous over-pressure relief. |
+| LV | Switched power rails for instrument electronics with immutable protected host/comms rails. |
+| Pose | Detector orientation (3-axis inclinometer) and optional outdoor GNSS position + lever-arm fusion. Active motion control is not required. |
+| Environment | Internal (`env/internal`) and external (`env/external`) temperature, humidity and optional barometric pressure. |
+| Vibration | Internal (`vibration/internal` detector-box shock/microphonics) and external (`vibration/external` ambient/TBM rock) mechanical dynamics (`a`, `v`, `d`, dominant `Hz`). |
+| Instrument | Sole top-level coordinator and operator interface in both 7×24 field (`Autonomous`) and lab (`ManualHold`): 3-region supervision (`SafetySupervisor` × `CampaignLifecycle` × `OperationalContext`), optional operational context/ring fusion (`muon_regimed`), deadband `ConditionsBridge` + `ExtrinsicsSynthesizer`, and optional pure-consumer TSDB projection (`muon_telem_tap` + `Fluent Bit`). |
+| Core | DAQ, preprocess (`DecodedBoardFrame` + shared `HitCalibrator`), pure muon-intrinsic DQM (`muon_dqm`), event building, reconstruction and conditions interpretation (one repository). |
+| Applications | Application products (density inversion, anomaly maps, reports), visualization and digital twin; a layer above the scientific chain ([ADR-007](../adr/ADR-007_digital_twin.md)). |
 
 Cooling and dehumidification are out of scope. Repository boundaries: [repository model](repository_model.md).
 
@@ -58,15 +59,10 @@ Application -> instrument -> domain service API
             -> transport (configured per device) -> hardware
 ```
 
-- Domain services expose typed operations plus lifecycle, status, health, alarms and capabilities,
-  with a simulator or fake backend for tests. The interface does not change when a transport or
-  controller form changes.
-- Service interfaces use protobuf/gRPC on rich Linux servers/gateways, or HTTP/JSON + WebSocket/SSE on Buildroot embedded edge targets ([ADR-003](../adr/ADR-003_hardware_domains_services_and_controllers.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)). High-rate DAQ raw streams use a local SHM/RAM ring tap paired with optional segmented disk recording rather than wrapping per-packet bytes in gRPC.
+- Domain services expose typed capabilities plus lifecycle, status, health, alarms, `control_lease` and lease-exempt downward safety preemption (`safe_standby`, `abort`), with a three-layer structure (capability API → C++17 MCU-simulating domain controller → pluggable hardware or historical-trace adapter, [ADR-003](../adr/ADR-003_hardware_domains_services_and_controllers.md), [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md)). Every slow-control/sensor domain is declared `disabled | optional | required` per machine in `station_topology.toml`.
+- Service interfaces use protobuf/gRPC on rich Linux servers/gateways, or HTTP/JSON + WebSocket/SSE on Buildroot embedded edge targets ([ADR-003](../adr/ADR-003_hardware_domains_services_and_controllers.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)). High-rate DAQ raw streams use a local `ZMQ_PUB`/`SUB` tap paired with optional segmented MCAP recording rather than wrapping per-packet bytes in gRPC.
 - DAQ uses a dedicated high-rate link (USB today) and is never on a slow-control bus.
-- Slow control ([ADR-014](../adr/ADR-014_hardware_domains_transports.md)): devices are Modbus
-  RTU slaves on host RS-485 ports. A versioned device map assigns each device to a domain and
-  transport, so port count, port names and grouping are configuration. One bus owner serialises each
-  port. A custom protocol and CAN-FD are later aspirations.
+- Slow control ([ADR-014](../adr/ADR-014_hardware_domains_transports.md), [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md)): a versioned `device_map.toml` maps logical components to transport URIs (`rtu://` or `rtu-tcp://` direct in-process on exclusive ports; IEC 61158 `Modbus-TCP` `MBAP` via an optional write-priority per-port multiplexer `muon_mbusd` on shared half-duplex RS-485 buses; `sim://` or `replay://` for testing and historical field trace emulation).
 
 ## 4. Information planes
 
@@ -100,9 +96,9 @@ downstream of imaging (§5.2).
 
 | Module | Responsibility |
 |---|---|
-| daq | Command acquisition hardware; produce raw bytes and run metadata. |
-| preprocess | Decode raw frames into validated board records (framing, CRC, malformed or lost frames). Raw bytes never reach event building. |
-| recon | Build events and reconstruct hits, clusters and tracks from validated records and conditions. The published event frame is the canonical handoff; diagnostics and metrics are side outputs. The event-builder spec is staged in [core](../../../core/daq/doc/specs/event-builder.md) until the recon module exists. |
+| daq | Command acquisition hardware (`frozen`-by-default FPGA `0x04` `DaqHardwareThresholdConfig`, `threshold_epoch_id`); produce raw bytes and run metadata. |
+| preprocess | Decode raw frames into lossless validated `DecodedBoardFrame` records (framing, CRC, malformed or lost frames, feeding unfiltered `muon_dqm`), followed by shared `HitCalibrator` (pedestal subtraction, `env/internal` + `gas` + `hv` `GasGainEnv(t)` normalization, and dual seed/neighbor $S/N$ `SignalThresholdConfig` selection). Raw bytes never reach event building. |
+| recon | Build events and reconstruct hits, clusters and tracks from validated/calibrated records and conditions (`online_causal` parity or `offline_bracketed` interpolation). The published event frame is the canonical handoff; diagnostics and metrics are side outputs. The event-builder spec is staged in [core](../../../core/daq/doc/specs/event-builder.md) until the recon module exists. |
 | imaging | Compute physics products from tracks: rates, angular flux, opacity. |
 | analysis | Validate, calibrate and study outputs. |
 | conditions | Resolve geometry, mapping, alignment, calibration and telemetry intervals into immutable snapshots (§6). |
@@ -142,19 +138,11 @@ boundary is too wide.
 
 ## 6. Conditions, time and provenance
 
-- Conditions combine the detector model, assembly and deployment geometry/alignment, calibration
-  and telemetry-derived intervals into an immutable snapshot with an ID and content hash. Core owns
-  schemas and interpretation ([conditions](../../../core/docs/conditions.md)).
-- Online, a live provider supplies and records current values; offline, a builder derives versioned
-  intervals from the telemetry archive (gas state and gain factors, HV good-time intervals, pose
-  segments). Algorithms never query telemetry.
-- The edge appliance clock is the only common time reference (monotonic time with `boot_id`, UTC,
-  sync state). Device clocks map to it through correlation records with an uncertainty; the budget
-  is about 1 s, so no PTP is needed. The raw capture records `boot_id`, sync state and periodic
-  correlation records.
-- Every product records instrument and firmware identity, software (core) revision, algorithm
-  version and parameters, conditions snapshot ID and hash, and time. A conditions override keeps
-  both identities.
+- Local SQLite persistence is partitioned by lifecycle ([ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md)): append-only archive-ready **`conditions.db`** (immutable content-addressed blobs and revisioned IOVs, written solely by `muon_instrumentd`'s deadband `ConditionsBridge` and `muon_calib`, opened read-only by `preprocess` and `recon`), **`dqm.db`** (`14–30` day rolling `muon_dqm` metrics and alerts), and **`regime.db`** (`muon_regimed` operational context and TBM ring backfill state).
+- Online, `ConditionsBridge` commits deadband-compressed slow-control IOVs (`GasGainEnv` from `env/internal` + `gas` + `hv`, `DetectorAttitude`, dual WGS-84 + metric `SiteFrame` `StationExtrinsics`, and `rev 1` `online_causal` `ContextInterval`s); delayed external backfills (daily TBM ring logs or backup DBs) append higher-revision (`rev N`) immutable IOVs without mutating `rev 1`. Algorithms never query live telemetry endpoints.
+- The edge appliance clock is the common time reference (monotonic time with `boot_id`, UTC, sync state; disciplined via Linux `gpsd` + `chrony` `1PPS` → `synced_gnss` when GNSS is present). Device clocks map to it through correlation records with an uncertainty; the budget is about 1 s, so no PTP is needed.
+- Producers stay 100% blind to WAN TSDBs; optional `muon_telem_tap` + `Fluent Bit` (`P1`) forwards projected streams and OpenMetrics with bounded filesystem spooling while preserving `event_time_utc_ns`.
+- Every product records instrument and firmware identity, software (core) revision, algorithm version and parameters, conditions snapshot ID and hash (`conditions_mode`: `online_causal` | `offline_bracketed`), `threshold_epoch_id`, `geometry_epoch_id`, and time. A conditions override keeps both identities.
 
 ## 7. Offline data, replay and digital twin
 

@@ -1,7 +1,7 @@
 # ADR-014 Hardware domains: slow-control transports
 
 Status: Accepted (2026-10-25; owner answers in discussion). Refactored 2026-10-26 to remove overlap
-with ADR-003; the decision is unchanged. Content confirmed by owner 2026-10-26.
+with ADR-003; the decision is unchanged. Content confirmed by owner 2026-10-26; extended by [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) (URI-configurable `rtu://` / `rtu-tcp://` / IEC 61158 `Modbus-TCP` `MBAP` per-port multiplexer `muon_mbusd` and historical trace replay in `muon_hal`).
 Related: [ADR-003](ADR-003_hardware_domains_services_and_controllers.md) (domain services and controllers, DAQ link)
 
 ## Context

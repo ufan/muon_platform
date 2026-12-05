@@ -1,8 +1,15 @@
 # Instrument layer design
 
-Status: proposed. Input for the planned `muon_instrument` (coordination, operator CLI and external
-API). Not a decision; the binding boundaries are in the [system architecture](../architecture/system_architecture.md),
-[ADR-003](../adr/ADR-003_hardware_domains_services_and_controllers.md) and [ADR-014](../adr/ADR-014_hardware_domains_transports.md).
+Status: proposed, partly promoted (2026-12-05 via `muon-promote`). Binding boundaries live in [system architecture](../architecture/system_architecture.md), [ADR-003](../adr/ADR-003_hardware_domains_services_and_controllers.md), [ADR-014](../adr/ADR-014_hardware_domains_transports.md), [ADR-017](../adr/ADR-017_calibration_dqm_conditions_and_instrument_coordination.md) and [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md).
+
+| Former section | Current normative home | Status |
+|---|---|---|
+| §1 Why an instrument layer & §2 Layers | [system_architecture.md §2–§3](../architecture/system_architecture.md), [ADR-015](../adr/ADR-015_repository_and_instrument_layering.md), [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) | Promoted (`instrument/` is sole coordinator in field & lab) |
+| §3 Instrument states & §4 Policies | `instrument/doc/architecture.md`, `instrument/doc/requirements.md`, [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) (3-region `HFSM2`: `SafetySupervisor` × `CampaignLifecycle` × `OperationalContext`, `station_topology.toml`, `safe_standby`/`abort`) | Promoted |
+| §5 Operator CLI (`muonctl`) | Kept below as proposed design input for the operator CLI iteration | Proposed |
+| §6 External API | `contracts/system/domain_service/domain_service.schema.json`, `instrument/contracts/instrument_api.openapi.yaml`, [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md) (OpenAPI 3.1 + RFC 9457 + CloudEvents 1.0 + OpenMetrics 1.0; auth RBAC remains proposed) | Partly promoted |
+| §7 Data the instrument persists | [system_architecture.md §6](../architecture/system_architecture.md), [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) (`conditions.db` via `ConditionsBridge`, `dqm.db`, `regime.db`) | Promoted |
+
 Consolidated 2026-10-25 from the former `instrument_architecture.md`, `service_api_shape.md` and
 `cli_command_model.md` (full text in git).
 

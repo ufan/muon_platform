@@ -10,10 +10,11 @@ Repository boundaries, dependency directions and contract ownership. Binding; ra
 
 | Repository | Responsibility |
 |---|---|
-| `muon_core` (`core/`) | Scientific domain: DAQ, preprocess, recon, conditions interpretation, scientific contracts, online/offline runners (shared library targets). |
-| Domain repositories (planned: HV, gas, LV, pose, environment) | Firmware, domain service and simulator/fake with tests, one per independently developed subsystem. Created when the domain's iteration starts. |
-| `muon_instrument` (planned) | Instrument state machine, sequencing, interlock policy, aggregation/API gateway, operator CLI, product profiles and operational configuration. Its release manifest is the product bill of materials. |
-| `muon_contracts` (`contracts/`) | Shared system contracts. Placeholder: drafts live in `core/contracts/system/` until extraction. |
+| `muon_core` (`core/`) | Scientific domain: DAQ, preprocess (`DecodedBoardFrame` + `HitCalibrator`), pure muon-intrinsic `muon_dqm`, recon, conditions store (`conditions.db`), scientific contracts, online/offline runners. |
+| Domain repositories (planned: HV, gas, LV, pose, environment, vibration) | Firmware, 3-layer software domain service (`capability API → MCU-simulating controller → hardware/replay adapter`) and simulator/fake with tests. Staged under `instrument/` until split out when hardware/firmware lifecycles diverge ([ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md)). |
+| Slow-control transport (`muon_hal`, planned) | Shared C++17 `IModbusClient` (`rtu://`, `rtu-tcp://`, `tcp://`, `sim://`, `replay://`), `device_map.toml` loader and optional write-priority `muon_mbusd` per-port multiplexer ([ADR-014](../adr/ADR-014_hardware_domains_transports.md), [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md)). |
+| `muon_instrument` (`instrument/`) | Sole system coordinator in field and lab (`muon_instrumentd` 3-region `HFSM2` + `ConditionsBridge` + `ExtrinsicsSynthesizer`), optional context/ring fusion (`muon_regimed`), optional pure-consumer TSDB projection (`muon_telem_tap`), operator CLI, and station profiles (`station_topology.toml`). Its release manifest is the product bill of materials. |
+| `muon_contracts` (`contracts/`) | Shared system contracts: `domain_service`, `time`, `bus/device_map`, hardware-agnostic `domains/` (`lv`, `hv`, `gas`, `env`, `vibration`, `pose`), and `context/` (`ADR-015`, `ADR-017`, `ADR-018`). |
 | Conditions payloads (planned at preprocess) | Append-only detector/site payload versions (mapping, topology, geometry, alignment), seeded from `legacy/config`. Schemas and interpretation stay in core. |
 | `muon_platform` (`platform/`) | Requirements, architecture, decisions, workflow, change records, repository manifests, the `muon` tool and agent skills. No product code. |
 | `muon_testdata` (`testdata/`) | Dataset catalog and tool; bytes stay local and immutable ([ADR-011](../adr/ADR-011_test_data.md)). |
@@ -33,10 +34,11 @@ products) is open (system architecture §10). Physics simulation is a separate p
 
 | Consumer | May depend on |
 |---|---|
-| System contracts | Nothing. |
-| Domain repositories | System contracts only; never another domain or core. |
-| Core | System contracts; sensor data only through telemetry/conditions contracts. |
-| Instrument | System contracts and the domain and core service APIs (generated clients). |
+| System contracts (`contracts/`) | Nothing. |
+| Slow-control transport (`muon_hal`) | System contracts only; never a domain, core or instrument. |
+| Domain repositories | System contracts and optional `muon_hal`; never another domain, core or instrument. |
+| Core | System contracts; sensor data only through immutable conditions (`conditions.db`). |
+| Instrument | System contracts, `Muon::Conditions` (for single-writer `ConditionsBridge`), and the domain and core service APIs. |
 | Offline applications | Core packages and contracts. |
 | Conditions payloads | Core schemas, for validation only. |
 | Platform | Nothing at build time. |
@@ -46,7 +48,7 @@ products) is open (system architecture §10). Physics simulation is a separate p
 | Contract | Owner |
 |---|---|
 | Raw capture, EDM, pipeline records, DAQ API and device FSM | `core/contracts/science/` |
-| Domain-service pattern, telemetry catalog, time base, conditions interchange, product-profile schema | `core/contracts/system/` until extraction to `contracts/` |
+| Domain-service pattern, time base, `device_map`, domain capability schemas, operational context | `contracts/system/` (`muon_contracts`) |
 | Device ↔ host wire protocol | `core/daq/ref/<target>/` |
 | Conditions payload schemas and interpretation | Core |
 
