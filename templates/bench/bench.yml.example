@@ -14,12 +14,13 @@ hosts:
 
   raw_archive:
     ssh_alias: "<archive-ssh-alias>"
-    role: "Historical raw muon data archive"
+    role: "Historical muon observation & lifecycle backup archive (replicate of instruments' /data)"
     paths:
-      device_3_raw:
-        path: "/data/muon/..."
+      fleet_archive:
+        path: "/data/muon/shentie"
         access: "read-only"
-        note: "Never modify raw archive files in place."
+        devices: ["device_1", "device_2", "device_3", "device_4", "device_5"]
+        note: "Strictly read-only archive spanning testbench/bench, assembly, deploy, vibration, and field runs (DAQ binaries, configs, raw captures, preprocessed intermediates). Never modify files in place."
 
 databases:
   mongodb:
