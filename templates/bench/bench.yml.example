@@ -1,0 +1,43 @@
+# Non-secret bench facility inventory (copy to <workspace>/.muon/bench/bench.yml, chmod 600).
+# NEVER put passwords, tokens, or SSH private keys in this file — reference env vars from credentials.env.
+
+schema_version: 1
+
+hosts:
+  live_bench:
+    ssh_alias: "<ssh-config-alias>"
+    role: "Live detector / FX3 bench"
+    device_id: 3
+    device_map: "instrument/config/shentie_device_3/device_map.toml"
+    constraints:
+      - "Do NOT stop or modify active production bus owners (e.g., node-red.service) without a planned maintenance window."
+
+  raw_archive:
+    ssh_alias: "<archive-ssh-alias>"
+    role: "Historical raw muon data archive"
+    paths:
+      device_3_raw:
+        path: "/data/muon/..."
+        access: "read-only"
+        note: "Never modify raw archive files in place."
+
+databases:
+  mongodb:
+    role: "Muon event & DAQ statistics database"
+    env_uri: "MUON_BENCH_MONGO_URI"
+    env_host: "MUON_BENCH_MONGO_HOST"
+    env_port: "MUON_BENCH_MONGO_PORT"
+    env_user: "MUON_BENCH_MONGO_USER"
+    env_password: "MUON_BENCH_MONGO_PASSWORD"
+    timestamp_tz: "UTC (Beijing = UTC+8)"
+    databases:
+      shentie: ["daq", "tracks", "tracks_2"]
+      analysis_tmp: ["shield_ring", "tracks_heat_stat", "tracks_rate_stat"]
+
+  mysql:
+    role: "Detector & environmental sensor database"
+    env_host: "MUON_BENCH_MYSQL_HOST"
+    env_port: "MUON_BENCH_MYSQL_PORT"
+    env_user: "MUON_BENCH_MYSQL_USER"
+    env_password: "MUON_BENCH_MYSQL_PASSWORD"
+    timestamp_tz: "Asia/Shanghai (UTC+8)"

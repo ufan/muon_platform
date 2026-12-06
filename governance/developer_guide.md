@@ -57,10 +57,17 @@ version line.
 `testdata/golden/` from another host (rsync), or set `data_root` in `.muon/workspace.yml`
 (`MUON_DATA_ROOT` overrides it). `muon doctor` and `muon which` report where it looks.
 
+**Bench facility & database credentials** are per-workspace and never committed. Store non-secret
+bench topology in `<workspace>/.muon/bench/bench.yml` and live secrets in
+`<workspace>/.muon/bench/credentials.env` (`chmod 700 .muon/bench`, `chmod 600 .muon/bench/*`),
+and load them via `source platform/templates/bench/load_bench_env.sh` (which refuses broader
+permissions). Templates and security rules live in [`platform/templates/bench/README.md`](../templates/bench/README.md).
+
 ## 2. Workspace layout
 
 ```text
 muon_wkspc/            plain directory, no tool state
+  .muon/               per-workspace local config (workspace.yml, bench/; never committed)
   AGENTS.md CLAUDE.md GEMINI.md   generated (muon agents sync)
   platform/  core/  contracts/  testdata/  study/  tools/…
   legacy/<dir>/        read-only legacy references (locked)

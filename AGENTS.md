@@ -14,6 +14,7 @@ A repository's own `AGENTS.md` adds local rules; if the two conflict, say so ins
 - Agent primer (product, document map, invariants): `platform/docs/context.md`. Read it before
   design work. Docs index: `platform/docs/README.md`. Process, guides, decision log: `platform/governance/`.
 - Work discovery: `platform/work/index.yml`; session modes and assignments: `platform/work/README.md`.
+- Local bench facility inventory & credentials (git-excluded, `0600`): `.muon/bench/bench.yml` and `.muon/bench/credentials.env` (templates & loader: `platform/templates/bench/README.md`).
 
 ## Reading path
 
@@ -39,6 +40,7 @@ the documents relevant to the change. Flag unresolved conflicts instead of silen
   across repositories (`muon branch`).
 - Run `muon verify <repo>` before claiming done (skill `muon-verify`). Name tests after requirement IDs.
 - Never push, create remotes, delete branches or run destructive commands without the user's confirmation.
+- Never commit, copy into any repository, or echo/log credentials from `.muon/bench/credentials.env` (load via `platform/templates/bench/load_bench_env.sh`).
 - `support` repositories (study, testdata, tools) change only on explicit request.
 - Durable decisions go in an ADR or spec or, if they pass its log test, `platform/governance/decision_log.md`; never only in tool memory.
 - Respect the architecture: hardware stays behind domain services; algorithms use EDM objects and immutable
