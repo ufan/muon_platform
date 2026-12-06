@@ -12,7 +12,7 @@ function(muon_add_proto_library target_name)
   endif()
   muon_provide_protobuf()
 
-  if(TARGET protobuf::protoc)
+  if(TARGET protobuf::protoc AND NOT CMAKE_CROSSCOMPILING)
     set(_protoc_bin $<TARGET_FILE:protobuf::protoc>)
   else()
     find_program(_protoc_prog protoc REQUIRED)
