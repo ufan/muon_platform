@@ -295,6 +295,35 @@ def test_verify_uses_the_repos_evolving_command(remotes, monkeypatch, capsys):
     assert f"checkout {top / 'core'}" in out and "main @ " in out
 
 
+def test_workspace_verify_ignores_verify_ignore_repos(remotes, monkeypatch, capsys):
+    tmp_path, platform = remotes
+    study = make_remote(tmp_path, "study", {"README.md": "# study\n"})
+    plat_work = tmp_path / "plat_work"
+    git("clone", "-q", platform, str(plat_work))
+    git("config", "user.email", "t@example.com", cwd=plat_work)
+    git("config", "user.name", "t", cwd=plat_work)
+    (plat_work / ".muon").mkdir(parents=True, exist_ok=True)
+    (plat_work / ".muon" / "repo.yml").write_text('maturity: active\nverify: "true"\n')
+    manifest = plat_work / "repos" / "workspace.repos"
+    data = yaml.safe_load(manifest.read_text())
+    data["repositories"]["study"] = {
+        "type": "git", "url": study, "version": "main",
+        "muon": {"maturity": "support", "verify_ignore": True, "role": "studies"},
+    }
+    manifest.write_text(yaml.safe_dump(data))
+    git("add", "-A", cwd=plat_work)
+    git("commit", "-q", "-m", "add verify_ignore study and platform verify", cwd=plat_work)
+    git("push", "-q", "origin", "main", cwd=plat_work)
+
+    top = init(tmp_path, platform)
+    monkeypatch.chdir(top)
+    assert cli.main(["verify"]) == 0
+    out = capsys.readouterr().out
+    assert "study" not in out
+    assert cli.main(["verify", "study"]) == 1
+    assert "NO-VERIFY" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("outside", [False, True])
 def test_component_worktree_uses_its_own_metadata_and_verification(remotes, monkeypatch, capsys, outside):
     tmp_path, platform = remotes

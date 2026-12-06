@@ -110,9 +110,18 @@ set(CMAKE_READELF      "${_OK3568_BIN}-readelf" CACHE FILEPATH "Readelf")
 set(CMAKE_C_FLAGS_INIT   "-mcpu=cortex-a55")
 set(CMAKE_CXX_FLAGS_INIT "-mcpu=cortex-a55")
 
+if(EXISTS "${OK3568_TOOLCHAIN_ROOT}/bin")
+  list(PREPEND CMAKE_PROGRAM_PATH "${OK3568_TOOLCHAIN_ROOT}/bin")
+endif()
+
 set(CMAKE_FIND_ROOT_PATH "${OK3568_SYSROOT}")
+set(_ok3568_rpath_link_dirs "")
 if(DEFINED OK3568_EXTRA_SYSROOT AND NOT "${OK3568_EXTRA_SYSROOT}" STREQUAL "" AND EXISTS "${OK3568_EXTRA_SYSROOT}")
   list(APPEND CMAKE_FIND_ROOT_PATH "${OK3568_EXTRA_SYSROOT}")
+  list(APPEND _ok3568_rpath_link_dirs
+    "${OK3568_EXTRA_SYSROOT}/usr/lib"
+    "${OK3568_EXTRA_SYSROOT}/lib"
+  )
   set(ENV{PKG_CONFIG_SYSROOT_DIR} "${OK3568_EXTRA_SYSROOT}")
   set(ENV{PKG_CONFIG_LIBDIR}
     "${OK3568_EXTRA_SYSROOT}/lib/pkgconfig:${OK3568_EXTRA_SYSROOT}/usr/lib/pkgconfig:${OK3568_EXTRA_SYSROOT}/usr/share/pkgconfig:${OK3568_SYSROOT}/lib/pkgconfig:${OK3568_SYSROOT}/usr/lib/pkgconfig:${OK3568_SYSROOT}/usr/share/pkgconfig")
@@ -121,6 +130,24 @@ else()
   set(ENV{PKG_CONFIG_LIBDIR}
     "${OK3568_SYSROOT}/lib/pkgconfig:${OK3568_SYSROOT}/usr/lib/pkgconfig:${OK3568_SYSROOT}/usr/share/pkgconfig")
 endif()
+list(APPEND _ok3568_rpath_link_dirs
+  "${OK3568_SYSROOT}/usr/lib"
+  "${OK3568_SYSROOT}/lib64"
+  "${OK3568_SYSROOT}/lib"
+)
+set(_ok3568_rpath_link_flags "")
+foreach(_rl_dir IN LISTS _ok3568_rpath_link_dirs)
+  if(EXISTS "${_rl_dir}")
+    string(APPEND _ok3568_rpath_link_flags " -Wl,-rpath-link,${_rl_dir}")
+  endif()
+endforeach()
+unset(_ok3568_rpath_link_dirs)
+unset(_rl_dir)
+if(_ok3568_rpath_link_flags)
+  string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT "${_ok3568_rpath_link_flags}")
+  string(APPEND CMAKE_SHARED_LINKER_FLAGS_INIT "${_ok3568_rpath_link_flags}")
+endif()
+unset(_ok3568_rpath_link_flags)
 
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

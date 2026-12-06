@@ -47,14 +47,4 @@ repositories:
     type: git
     url: git@github.com:ufan/muon_study.git
     version: main
-    muon: {maturity: support, role: "studies and timeline"}
-  tools/muon_tools:
-    type: git
-    url: git@gitee.com:chinamyworld/muon_tools.git
-    version: main
-    muon: {maturity: support, role: "small offline utilities (ADC level, rate estimate)"}
-  tools/rate_estimate:
-    type: git
-    url: git@gitee.com:chinamyworld/muon_rate_estimate.git
-    version: main
-    muon: {maturity: support, role: "muon rate estimation"}
+    muon: {maturity: support, verify_ignore: true, role: "studies and timeline"}

@@ -22,3 +22,13 @@ repositories:
     url: git@gitee.com:chinamyworld/muon_config.git
     version: dev
     muon: {maturity: legacy, informs: [core], role: "legacy detector/site parameter files (channel/link mapping, topology, geometry, alignment) read by legacy/muon400_process; source for the future conditions payloads", spec: platform/docs/legacy_inventory.md}
+  legacy/muon_tools:
+    type: git
+    url: git@gitee.com:chinamyworld/muon_tools.git
+    version: main
+    muon: {maturity: legacy, submodules: true, informs: [core], role: "legacy small offline utilities (ADC level, rate estimate)", spec: platform/docs/legacy_inventory.md}
+  legacy/rate_estimate:
+    type: git
+    url: git@gitee.com:chinamyworld/muon_rate_estimate.git
+    version: main
+    muon: {maturity: legacy, informs: [core], role: "legacy muon rate estimation utility", spec: platform/docs/legacy_inventory.md}

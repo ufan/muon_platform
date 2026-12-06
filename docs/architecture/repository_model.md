@@ -18,7 +18,7 @@ Repository boundaries, dependency directions and contract ownership. Rationales 
 | `muon_instrument` (`instrument/`) | Station orchestration (`muon_stationd` `inproc://` host), `hal/` (`muon_mbusd`), slow-control domain services, `regime/`, `HFSM2` coordinator + `ConditionsBridge`, `muon_online_pipe` (`core`↔`backbone`+`XPUB` `NodeTap` bridge), `muon_telem_tap`, and `muonctl`. |
 | Domain repositories (planned split when hardware lifecycles diverge) | Individual firmware + slow-control domain repos split out of `instrument/` per [ADR-015](../adr/ADR-015_repository_and_instrument_layering.md). |
 | `muon_testdata` (`testdata/`) | Dataset catalog and immutable golden data ([ADR-011](../adr/ADR-011_test_data.md)). |
-| `study/`, `tools/*` | Support; changed only on explicit request. |
+| `study/` | Support; changed only on explicit request (ignored by workspace-wide `muon verify`). |
 | `legacy/*`, `archive/*` | Read-only references, never dependencies ([legacy inventory](../legacy_inventory.md)). |
 
 ## Dependencies (Strictly One-Way)

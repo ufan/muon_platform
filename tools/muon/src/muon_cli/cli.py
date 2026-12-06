@@ -137,7 +137,10 @@ def main(argv=None):
             print(ops.format_status([ops.repo_status(r) for r in ws.select(args.repos, include_legacy=True)]))
             return 0
         if args.cmd == "verify":
-            return 0 if ops.verify(ws.select(args.repos)) else 1
+            repos = ws.select(args.repos)
+            if not args.repos:
+                repos = [r for r in repos if not r.meta.get("verify_ignore")]
+            return 0 if ops.verify(repos) else 1
         if args.cmd == "branch":
             repos = ws.select(args.repos)
             ws.require_isolated(repos)

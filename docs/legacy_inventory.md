@@ -33,6 +33,8 @@ List and state: `muon legacy status`. Fetch and lock: `muon ws sync --legacy`. A
 | └ `src/scripts/data_process.sh` | | chain driver script | chain wiring, file conventions | unknown |
 | `legacy/analysis/` | gitee | ROOT macros, notebooks, baseline studies, plots; untracked `data/` (2.2 GB gain/baseline runs) | analysis, calibration (baselines), mapping | partial |
 | `legacy/config/` (`chinamyworld/muon_config`, branch `dev`) | gitee | detector/site parameter files per setup (`150test`, `400test`, `liaoda`, `nankeda`, `shentie`, `150demo`): channel/link mapping, layer geometry, z positions, rotation, alignment, hit ranges, `system.json` | conditions (core): the tier split at the start of preprocess; read by `legacy/muon400_process` via `CONFIG_PATH` | data only |
+| `legacy/muon_tools/` (`chinamyworld/muon_tools`, branch `main`) | gitee | retired small offline utilities (ADC level, `rate_estimate` submodule) | core / offline utilities | legacy CLI |
+| `legacy/rate_estimate/` (`chinamyworld/muon_rate_estimate`, branch `main`) | gitee | retired muon rate estimation utility | core / offline utilities | legacy CLI |
 
 ## Archive (host-local, this host only)
 
@@ -51,11 +53,10 @@ Not in any `.repos` file, so `muon` neither fetches nor locks them. The read-onl
 The datasets that used to sit untracked in `legacy/muon400_process/data/` now belong to
 the `testdata` project (`muon_testdata`, ADR-011) as placeholder versions.
 
-## Support projects (maturity `support`: used as data or tools, not legacy)
+## Support projects (maturity `support`: used as data or research, not legacy)
 
 | Project | What it is | Future home |
 |---|---|---|
-| `tools/muon_tools`, `tools/rate_estimate` | ADC level tool, rate estimation | tools |
 | `study/` | studies and timeline | research |
 | `testdata/` | versioned test datasets (ADR-011) | — |
 

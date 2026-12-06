@@ -69,7 +69,7 @@ permissions). Templates and security rules live in [`platform/templates/bench/RE
 muon_wkspc/            plain directory, no tool state
   .muon/               per-workspace local config (workspace.yml, bench/; never committed)
   AGENTS.md CLAUDE.md GEMINI.md   generated (muon agents sync)
-  platform/  core/  contracts/  testdata/  study/  tools/…
+  platform/  core/  contracts/  testdata/  study/
   legacy/<dir>/        read-only legacy references (locked)
   archive/<dir>/       host-local old trees (not managed)
   local.repos          optional per-host overrides (never committed)
@@ -95,7 +95,8 @@ implementation and evidence develop. `muon` runs that command unchanged from the
 It prints the checkout path, branch, commit and dirty state, command and outcome. Exit zero means
 the configured commands ran and succeeded, not that every requirement or hardware path was validated.
 Missing repositories (`MISSING`) and absent commands (`NO-VERIFY`) make the result incomplete and
-return nonzero. Report the gap; do not add a placeholder passing command to hide it. Repositories and
+return nonzero (entries marked `verify_ignore: true`, such as `study/`, are skipped when running
+workspace-wide `muon verify` with no arguments). Report the gap; do not add a placeholder passing command to hide it. Repositories and
 task handoffs describe the current coverage and unperformed checks. A lightweight check can be valid
 at an early stage; no fixed workspace-wide test suite or permanent verification implementation is required.
 

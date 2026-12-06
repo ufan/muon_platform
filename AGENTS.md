@@ -20,7 +20,7 @@ You work on a portable muography instrument (Micromegas detectors, hardware cont
 
 - Never edit, `chmod`, build in, commit, or push inside `legacy/` or `archive/` (`muon legacy build-dir <name>` out-of-tree).
 - Golden data (`testdata/golden`, `$MUON_DATA_ROOT`) and raw captures are immutable; write outputs only to `testdata/scratch/` or build dirs.
-- Support repos (`study`, `testdata`, `tools`) change only on explicit request.
+- Support repos (`study`, `testdata`) change only on explicit request.
 - Never push, delete branches, or copy/echo/commit secrets from `.muon/bench/credentials.env`.
 - Never embed HTTP servers inside `backbone/`, `core/`, `daq/`, or domain controllers (`ADR-019`); keep `core/` free of `backbone/`/`daq/`/`Protobuf`/`ZMQ`/`libusb`. Keep Linux ARM64 (`OK3568-C`) supported.
 - Record durable decisions in ADRs, specs, or `platform/governance/decision_log.md`.
