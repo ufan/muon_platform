@@ -35,6 +35,8 @@ requests in completed iterations.
 
 ## Active decisions
 
+- 2026-12-06 [instrument/verification] Use curated historical TBM records (`shentie.device_2_detector_api` and `analysis_tmp.shield_ring`, manually extracted from field TBM excavation logs and uploaded to the DB — not live PLC telemetry) to build a TBM PLC Simulator for replay development and verification — enables end-to-end testing of `muon_regimed`, `OperationalContext` regime transitions (`停止`/`拼装`/`掘进`), ring backfill, and `ExtrinsicsSynthesizer` without live TBM PLC access. Home: `docs/adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md`.
+
 - 2026-12-04 [process] Two-stage technical stack evaluation & priority-ranked fallback stack (`x86_64` Ubuntu desktop + hardware bench first, then OK3568-C/ARM64 SBC cross-compile): Stage 1 surveys standards/tools (`search_web`) for 2–3 candidates per layer; Stage 2 verifies docs/source (`codebase-memory-mcp`) and prototypes via subagents, then ranks 2–3 verified candidates (`P1` > `P2` > `P3`) for owner confirmation — implementing `P1` as the baseline behind a clean interface and keeping `P2`/`P3` as vetted fallbacks if bench/dev exposes limits in `P1`. Home: `governance/engineering_process.md`.
 
 - 2026-10-27 [process] Adopt the agent-native workflow gradually: review stays human in the loop (owner, or a separate agent session at the owner's request) until DAQ iteration 1 is complete; no agent review skill or delegation before then. Why: the project is still in its documentation and infrastructure phase; finish one iteration and fix more serious gaps first. Revisit at the end of DAQ iteration 1. Home: log-only.
