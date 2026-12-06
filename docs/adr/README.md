@@ -15,7 +15,7 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 
 | ADR | Decision | Status |
 |---|---|---|
-| [001](ADR-001_reconstruction_runtime.md) | Reconstruction is an in-process DAG (Taskflow), not services | Accepted; extended by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
+| [001](ADR-001_reconstruction_runtime.md) | Reconstruction is an in-process DAG (`oneTBB` per [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md); originally `Taskflow`), not services | Accepted; updated by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) and [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) |
 | [002](ADR-002_muon_edm_serialization.md) | Muon EDM is the scientific contract; serialization outside algorithms | Accepted; partially superseded by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
 | [008](ADR-008_data_sources_and_verification.md) | Offline data for components, live and replay for the online pipeline; no physics simulation | Accepted |
 | [011](ADR-011_test_data.md) | Versioned, immutable test datasets; bytes host-local, catalog in git | Accepted; amended 2026-10-23 |
@@ -24,7 +24,7 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 
 | ADR | Decision | Status |
 |---|---|---|
-| [003](ADR-003_hardware_domains_services_and_controllers.md) | Hardware domains: services and controllers. gRPC domain services over controllers that own control and safety; DAQ on a dedicated link | Accepted; partially superseded by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
+| [003](ADR-003_hardware_domains_services_and_controllers.md) | Hardware domains: services and controllers; DAQ on a dedicated link | Accepted; updated by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) and [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) |
 | [014](ADR-014_hardware_domains_transports.md) | Hardware domains: slow-control transports. Device map, bus owner per port, Modbus RTU now | Accepted; extended by [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) |
 
 ### Product and deployment
@@ -33,15 +33,16 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 |---|---|---|
 | [007](ADR-007_digital_twin.md) | Layered product architecture with a digital twin | Accepted |
 | [004](ADR-004_deployment_and_updates.md) | ARM64 edge, systemd, Debian packages; versioned config; version model open | Accepted; partially superseded by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) |
-| [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) | OK3568-C Buildroot C++17 target, hybrid DAQ tap, HTTP/WS edge API and multi-backend EDM I/O (Binary, ROOT, Parquet) | Accepted |
-| [017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md) | Calibration, online DQM (`muon_dqm`), SQLite+CSV conditions store, Standalone Asio + unified `HFSM2` instrument coordination | Accepted; partially superseded by [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) |
+| [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) | OK3568-C edge target, hybrid DAQ tap, HTTP/WS edge API and multi-backend EDM I/O (Binary, ROOT, Parquet) | Accepted; BSP/transport parts superseded by [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) |
+| [017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md) | Calibration, online DQM (`muon_dqm`), SQLite+CSV conditions store, Standalone Asio + unified `HFSM2` instrument coordination | Accepted; partially superseded by [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) and [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) |
 | [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) | Multi-domain instrument v2 (`SafetySupervisor` × `Lifecycle` × `Context`), 3-way thresholds + `HitCalibrator`, 3-DB split, `muon_regimed` context/ring fusion, `StationExtrinsics` and pure-consumer TSDB tap | Accepted |
+| [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) | Unified v3 architecture: `Protobuf + ZeroMQ` `Muon::Backbone`, outer `Muon::Gateway`, `contracts/wire` `CommsChampion`, standalone `MuonCore` (`oneTBB` configurable DAG + `NodeTap`), extracted `daq/`, `MuonCMake`, and verified OK3568-C BSP6 baseline | Accepted |
 
 ### Repositories
 
 | ADR | Decision | Status |
 |---|---|---|
-| [015](ADR-015_repository_and_instrument_layering.md) | One repository per domain; an instrument layer coordinates; dependencies point one way | Accepted |
+| [015](ADR-015_repository_and_instrument_layering.md) | One repository per domain; an instrument layer coordinates; dependencies point one way | Accepted; extended by [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) |
 
 ## Retired
 

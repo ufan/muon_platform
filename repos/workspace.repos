@@ -7,22 +7,37 @@ repositories:
     type: git
     url: git@github.com:ufan/muon_platform.git
     version: main
-    muon: {maturity: active, role: "system specs, decisions, workspace definition and the muon tool"}
-  core:
-    type: git
-    url: git@github.com:ufan/muon_core.git
-    version: main
-    muon: {maturity: active, role: "scientific domain: DAQ, scientific contracts, conditions interpretation, preprocess, recon, runners"}
+    muon: {maturity: active, role: "system specs, decisions, MuonCMake build modules, workspace definition and the muon tool"}
   contracts:
     type: git
     url: git@github.com:ufan/muon_contracts.git
     version: main
-    muon: {maturity: active, role: "system contracts: domain-service pattern, telemetry, time base (shared by core and instrument)"}
+    muon: {maturity: active, role: "system contracts: binary wire codecs (WireFx3), compiled protobuf IDLs, domain-service and JSON schemas"}
+  backbone:
+    type: git
+    url: git@github.com:ufan/muon_backbone.git
+    version: main
+    muon: {maturity: incubating, role: "intra-instrument backbone (Muon::Backbone): Protobuf + ZeroMQ + Asio RPC, StateBus LVC pub/sub and zero-copy SlabStore"}
+  gateway:
+    type: git
+    url: git@github.com:ufan/muon_gateway.git
+    version: main
+    muon: {maturity: incubating, role: "outer edge API gateway (Muon::Gateway + muon_gatewayd): quarantined libhv HTTP/WS/SSE/OpenMetrics + dynamic Protobuf JSON transcoding"}
+  core:
+    type: git
+    url: git@github.com:ufan/muon_core.git
+    version: main
+    muon: {maturity: active, role: "standalone hardware-free scientific SDK (MuonCore) & muon-pipe CLI: EDM, oneTBB configurable pipeline, preprocess, recon, conditions, Io"}
+  daq:
+    type: git
+    url: git@github.com:ufan/muon_daq.git
+    version: main
+    muon: {maturity: incubating, role: "detector acquisition domain: FX3 USB readout, HFSM2 device FSM, SlabStore publisher, MCAP recording, muon_daqd and muon_replay"}
   instrument:
     type: git
     url: git@github.com:ufan/muon_instrument.git
     version: main
-    muon: {maturity: incubating, role: "instrument coordinator (muon_instrumentd): 7x24 campaign orchestration, autonomous/manual control lease, calibration & microphonics policy", spec: instrument/SPEC.md}
+    muon: {maturity: incubating, role: "station runtime: hal, slow-control domains, regime, HFSM2 coordinator, muon_stationd, muon_online_pipe and muonctl", spec: instrument/SPEC.md}
   testdata:
     type: git
     url: git@github.com:ufan/muon_testdata.git

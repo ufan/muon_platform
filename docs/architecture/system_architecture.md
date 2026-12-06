@@ -60,7 +60,7 @@ Application -> instrument -> domain service API
 ```
 
 - Domain services expose typed capabilities plus lifecycle, status, health, alarms, `control_lease` and lease-exempt downward safety preemption (`safe_standby`, `abort`), with a three-layer structure (capability API → C++17 MCU-simulating domain controller → pluggable hardware or historical-trace adapter, [ADR-003](../adr/ADR-003_hardware_domains_services_and_controllers.md), [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md)). Every slow-control/sensor domain is declared `disabled | optional | required` per machine in `station_topology.toml`.
-- Service interfaces use protobuf/gRPC on rich Linux servers/gateways, or HTTP/JSON + WebSocket/SSE on Buildroot embedded edge targets ([ADR-003](../adr/ADR-003_hardware_domains_services_and_controllers.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)). High-rate DAQ raw streams use a local `ZMQ_PUB`/`SUB` tap paired with optional segmented MCAP recording rather than wrapping per-packet bytes in gRPC.
+- Service interfaces use the compiled internal **`Muon::Backbone`** (`Protobuf + ZeroMQ`: `inproc://` consolidated, `ipc://` local multi-process, `tcp://` remote; `gRPC C++` `P2` fallback), paired with a decoupled **`Muon::Gateway`** HTTP/REST + WebSocket/SSE outer perimeter (`libhv` `P1` / `Boost.Beast` `P2`, dynamic `Protobuf TypeResolver` transcoding, [ADR-019](../adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md)). Domain services and DAQ never embed HTTP servers. High-rate DAQ raw slabs (`10 KB/s – 50+ MB/s`) flow zero-copy over bounded `SlabStore` + `ZMQ` channels paired with optional segmented MCAP recording.
 - DAQ uses a dedicated high-rate link (USB today) and is never on a slow-control bus.
 - Slow control ([ADR-014](../adr/ADR-014_hardware_domains_transports.md), [ADR-018](../adr/ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md)): a versioned `device_map.toml` maps logical components to transport URIs (`rtu://` or `rtu-tcp://` direct in-process on exclusive ports; IEC 61158 `Modbus-TCP` `MBAP` via an optional write-priority per-port multiplexer `muon_mbusd` on shared half-duplex RS-485 buses; `sim://` or `replay://` for testing and historical field trace emulation).
 
@@ -103,9 +103,7 @@ downstream of imaging (§5.2).
 | analysis | Validate, calibrate and study outputs. |
 | conditions | Resolve geometry, mapping, alignment, calibration and telemetry intervals into immutable snapshots (§6). |
 
-Reconstruction is a configurable DAG (`Taskflow v3.11.x` C++17 initially, [ADR-001](../adr/ADR-001_reconstruction_runtime.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)). Algorithms consume EDM objects (`AIDASoft/podio` reference semantics) and
-immutable conditions; serialization stays behind a uniform `IFrameWriter`/`IFrameReader` interface outside algorithm logic. Every product carries quality and
-uncertainty. Offline and cloud exports support compact binary, dictionary-free CERN ROOT (`TTree`/`RNTuple`) and Arrow/Parquet ([ADR-002](../adr/ADR-002_muon_edm_serialization.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)).
+Reconstruction is a declarative TOML-configured DAG over **`oneTBB v2021.11.0`** (`flow::graph` + `task_arena`, `Taskflow v3.11.0` `P2`, [ADR-001](../adr/ADR-001_reconstruction_runtime.md), [ADR-019](../adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md)) with startup-fixed `ColumnSlot` `BatchFrame`s, bounded zero-malloc `FrameDepot`s, and arbitrary intermediate-node `NodeMetrics`/`NodeTap` observability. Algorithms consume EDM objects (`AIDASoft/podio` semantics) and immutable conditions via hardware-free `MuonCore` (`core/`) and link only `Muon::WireFx3` (`contracts/wire/`) — never `daq/` or `backbone/`. Offline and cloud exports support compact binary, dictionary-free CERN ROOT (`TTree`/`RNTuple`) and Arrow/Parquet ([ADR-002](../adr/ADR-002_muon_edm_serialization.md), [ADR-016](../adr/ADR-016_edge_buildroot_and_multi_backend_analytics.md)).
 
 ### 5.2 Processing stages
 
@@ -165,8 +163,7 @@ boundary is too wide.
 - Develop on Linux x86_64; deploy on Linux desktops and ARM64 edge appliances, with systemd and
   Debian packages. Atomic OTA and fleet management are later ([ADR-004](../adr/ADR-004_deployment_and_updates.md)).
 - Firmware: MCU-based domain controllers (RTOS not fixed); FPGA for detector front-end processing.
-- Software: C++ and CMake, Taskflow, protobuf/gRPC, Muon EDM, Arrow/Parquet; Qt/QML, VTK and
-  ParaView for visualization.
+- Software: C++17 and unified `MuonCMake`, `Intel oneTBB`, `Protobuf` + `ZeroMQ` (`Muon::Backbone`), quarantined `libhv` (`Muon::Gateway`), `Muon::EDM` / MCAP / `ROOT` / `Arrow`, `RKNPU2` on RK3568; Web, TUI, `muonctl`, Qt/QML, VTK and ParaView for UI/visualization.
 - Add a dependency only when it solves a real problem, supports ARM64 and does not weaken a boundary.
 
 ## 9. Verification
