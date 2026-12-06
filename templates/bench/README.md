@@ -1,8 +1,15 @@
 # Bench Test Facility & Local Credentials (`<workspace>/.muon/bench/`)
 
-Project-wise storage for hardware bench topology, remote archive paths, and
-database/daemon credentials — shared across scripts and AI tools in this
-workspace without ever entering Git or public networks.
+Minimal host-local storage for hardware bench connection aliases, bus safety
+constraints, and database/daemon credentials — shared across scripts and AI
+tools in this workspace without ever entering Git or public networks.
+
+> **Boundary with `study/ref/`:** Reusable, non-secret domain reference material
+> (MySQL/MongoDB schemas, `jw-srv-dev` archive layout, sanitized Grafana
+> dashboards, device management portal schemas, and field timelines) lives in
+> `study/ref/` and `study/timeline/` so `muon_study` can be cloned or copied
+> standalone into other projects. `.muon/bench/` keeps **only** the minimal
+> host-local wiring and secrets needed for codebase development and verification.
 
 ## Why `<workspace>/.muon/bench/`
 

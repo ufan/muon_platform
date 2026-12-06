@@ -1,7 +1,13 @@
-# Non-secret bench facility inventory (copy to <workspace>/.muon/bench/bench.yml, chmod 600).
-# NEVER put passwords, tokens, or SSH private keys in this file — reference env vars from credentials.env.
+# Minimal local bench wiring & credential bindings (copy to <workspace>/.muon/bench/bench.yml, chmod 600).
+# Secrets live ONLY in .muon/bench/credentials.env.
+# Reusable database schemas, archive layouts, Grafana/portal exports, and timelines live in study/ref/.
 
 schema_version: 1
+
+references:
+  database_schema: "study/ref/database.md"
+  archive_layout: "study/ref/archive.md"
+  timelines: "study/timeline/README.md"
 
 hosts:
   live_bench:
@@ -14,31 +20,11 @@ hosts:
 
   raw_archive:
     ssh_alias: "<archive-ssh-alias>"
-    role: "Historical muon observation & lifecycle backup archive (replicate of instruments' /data)"
-    paths:
-      fleet_archive:
-        path: "/data/muon/shentie"
-        access: "read-only"
-        devices: ["device_1", "device_2", "device_3", "device_4", "device_5"]
-        note: "Strictly read-only archive spanning testbench/bench, assembly, deploy, vibration, and field runs (DAQ binaries, configs, raw captures, preprocessed intermediates). Never modify files in place."
+    role: "Read-only fleet /data backup archive (layout in study/ref/archive.md)"
+    archive_root: "/data/muon/shentie"
+    access: "read-only"
 
-databases:
-  mongodb:
-    role: "Muon event & DAQ statistics database"
-    env_uri: "MUON_BENCH_MONGO_URI"
-    env_host: "MUON_BENCH_MONGO_HOST"
-    env_port: "MUON_BENCH_MONGO_PORT"
-    env_user: "MUON_BENCH_MONGO_USER"
-    env_password: "MUON_BENCH_MONGO_PASSWORD"
-    timestamp_tz: "UTC (Beijing = UTC+8)"
-    databases:
-      shentie: ["daq", "tracks", "tracks_2"]
-      analysis_tmp: ["shield_ring", "tracks_heat_stat", "tracks_rate_stat"]
-
-  mysql:
-    role: "Detector & environmental sensor database"
-    env_host: "MUON_BENCH_MYSQL_HOST"
-    env_port: "MUON_BENCH_MYSQL_PORT"
-    env_user: "MUON_BENCH_MYSQL_USER"
-    env_password: "MUON_BENCH_MYSQL_PASSWORD"
-    timestamp_tz: "Asia/Shanghai (UTC+8)"
+credentials_env_vars:
+  mongodb: ["MUON_BENCH_MONGO_URI", "MUON_BENCH_MONGO_HOST", "MUON_BENCH_MONGO_PORT", "MUON_BENCH_MONGO_USER", "MUON_BENCH_MONGO_PASSWORD"]
+  mysql: ["MUON_BENCH_MYSQL_HOST", "MUON_BENCH_MYSQL_PORT", "MUON_BENCH_MYSQL_USER", "MUON_BENCH_MYSQL_PASSWORD"]
+  control: ["MUON_AUTH_TOKEN"]
