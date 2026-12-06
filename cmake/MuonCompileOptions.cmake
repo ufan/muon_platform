@@ -25,9 +25,15 @@ endif()
 
 function(muon_enable_relocatable_rpath target_name)
   if(UNIX AND NOT APPLE)
+    set(_muon_rpath_entries "\$ORIGIN" "\$ORIGIN/../lib")
+    if(DEFINED CMAKE_INSTALL_LIBDIR AND NOT "${CMAKE_INSTALL_LIBDIR}" STREQUAL "")
+      list(APPEND _muon_rpath_entries "\$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+    endif()
+    list(REMOVE_DUPLICATES _muon_rpath_entries)
+    list(JOIN _muon_rpath_entries ":" _muon_install_rpath)
     set_target_properties(${target_name} PROPERTIES
       BUILD_RPATH_USE_ORIGIN ON
-      INSTALL_RPATH "\$ORIGIN:\$ORIGIN/../lib:\$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
+      INSTALL_RPATH "${_muon_install_rpath}"
     )
   endif()
 endfunction()
