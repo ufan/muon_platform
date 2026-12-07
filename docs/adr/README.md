@@ -37,6 +37,7 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 | [017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md) | Calibration, online DQM (`muon_dqm`), SQLite+CSV conditions store, Standalone Asio + unified `HFSM2` instrument coordination | Accepted; partially superseded by [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) and [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) |
 | [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) | Multi-domain instrument v2 (`SafetySupervisor` × `Lifecycle` × `Context`), 3-way thresholds + `HitCalibrator`, 3-DB split, `muon_regimed` context/ring fusion, `StationExtrinsics` and pure-consumer TSDB tap | Accepted |
 | [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) | Unified v3 architecture: `Protobuf + ZeroMQ` `Muon::Backbone`, outer `Muon::Gateway`, `contracts/wire` `CommsChampion`, standalone `MuonCore` (`oneTBB` configurable DAG + `NodeTap`), extracted `daq/`, `MuonCMake`, and verified OK3568-C BSP6 baseline | Accepted |
+| [020](ADR-020_v3_modular_contracts_edm_layering_and_webui.md) | Modular shared `contracts/`, 3-tier `MuonCore` EDM layering (Planar + TPC + Recon), multi-column concurrency & persistence, synchronized multi-domain replay, universal `CLI11`, physics optimization, and `uPlot` Web UI | Accepted |
 
 ### Repositories
 
