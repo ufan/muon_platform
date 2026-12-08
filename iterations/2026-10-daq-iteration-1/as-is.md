@@ -2,6 +2,12 @@
 
 Status: done (2026-11-12; citations verified; DAQ-7 … DAQ-12 approved; D13 resolved 2026-11-12 and D3 resolved 2026-12-02 by owner; external questions D1, D2, D4, D9–D12, D14 tracked in task 9). Iteration step 1 (engineering process §1). Legacy code is reference only.
 
+Navigation reconciled 2026-12-08: the hardware reference moved from `core/daq/ref/fx3/gen1/`
+to `daq/ref/fx3/gen1/` under ADR-019. Legacy source revisions, observations, discrepancy IDs
+and prior decisions below are preserved. Bench observations and the shared-codec extraction
+are tracked in [proposal](proposal.md#reconciliation-evidence-2026-12-08); they do not settle
+unanswered hardware/firmware questions by themselves.
+
 **Sources examined (read-only, locked):**
 
 | Reference | Revision | What it is |
@@ -10,7 +16,7 @@ Status: done (2026-11-12; citations verified; DAQ-7 … DAQ-12 approved; D13 res
 | `legacy/usb_app2`, branch `deploy` | `f9ba4e0` (2026-03-03) | Field version (matches field firmware: extracts and configures pedestal-subtracted relative thresholds; integrates quasi-online `data_process.sh` pipeline and muon track publishing after every file). `deploy-device-2` is identical; `deploy-device-3` (`5659534`) changes only the device id. |
 | `legacy/usb_app2`, branch `v3-dev` | `c3ecfc1` | "online recon added for windows". Not examined in detail. |
 | `legacy/muon400_process/src/fx3`, branch `hotfix` | `153382e` | **Offline converter**, not a USB reader: parses a raw capture and repacks it into the "USTC format" used by the legacy chain. |
-| Authoritative | `core/daq/ref/fx3/gen1/formal_protocol_spec.md` | Device ↔ host protocol (source document dated 2025-11-07/11). |
+| Authoritative | `daq/ref/fx3/gen1/formal_protocol_spec.md` | Device ↔ host protocol (source document dated 2025-11-07/11). |
 | Evidence | `testdata` raw captures (see `golden-data.md`) | Byte-level checks with an independent scanner written to the spec. |
 
 **Branch relationship (`daemon-dev` vs `deploy-*`, owner clarification 2026-11-12):**

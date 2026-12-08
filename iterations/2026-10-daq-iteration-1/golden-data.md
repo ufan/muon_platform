@@ -1,6 +1,6 @@
 # Golden-data plan: DAQ (task 2 → task 3)
 
-Status: provisional (2026-10-23; fixture set and values are decision request DAQ-6). Iteration step 2 (engineering process §1), ADR-011.
+Status: provisional (2026-10-23; fixture set and values are decision request DAQ-6; navigation reconciled 2026-12-08). Iteration step 2 (engineering process §1), ADR-011.
 
 ## 1. What exists
 
@@ -15,7 +15,7 @@ chain's outputs: `*_ustcformat.dat` from the fx3 converter, per-link files start
 | `150fullsys@v1` | 971 | 3–4 ADMs, HV and gain scans (`detector1/gain0x17/…`) |
 | `shentie@v1` | 855 | 3 ADMs; baseline and cosmic; assembly tests (`assembly/…`); some files start with status frames |
 
-**Not available:**
+**Not available in the original placeholder datasets** (this is not a claim about later rewrite bench captures):
 - recordings of the **command/status exchange**, since `usb_app2` keeps only a GUI log;
 - run metadata (configuration sent, thresholds, operator actions);
 - any capture of fault behaviour (missing status, recovery, Stop during load).
@@ -24,11 +24,11 @@ chain's outputs: `*_ustcformat.dat` from the fx3 converter, per-link files start
 
 - **usb_app2:** only with the hardware (PyQt GUI, Windows-oriented). It can't be run headless, so it can't produce DAQ-level outputs for comparison in CI. It is useful once on `jw-muon-150test` to record a reference session (below).
 - **fx3 converter:** runs offline; it builds with C++20 + Boost, but I haven't run it. Its outputs (`*_ustcformat.dat`) already sit next to many raw files. They're a reference for **decoding** (preprocess iteration), not for DAQ.
-- **Structural expectations** come from an independent scanner written to the spec (scratch script used for `as-is.md` §4). Each number is hand-checkable against the spec. Task 3 turns it into a test helper in `core/daq/tests/`.
+- **Structural expectations** come from an independent scanner written to the spec (scratch script used for `as-is.md` §4). Each number is hand-checkable against the spec. Task 3 recorded its C++ test-helper implementation on 2026-12-04; the extracted fixtures and pins now live in `daq/tests/`.
 
 ## 3. Proposed DAQ fixtures
 
-These become a curated dataset, proposed id `fx3-gen1-raw@v1`. It is imported with `muon testdata import` in task 3, after owner approval, and pinned in `core/daq/tests/golden.yml`.
+These become a curated dataset, proposed id `fx3-gen1-raw@v1`. It is imported with `muon testdata import` in task 3, after owner approval, and pinned in `daq/tests/golden.yml`.
 
 | Fixture | Source (current placeholder path) | Size | Covers |
 |---|---|---|---|
@@ -37,7 +37,7 @@ These become a curated dataset, proposed id `fx3-gen1-raw@v1`. It is imported wi
 | F3 cosmic, 4 ADMs | `150fullsys@v1 detector1/gain0x17/845v860v_3sigma_neg10sigma/run-110.dat` | 2.8 MB | 4 ADMs |
 | F4 cosmic, full 10-min file | `nankeda@v1 run-1.dat` | 24 MB | 123,864 frames; 18 timestamp wraps |
 
-Small cuts of F1 and F2 (including the status frames: bytes `[0:640740]` of F1 with 198 baseline frames and 3 leading status frames `fa0602fe`, `fa0604fe`, `fa0707fe`, and bytes `[0:129880]` of F2 with 330 cosmic frames, 3 leading status frames `fa0504fe`, `fa8104fe`, `fa0707fe`, and 1 timestamp wrap) are committed in `core/daq/tests/fixtures/` as tier T0 (ADR-011). They record their source `id@version` and SHA-256 digests in `core/daq/tests/fixtures/README.md`, so unit tests (`daq.fx3_stream_demux_t0`, `daq.raw_segment_roundtrip`) run without the data root.
+Small cuts of F1 and F2 (including the status frames: bytes `[0:640740]` of F1 with 198 baseline frames and 3 leading status frames `fa0602fe`, `fa0604fe`, `fa0707fe`, and bytes `[0:129880]` of F2 with 330 cosmic frames, 3 leading status frames `fa0504fe`, `fa8104fe`, `fa0707fe`, and 1 timestamp wrap) are committed in `daq/tests/fixtures/` as tier T0 (ADR-011), originally in core and now in the extracted daq repository. They record their source `id@version` and SHA-256 digests in `daq/tests/fixtures/README.md`, so unit tests (`daq.fx3_stream_demux_t0`, `daq.raw_segment_roundtrip`) run without the data root.
 
 ## 4. Expected values and tolerances
 
@@ -55,7 +55,13 @@ Full-frame verification (`daq.fx3_golden_replay`, C++17 `Fx3StreamDemuxer` + `Sc
 - **Capture/replay (FR-004/005):** the rewrite's persisted data stream must be **byte-identical** to the input data frames. Status frames go to a separate status log and are excluded from the data stream (as-is D8).
 - **Validation counters (FR-009):** zero CRC, continuity and sync errors on these fixtures. Corrupted copies (a flipped bit, a dropped frame, a truncated tail) must raise exactly one error of the right kind.
 
-## 5. Hardware reference session (needs the owner, on `jw-muon-150test`)
+## 5. Hardware reference session (pending owner scheduling)
+
+This is the planned **legacy** reference session, not the December 4 rewrite bench result.
+The catalog contains neither `fx3-gen1-session@v1` nor `fx3-gen1-raw@v1` at reconciliation.
+No complete session artifact set is linked here, so task 10 remains open. Reconfirm hardware
+availability and the matching firmware variant before scheduling `jw-muon-150test` or another
+owner-selected host. Import into the support dataset repository requires explicit approval.
 
 Record one complete `usb_app2` session (`daemon-dev`) with Linux `usbmon` (pcap, e.g. `tshark -i usbmon<bus>`):
 1. Check → Reg02 → Reg03 → thresholds → Th_value → mode baseline → trigger layers → Start → about 2 min → Stop;
@@ -63,3 +69,15 @@ Record one complete `usb_app2` session (`daemon-dev`) with Linux `usbmon` (pcap,
 3. plus one deliberate fault (unplug or reset during acquisition).
 
 This gives the command/status golden sequence, real status timings, and one fault trace. Store it as `fx3-gen1-session@v1`, together with the GUI log and the Excel thresholds used.
+
+## 6. Evidence limits and current navigation (2026-12-08)
+
+The numeric expectations, tolerances, source datasets, byte cuts and historical verification
+above are unchanged. Current pins are `daq/tests/golden.yml`; provenance hashes remain in
+`daq/tests/fixtures/README.md`. The dotted `daq.*` names above identify historical tests;
+the current DAQ build registers `daq_fx3_golden_replay` and `daq_raw_segment_roundtrip`.
+No fixture replay or hardware test was performed by the documentation reconciliation.
+
+The separate December 4 rewrite bench result is preserved in [tasks](tasks.md#recorded-validation-historical).
+It does not demonstrate that the legacy USB trace, GUI log and thresholds required by §5 were
+recorded, nor does it validate later v3 changes, ARM64 hardware, or sustained operation.

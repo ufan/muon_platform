@@ -1,31 +1,59 @@
 # Tasks
 
-Repositories after 2026-10-23 (ADR-015, repository model): DAQ is `core/daq/`; its contracts are in `core/contracts/`.
-Statuses: `todo | draft | provisional | blocked: owner | blocked: external | done`. DAQ-n ids are decision requests in `proposal.md` `## Decision requests`.
+Reconciled 2026-12-08 against accepted ADR-019/020. Paths are workspace-relative unless stated.
+DAQ moved from `core/daq/` to `daq/`; shared codec/control contracts are in `contracts/`,
+transport in `backbone/`, and outer HTTP in `gateway/`. Earlier scientific schemas remain in
+`core/contracts/`; see [contract inventory](contracts.md) and [proposal evidence](proposal.md#reconciliation-evidence-2026-12-08).
+Statuses: `todo | draft | provisional | blocked: owner | blocked: external | done`.
+DAQ-n IDs refer to decision requests in `proposal.md`. Dated results below are historical,
+not fresh verification of the v3 checkout. Task IDs and prior approvals are preserved.
 
 | # | Repo | Task | Spec IDs | Verification | Status |
 |---|---|---|---|---|---|
-| 1 | platform, core | Decide wire-protocol ownership (DAQ-1): `daq/ref` owns it; `contracts/wire` removed | — | decision recorded in proposal | done |
-| 2 | (legacy) | Archaeology of `usb_app2` and `legacy/muon400_process/src/fx3` → `as-is.md`, `golden-data.md` (skill `muon-legacy-archaeology`) | daq:FR-001…daq:FR-006 | reviewer check (owner, citations); owner settles DAQ-7 … DAQ-12 | done (2026-11-12: citations verified; DAQ-7 … DAQ-12 approved; D13 and `daemon-dev` vs `deploy-*` recorded) |
-| 3 | core, testdata | Golden-data plan: pick raw datasets from `testdata` (placeholders today, ADR-011), add the first recorded captures from `jw-muon-150test` as new `testdata` ids, pin them in `core/daq/tests/golden.yml` → `golden-data.md` | daq:FR-004, daq:FR-005, daq:FR-009 | fixtures replay (`daq.fx3_stream_demux_t0`, `daq.fx3_golden_replay`) | blocked: owner (core T0 cuts, `Fx3StreamDemuxer`, `golden.yml` & 148,093-frame CRC check done 2026-12-04, excluding deprecated `150only@v1`; `muon testdata import fx3-gen1-raw` awaits owner `ask` approval on DAQ-6) |
-| 4 | core | `contracts/science/fsm/daq_device.yaml` from the state machine spec | daq:FR-001 | table review; transition tests generated or checked | done (2026-12-03: 9-state board-independent v2 contract, `fx3/gen1/profile.yaml`, C++17 coordinator + `IBoardAdapter` interfaces & exhaustive tests; DAQ-13 … DAQ-16 approved) |
-| 5 | core | Raw-capture format + run metadata (`DAQ-2` multi-channel Foxglove MCAP `mcap.v1`; builds on provisional `DAQ-4` and `DAQ-5`), including provenance, realtime parse diagnostics and time-sync fields; `contracts/system/time/` | daq:FR-004, daq:FR-005, daq:FR-011 | schema review + `daq.raw_segment_roundtrip`, `daq.contracts_schema_check` | provisional (2026-12-04: upgraded from `muon.rawseg.v1` to multi-channel Foxglove MCAP `mcap.v1` + `parse_diagnostics.schema.json` + `PosixSyncFileWriter` + `1 Hz` chunk flush + `onChunk` CRC-32 + bare `.dat` fallback per `daq:ADR-010`; `DAQ-2` approved, awaits `DAQ-4` review) |
-| 6 | core | `contracts/system/domain_service/` pattern (RFC 9457 + CloudEvents 1.0) + `contracts/science/api/` DAQ service API (OpenAPI 3.1.0 + AsyncAPI 3.0.0 + OpenMetrics 1.0) on top of it | daq:FR-007 | schema review + `daq.contracts_schema_check` | provisional (2026-12-04: upgraded to OpenAPI 3.1.0 + AsyncAPI 3.0.0 + RFC 9457 + CloudEvents 1.0 + OpenMetrics 1.0 per `daq:ADR-010`) |
-| 7 | — | ~~Pin the new `contracts` revision in `west.yml`~~: obsolete, because contracts change together with core (engineering process §4) | — | — | obsolete |
-| 8 | core | Implementation following `core/daq/doc/implementation-priorities.md` and `daq:ADR-010` `P1` baseline (`SlabStore`, `Foxglove MCAP`, `ZeroMQ` `IRawStreamTap`, `libhv` `IControlServer`, `CommsChampion` wire codec, `libusb-1.0` async FX3 adapter) | daq:FR-001…daq:FR-012 | `muon verify core` (12/12 CTests) + Phase 1 live FX3 bench (`shentie-device-3`) | provisional (2026-12-04: Wave 1 `P1` `muon_daqd` implemented and passed Phase 1 live FX3 bench on `shentie-device-3`: baseline 4,647 frames, cosmic 206,397 frames @ ~11.5 kHz, volatile re-arm + abort recovery 5,211 frames, 0 CRC/continuity/sync/chip errors, Zstd MCAP + `/daq/parse_diag` + `run_manifest.json` + ZeroMQ + HTTP/SSE/WS/OpenMetrics) |
-| 9 | (external) | Hardware/firmware answers to `as-is.md` D1, D2, D4, D9–D12, D14; record them in `core/daq/ref/fx3/gen1/` | daq:FR-001…daq:FR-006 | answers recorded | blocked: external |
-| 10 | core, testdata | Hardware reference session on `shentie-device-3` / `jw-muon-150test` (`golden-data.md` §5) → `fx3-gen1-session@v1` | daq:FR-001, daq:FR-002 | session recorded | ready for Phase 1 bench (`shentie-device-3` freed 2026-12-04; `muon testdata import` remains `ask`) |
-| 11 | core | Set up `core/openspec/` from `platform/templates/project/openspec/` (`openspec init`; `openspec/config.yaml` with core's placeholders), needed before any baseline change (step 3) | — | `openspec validate --all --strict`; `muon verify core` | done (core 5488135) |
+| 1 | platform, contracts, daq | Wire-protocol ownership (DAQ-1): original reference ownership recorded; ADR-019 now places the shared codec in `contracts/wire/fx3/` with hardware references in `daq/ref/fx3/gen1/` | — | DAQ-1 historical decision; accepted ADR-019 and repository model | done (original decision; later supersession documented, not a new approval) |
+| 2 | platform; legacy references read-only | Archaeology of `usb_app2` and `legacy/muon400_process/src/fx3` → `as-is.md`, `golden-data.md` | daq:FR-001…daq:FR-006 | historical owner citation review | done (2026-11-12: citations verified; DAQ-7 … DAQ-12 approved; D13 and firmware variants recorded) |
+| 3 | daq, testdata | Curate F1–F4 as `fx3-gen1-raw@v1`; current pins in `daq/tests/golden.yml`, T0 cuts in `daq/tests/fixtures/` | daq:FR-004, daq:FR-005, daq:FR-009 | current `daq_fx3_golden_replay`; historical `daq.fx3_stream_demux_t0` and `daq.fx3_golden_replay` results | blocked: owner (148,093-frame check recorded 2026-12-04; deprecated `150only@v1` excluded; DAQ-6 selection remains provisional and curated import requires explicit `ask` approval) |
+| 4 | daq; retained schema in core | Board-independent 9-state device FSM; table retained in `core/contracts/science/fsm/daq_device.yaml`, test copy in `daq/tests/contracts/daq_device.yaml`; target profile in `daq/ref/fx3/gen1/profile.yaml` | daq:FR-001 | current `daq_state_machine_smoke`; baseline-change evidence still needed separately | done (2026-12-03 implementation/decision milestone; DAQ-13 … DAQ-16 approved; does not establish a v3 behaviour baseline) |
+| 5 | daq, contracts; retained schemas in core | Raw capture, provenance, run metadata, diagnostics and time fields; inventory in `contracts.md` | daq:FR-004, daq:FR-005, daq:FR-011 | current `daq_raw_segment_roundtrip`, `contracts.schemas`; schema/provenance review | provisional (DAQ-2 approved 2026-12-04; DAQ-4 review and DAQ-5 firmware semantics remain open; historical MCAP implementation evidence preserved below) |
+| 6 | contracts, backbone, daq, gateway | Domain-service conventions and typed DAQ RPC; outer HTTP/WS/SSE/OpenMetrics in gateway; earlier OpenAPI/AsyncAPI retained in core | daq:FR-007 | `muon verify contracts backbone daq gateway`; API/baseline review and old-to-v3 conformance evidence outstanding | provisional (earlier API work recorded 2026-12-04; v3 implementation commits in proposal do not substitute for approval) |
+| 7 | platform | Historical task: pin contracts revision in `west.yml` | — | original task became obsolete when contracts shared core's revision; independent repositories now follow platform manifests | done (historical task superseded; no new pin update authorized by reconciliation) |
+| 8 | daq, contracts, backbone, gateway | Acquisition service implementation under ADR-019/020: shared WireFx3, Backbone RPC/SlabStore, MCAP and async libusb; gateway hosts HTTP | daq:FR-001…daq:FR-012 | current `muon verify contracts backbone daq gateway`; December 4 bench result applies to the earlier implementation only | provisional (Wave 1 bench passed 2026-12-04; later v3 extraction/RPC changes exist; current revision validation, baseline and review evidence remain to be linked) |
+| 9 | external; daq references | Hardware/firmware answers to `as-is.md` D1, D2, D4, D9–D12, D14 | daq:FR-001…daq:FR-006 | authoritative answers recorded in `daq/ref/fx3/gen1/` | blocked: external (bench observations do not replace firmware confirmation) |
+| 10 | daq, testdata | Legacy command/status reference session (`golden-data.md` §5) → `fx3-gen1-session@v1`, with USB trace, GUI log and thresholds | daq:FR-001, daq:FR-002 | verify required artifacts and provenance; curated import is `ask` | blocked: owner (hardware scheduling and import approval; no catalogued session found during reconciliation; December 4 rewrite bench is a separate result) |
+| 11 | core, daq | Original OpenSpec setup in core, now also present in extracted daq | — | `core/openspec/config.yaml` and `daq/openspec/config.yaml` exist; no baseline changes/specs found in either directory | done (original core setup commit `5488135`; configuration existence does not advance capability baseline approval) |
+
+## Recorded validation (historical)
+
+- 2026-12-04, task 3: full-frame CRC-32/MPEG-2 verification across all **148,093** F1–F4
+  frames, T0 cuts, `Fx3StreamDemuxer` and `ScanFx3RawStream` recorded complete up to the
+  curated-import gate. See [golden-data](golden-data.md) for exact expectations and provenance.
+- 2026-12-04, tasks 5/6: MCAP `mcap.v1`, `PosixSyncFileWriter`, 1 Hz chunk flush, chunk CRC,
+  parse diagnostics and bare `.dat` fallback recorded implemented; DAQ-2 approved. Earlier
+  API schemas used OpenAPI 3.1.0, AsyncAPI 3.0.0, RFC 9457, CloudEvents 1.0 and OpenMetrics 1.0.
+- 2026-12-04, task 8: earlier core-hosted implementation recorded **12/12 CTests** and Phase 1
+  live FX3 bench on `shentie-device-3` (`04b4:00f1`, `deploy` / `field_relative`, 3 online
+  ADMs `0x07`, 6 chips/ADM). Baseline: **4,647 frames, 3,568,896 hits**. Cosmic:
+  **206,397 frames at ~11.5 kHz, 1,251,756 hits**. Stop → volatile re-arm start → abort
+  recovery → disconnect: **5,211 frames**. Reported **0 CRC/continuity/sync/chip/hit-channel
+  errors**, sealed SHA-256 Zstd MCAP, `/daq/parse_diag`, `run_manifest.json`, ZeroMQ and
+  then-embedded HTTP/SSE/WS/OpenMetrics, with `slab_active_slots=0`.
+  `daq/ref/fx3/gen1/profile.yaml` retains the Stop no-ACK and 1000 ms reset-settle observations.
+  The original tracker did not bind this result to an exact tested commit or artifact report;
+  retain that traceability gap rather than treating it as v3 acceptance.
 
 ## Next
 
-- Settled 2026-10-27: DAQ-3 and DAQ-7 … DAQ-12 approved. DAQ-7 … DAQ-12 land in the device FSM and
-  raw capture baseline changes (step 3). Still to settle: DAQ-6 after the full-frame CRC check (task 3),
-  DAQ-4 and DAQ-2 with task 5, DAQ-5 after the firmware answer (task 9).
-- Settled 2026-11-12: Task 2 complete (`as-is.md` citations verified; `daemon-dev` vs `deploy-*` firmware/threshold distinction and D13 recorded).
-- Settled 2026-12-03: Task 4 complete (`daq_device.yaml` v2 9-state contract, `fx3/gen1/profile.yaml`, C++17 coordinator & `IBoardAdapter` interfaces; DAQ-13 … DAQ-16 approved; platform ADR-016 and core architecture recorded).
-- Completed up to `ask` gate 2026-12-04: Task 3 in `core` (T0 cuts `f1_baseline_t0.dat` & `f2_cosmic_t0.dat` from `shentie@v1` excluding deprecated `150only@v1`, C++17 `Fx3StreamDemuxer` + `ScanFx3RawStream`, `core/daq/tests/golden.yml`, and full-frame CRC-32/MPEG-2 verification across all 148,093 frames of F1–F4). Ready for owner `ask` approval on `DAQ-6` to run `muon testdata import fx3-gen1-raw`.
-- Updated 2026-12-04 (`daq:ADR-010`, `ADR-016` refined): Owner approved Stage-2 priority-ranked technical stack (`P1 > P2 > P3`) and `DAQ-2` (multi-channel **Foxglove MCAP v2.2.0**). Upgrading Tasks 5 & 6 to OpenAPI 3.1.0 + AsyncAPI 3.0.0 + RFC 9457 + CloudEvents 1.0 + OpenMetrics 1.0 and Foxglove MCAP `mcap.v1`, plus implementing `P1` `SlabStore`, `ZmqStreamTap`, and `LibhvControlServer`, ahead of Phase 1 hardware bench verification on `shentie-device-3`.
-- External (task 9): questions D1, D2, D4, D9, D10, D11, D12, D14 for the hardware/firmware side (D3 resolved unsupported 2026-12-02; ChipFrame 1-based `0x01..0x80` channel IDs clarified in `formal_protocol_spec.md` & `protocol.asn` on 2026-12-04).
-- Owner with hardware (task 10): Phase 1 bench host `shentie-device-3` (`deploy` / `field_relative`, Cypress FX3 `04b4:00f1`) is available for live verification (`jw-muon-150test` currently in use).
-- Hardware tests: Phase 1 live FX3 bench on `shentie-device-3` (`04b4:00f1`, `field_relative`, 3 online ADMs `0x07`, 6 chips/ADM) passed 100% on 2026-12-04 — baseline (`4,647` frames, `3,568,896` hits), cosmic (`206,397` frames @ ~11.5 kHz, `1,251,756` hits), and fault/recovery (`stop` -> volatile re-arm `start` -> `abort` recovery -> `disconnect`, `5,211` frames) with `0` CRC/continuity/sync/chip/hit-channel errors, cleanly sealed SHA-256 Zstd MCAP + `/daq/parse_diag` + `run_manifest.json` + zero-copy ZeroMQ + HTTP/SSE/WS/OpenMetrics (`slab_active_slots=0`). Hardware-verified `Stop (0x07, 0x00)` no-ACK and `post_stop_settle_ms: 1000` FPGA reset settle laws recorded in `core/daq/ref/fx3/gen1/`.
+- Task 3 / DAQ-6: obtain fixture-selection decision and explicit approval to import into `testdata`;
+  retain placeholder pins, exact expectations, and exclusion of `150only@v1` until then.
+- Task 5 / DAQ-4: review provenance and clock-correlation fields against retained schemas and
+  current v3 contracts. DAQ-2 is already approved; do not request that approval again.
+- Task 9 / DAQ-5: obtain firmware answers for D1, D2, D4, D9–D12 and D14, especially timestamp
+  width and reset semantics. D3 is resolved unsupported; D13's firmware distinction is recorded.
+- Tasks 4–8: link capability-specific baseline changes, approval/landing records, validation and
+  independent readiness evidence before advancing playbook steps. Existing code alone is insufficient.
+- Task 10: arrange the legacy reference session and record command/status traces and provenance;
+  recheck hardware availability instead of assuming December 4 availability still holds.
+- Task 8: attach revision-bound v3 test results, then hardware integration and soak evidence.
+  Follow [ARM64 workflow](../../governance/ok3568_cross_compile.md) for board roles and checks;
+  distinguish native software replay on `ok3568-device-1` from hardware integration on
+  `ok3568-device-2`. Workflow instructions and December 4 x86_64 results do not establish ARM64 acceptance.

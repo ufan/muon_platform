@@ -1,13 +1,30 @@
 # Contract changes
 
-| Contract | Path in `core/contracts/` (repository model) | Change | Compatibility |
-|---|---|---|---|
-| Device state machine | `science/fsm/daq_device.yaml` | new (`schema_version: 2`), board-independent 9-state lifecycle + orthogonal status dimensions (`daq/doc/specs/state_machine.md`, `daq:ADR-008`); target wire/step details in `core/daq/ref/fx3/gen1/profile.yaml` | additive (0.x; v1 → v2 pre-baseline on branch) |
-| Domain-service pattern | `system/domain_service/domain_service.schema.json` | new: lifecycle, health, alarms, command/watch envelopes + RFC 9457 `ProblemDetails` + CNCF CloudEvents 1.0 `CloudEvent` that the DAQ API builds on (future domains copy it) | additive (0.x; provisional, task 6) |
-| Service API | `science/api/{openapi.yaml,asyncapi.yaml,daq_status.schema.json}` | new: OpenAPI 3.1.0 + AsyncAPI 3.0.0 + OpenMetrics 1.0, from `daq/doc/specs/service-api.md` & `daq_device.yaml` v2, on top of `system/domain_service` (`daq:ADR-010`) | additive (0.x; provisional, task 6) |
-| Raw capture + run metadata | `science/persistence/{mcap_segment_profile.yaml,parse_diagnostics.schema.json,run_manifest.schema.json}` | new (`mcap.v1`, multi-channel Foxglove MCAP v2.2.0: `/daq/raw_frames`, `/daq/parse_diag`, `/daq/status_frames`, `/daq/clock_corr` + `muon.run_provenance`); reserves provenance, clock-correlation and `backup_committed` fields (`DAQ-2` approved, `DAQ-4`) | additive (0.x; provisional, task 5) |
-| Time base | `system/time/{timestamp.schema.json,clock_correlation.schema.json}` | new: `Timestamp`, `ClockCorrelation` (system architecture §6, DAQ-4, DAQ-5) | additive (0.x; provisional, task 5) |
-| Raw stream to consumers | `science/pipeline/raw_stream_chunk.schema.json` | new: formalized ZeroMQ `ipc://` / `tcp://` live tap & MCAP segment replay chunk descriptor (`daq:ADR-009`, `daq:ADR-010`, `daq:FR-011`) | additive (0.x; provisional, task 5) |
-| Wire protocol | `wire/` | **removed**: owned by `core/daq/ref/fx3/gen1/` (decision 1, 2026-10-22) | n/a |
+Reconciled 2026-12-08. Paths below are workspace-relative. Current ownership follows accepted
+[ADR-019](../../docs/adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md),
+[ADR-020](../../docs/adr/ADR-020_v3_modular_contracts_edm_layering_and_webui.md) and the
+[repository model](../../docs/architecture/repository_model.md).
+An existing file establishes an artifact location, not approval or v3 conformance.
 
-While core is the only consumer, a contract and its consumer change in one commit in core (engineering process §4).
+| Contract | Current artifact / ownership | Earlier artifact retained in checkout | Planning / compatibility status |
+|---|---|---|---|
+| Device state machine | `daq` implementation; target profile `daq/ref/fx3/gen1/profile.yaml`; test table `daq/tests/contracts/daq_device.yaml` | `core/contracts/science/fsm/daq_device.yaml` (v2, 9-state lifecycle) | Task 4 milestone and DAQ-13…16 approvals retained; baseline and table conformance evidence still required. Do not infer the two tables remain synchronized. |
+| Domain-service conventions | `contracts/system/domain_service/domain_service.schema.json`; transport envelope `contracts/proto/muon/v1/envelope.proto` | `core/contracts/system/domain_service/` | Earlier RFC 9457/CloudEvents descriptions remain; ADR-019/020 establish internal Protobuf/Backbone service transport. |
+| DAQ control/status API | `contracts/proto/muon/v1/daq.proto` with shared `common.proto`; Backbone RPC, external HTTP/WS/SSE/OpenMetrics in `gateway` | `core/contracts/science/api/{openapi.yaml,asyncapi.yaml,daq_status.schema.json}`; `daq/doc/specs/service-api.md` is still an initial proposal | Task 6 provisional. Embedded DAQ HTTP is superseded; earlier endpoint shapes must not be assumed to describe gateway routes. |
+| Raw capture, diagnostics and manifest | `daq` persistence; retained profile and schemas in `core/contracts/science/persistence/{mcap_segment_profile.yaml,parse_diagnostics.schema.json,run_manifest.schema.json}` | Same scientific schema directory remains in core | MCAP `mcap.v1` / DAQ-2 approved 2026-12-04; DAQ-4 remains provisional. Historic chunk flush/CRC and `.dat` fallback evidence is in tasks; current conformance must be verified. |
+| Time base | `contracts/system/time/{timestamp.schema.json,clock_correlation.schema.json}` plus current DAQ/shared Protobuf messages | `core/contracts/system/time/` copies | DAQ-4/5 provisional; duplicate files do not prove equivalent semantics or firmware confirmation. |
+| Raw stream to consumers | Backbone SlabStore/transport, DAQ publication and shared `contracts/proto/muon/v1/{common,daq}.proto` messages | `core/contracts/science/pipeline/raw_stream_chunk.schema.json` | Earlier JSON chunk descriptor retained; no wire compatibility with current Protobuf hot plane is inferred. Task 8 validation remains provisional. |
+| Device wire protocol and codec | Hardware evidence in `daq/ref/fx3/gen1/`; shared `Muon::WireFx3` codec in `contracts/wire/fx3/` | DAQ-1 formerly removed `contracts/wire/`; reference directory also contains `schema/protocol.{asn,fbs,proto}` | ADR-019 supersedes the old removal/ownership decision. The presence of draft schema files does not establish authority; hardware reference evidence governs, with codec conformity needing tests. |
+
+## Historical compatibility and verification
+
+The earlier inventory described additions as provisional 0.x contracts committed with their sole
+consumer in core. That is historical, not the current multi-repository versioning model. No
+contract files, format versions or compatibility guarantees are changed by this reconciliation.
+Earlier `muon.rawseg.v1` fallback and `mcap.v1` decisions remain in DAQ-2's historical wording.
+
+Current verification entry points are `muon verify contracts backbone daq gateway`; relevant
+registered checks include `contracts.schemas`, `contracts.wire_fx3_test`, `contracts.proto_test`,
+`daq_state_machine_smoke`, `daq_raw_segment_roundtrip` and `daq_raw_stream_replay_test`.
+Earlier dotted `daq.*` test names in dated evidence refer to the old core-hosted build. These
+commands are navigation for later verification, not a claim they were run during reconciliation.
