@@ -63,6 +63,10 @@ bench topology in `<workspace>/.muon/bench/bench.yml` and live secrets in
 and load them via `source platform/templates/bench/load_bench_env.sh` (which refuses broader
 permissions). Templates and security rules live in [`platform/templates/bench/README.md`](../templates/bench/README.md).
 
+**OK3568-C ARM64 cross-compilation & board verification** uses the daily Buildroot 2024.02 VM,
+`platform/cmake/toolchains/ok3568-aarch64.cmake`, and the two-board split (development verification
+vs. full system bench) recorded in `.muon/bench/bench.yml`. See [`ok3568_cross_compile.md`](ok3568_cross_compile.md).
+
 ## 2. Workspace layout
 
 ```text

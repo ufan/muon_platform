@@ -44,6 +44,7 @@ if(NOT DEFINED OK3568_TOOLCHAIN_ROOT OR "${OK3568_TOOLCHAIN_ROOT}" STREQUAL "")
     endif()
     if(NOT _ok3568_skip_buildroot)
       foreach(_br_host IN ITEMS
+          "/home/forlinx/app-sdk/aarch64-buildroot-linux-gnu_sdk-buildroot"
           "${OK3568_BSP_ROOT}/buildroot/output/rockchip_ok3568-c/host"
           "${OK3568_BSP_ROOT}/buildroot/output/latest/host"
           "${OK3568_BSP_ROOT}/buildroot/output/host")

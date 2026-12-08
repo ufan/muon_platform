@@ -24,6 +24,33 @@ hosts:
     archive_root: "/data/muon/shentie"
     access: "read-only"
 
+  ok3568_build_vm:
+    ssh_alias: "<build-vm-ssh-alias>"
+    jump_host: "<vm-host-ssh-alias>"
+    vm_domain: "<libvirt-domain>"
+    role: "OK3568-C Linux 6.1.118 / Buildroot 2024.02 cross-compile & BSP build VM"
+    bsp_root: "/home/forlinx/work/sdk"
+    app_sdk: "/home/forlinx/app-sdk/aarch64-buildroot-linux-gnu_sdk-buildroot"
+    job_runner: "/home/forlinx/dev-env/run-job.sh"
+    constraints:
+      - "Serialize BSP builds on the shared SDK tree; keep vendor reference VM powered off."
+
+  ok3568_dev_board:
+    ssh_alias: "<dev-board-ssh-alias>"
+    eth0_mac: "<mac>"
+    usb_debug_host: "<debug-host>"
+    role: "Dedicated OK3568-C development verification board"
+    constraints:
+      - "Verify /sys/class/net/eth0/address and binary SHA-256 before execution; never flash/reboot unrequested."
+
+  ok3568_bench_board:
+    ssh_alias: "<bench-board-ssh-alias>"
+    eth0_mac: "<mac>"
+    usb_debug_host: "<debug-host>"
+    role: "Full system bench test & integration test OK3568-C board"
+    constraints:
+      - "Reserved for full system bench and integration testing; verify MAC and SHA-256 before execution."
+
 credentials_env_vars:
   mongodb: ["MUON_BENCH_MONGO_URI", "MUON_BENCH_MONGO_HOST", "MUON_BENCH_MONGO_PORT", "MUON_BENCH_MONGO_USER", "MUON_BENCH_MONGO_PASSWORD"]
   mysql: ["MUON_BENCH_MYSQL_HOST", "MUON_BENCH_MYSQL_PORT", "MUON_BENCH_MYSQL_USER", "MUON_BENCH_MYSQL_PASSWORD"]
