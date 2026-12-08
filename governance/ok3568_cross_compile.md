@@ -23,16 +23,18 @@ Guide for cross-compiling Muon Platform v3 repositories for Forlinx **OK3568-C**
 
 ## 3. Sysroot Dependencies & `OK3568_EXTRA_SYSROOT`
 
+- **Buildroot alignment & scope boundary:** Custom Muon-dedicated Buildroot SDK/firmware generation and peripheral DTS/kernel checks are deferred until the `ok3568-device-2` testbench is ready. Until then, staged dependencies mirror Forlinx's official Buildroot `2024.02` package recipes (`buildroot/package/*/*.mk`) in version and build options, while non-Buildroot libraries (`platform/third_party/`) follow upstream CMake/header-only conventions.
 - **Included in stock Application SDK sysroot:** `libprotobuf 3.21.12` (+ host `protoc 3.21.12`), `libsqlite3`, `libudev`, `libstdc++` (`GCC 12.4.0`), `OpenSSL`.
-- **Staged in `OK3568_EXTRA_SYSROOT`** (when building against the stock rootfs before a custom Buildroot image using [`../templates/ok3568/muon_ok3568_fragment.config`](../templates/ok3568/muon_ok3568_fragment.config)):
-  - `zstd 1.5.5`, `nlohmann_json 3.11.3`, `zeromq 4.3.5`, `cppzmq 4.10.0`, `oneTBB 2021.11.0`, `libusb 1.0.26` (`--enable-udev`), `libmodbus 3.1.10` (`ac_cv_func_malloc_0_nonnull=yes`).
+- **Staged in `OK3568_EXTRA_SYSROOT`** (before a custom Buildroot image using [`../templates/ok3568/muon_ok3568_fragment.config`](../templates/ok3568/muon_ok3568_fragment.config)):
+  - `zstd 1.5.5`, `nlohmann_json 3.11.3`, `zeromq 4.3.5`, `cppzmq 4.10.0`, `oneTBB 2021.11.0`, `libusb 1.0.26` (`--enable-udev`), `libmodbus 3.1.10` (`ac_cv_func_malloc_0_nonnull=yes`), and `Catch2 3.5.2` (static `-DBUILD_SHARED_LIBS=OFF -DCATCH_INSTALL_DOCS=OFF`, matching `catch2.mk`, for `-DBUILD_TESTING=ON`).
   - Install all staged dependencies and Muon packages with `--prefix=/usr` / `-DCMAKE_INSTALL_PREFIX=/usr`, `-DCMAKE_INSTALL_LIBDIR=lib`, and `DESTDIR=<OK3568_EXTRA_SYSROOT>` so `pkg-config` (`PKG_CONFIG_SYSROOT_DIR`) and `find_package()` resolve paths cleanly without multiarch dir drift.
   - Note for `oneTBB 2021.11.0` on GCC 12.4.0: pass `-DTBB_STRICT=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5`.
 
-## 4. Cross-Compile Order & CMake Flags
+## 4. Codegen Policy & Cross-Compile Flags
 
-Build and install into `DESTDIR=$EXTRA` in topological dependency order:
-`contracts` → `backbone`, `core` → `daq`, `gateway`, `instrument`.
+- **Codegen policy:** Prefer generating `CommsDSL` and `Protobuf` C++ sources on the dev host first before cross-compilation. Any `CommsDSL` `.xml` schema is strictly a derived model deduced from the ground-truth FX3 wire specification (`daq/ref/fx3/gen1/` + immutable golden captures), never the ground truth itself.
+- **Topological build order:** Build and install into `DESTDIR=$EXTRA` in order:
+  `contracts` → `backbone`, `core` → `daq`, `gateway`, `instrument`.
 
 Common CMake configuration flags:
 
@@ -48,10 +50,18 @@ Common CMake configuration flags:
 -DBUILD_TESTING=OFF
 ```
 
-For `gateway/`, also set `-DMUON_CONTRACTS_DESCRIPTOR_DIR=/usr/share/muon_contracts/contracts.d` and `-DMUON_CONTRACTS_DESCRIPTOR_FILE=/usr/share/muon_contracts/contracts.pb.bin` so VM staging paths are not baked into `libmuon_gateway.so`.
+For `gateway/`, also set `-DMUON_CONTRACTS_DESCRIPTOR_DIR=/usr/share/muon_contracts/contracts.d` and `-DMUON_CONTRACTS_DESCRIPTOR_FILE=/usr/share/muon_contracts/contracts.pb.bin` so VM staging paths are not baked into `libmuon_gateway.so` (or point to the staged descriptor path when running `gateway_tests`).
 
-## 5. Emulation, Live Verification & References
+### Cross-Compiling the Full C++ Test Suite (`-DBUILD_TESTING=ON`)
 
+- Pass `-DPython3_EXECUTABLE=/usr/bin/python3` so codegen scripts (`daq/tests/generate_fsm_contract_header.py`) use the VM's Python 3.10 + `PyYAML` rather than the SDK Python.
+- Pass `-DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g" -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O2 -g"` (keeping `<cassert>` active without `-DNDEBUG` while preserving `-O2` optimization and debug symbols).
+- Because CMake bakes source/binary fixture paths into test binaries (`MUON_*_DIR`, `$<TARGET_FILE:...>`), bind-mount the VM workspace to a shared path prefix (`sudo mount --bind /home/forlinx/work/muon-arm64 /tmp/muon-arm64`) and extract the stripped test bundle to `/tmp/muon-arm64` on `ok3568-device-1` so all fixture and helper paths resolve verbatim.
+
+## 5. Verification, Replay Strategy & References
+
+- **Native ARM64 unit/E2E verification:** `ok3568-device-1` executes all 34 compiled C++ test binaries (`46` test invocations across `contracts`, `backbone`, `core`, `daq`, `gateway`, `instrument`) natively under `LD_LIBRARY_PATH=/tmp/muon-arm64/sysroot/usr/lib`. Host-only Python schema checks and CMake `package_consumer` compile checks run on the dev host.
+- **Full-system software validation without hardware:** Because `ok3568-device-1` has no attached DAQ/sensor hardware and `ok3568-device-2` is pending bench integration, end-to-end software validation uses historical backup captures and database records via a live replay feeder deployed on `jw-srv-dev` feeding `ok3568-device-1` over the network.
 - **Emulation:** `qemu-aarch64-static -L "$SYSROOT"` with `LD_LIBRARY_PATH="$EXTRA/usr/lib:$SYSROOT/usr/lib:$SYSROOT/lib"` verifies userspace ELF loading only; it does not test USB/FX3, RS-485/Modbus, DMA, or kernel drivers.
 - **Debugging:** Build with `-g` (e.g. `RelWithDebInfo` or `-g -Og`) and attach workstation `gdb-multiarch` to BSP `gdbserver` over SSH stdio (no open debug TCP port needed).
 - **External & archive references:** Local Forlinx BSP/manuals/TRMs/pinmux tables (`~/backup/forlinx`), official Forlinx OK3568-C documentation (`docs.forlinx.net/rockchip/ok3568-c/`), and upstream Rockchip RK3568 Linux/Buildroot documentation.
