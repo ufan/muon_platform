@@ -319,3 +319,111 @@ function(muon_provide_libhv)
     add_library(Muon::Libhv ALIAS muon_hv_static)
   endif()
 endfunction()
+
+function(muon_provide_eigen3)
+  if(TARGET Muon::Eigen3)
+    return()
+  endif()
+  if(MUON_DEP_MODE STREQUAL "SYSTEM_FIRST")
+    find_package(Eigen3 3.3 QUIET NO_MODULE)
+    if(TARGET Eigen3::Eigen)
+      add_library(Muon::Eigen3 ALIAS Eigen3::Eigen)
+      return()
+    endif()
+  endif()
+  _muon_find_header_dir(_dir "eigen3" "Eigen/Dense")
+  add_library(muon_dep_eigen3 INTERFACE)
+  add_library(Muon::Eigen3 ALIAS muon_dep_eigen3)
+  target_include_directories(muon_dep_eigen3 SYSTEM INTERFACE "${_dir}")
+  target_compile_definitions(muon_dep_eigen3 INTERFACE EIGEN_NO_DEBUG)
+endfunction()
+
+function(muon_provide_hdr_histogram)
+  if(TARGET Muon::HdrHistogram)
+    return()
+  endif()
+  if(NOT CMAKE_C_COMPILER_LOADED)
+    enable_language(C)
+  endif()
+  muon_provide_threads()
+  _muon_find_header_dir(_dir "hdr_histogram" "include/hdr/hdr_histogram.h")
+  add_library(muon_dep_hdr_histogram STATIC
+    "${_dir}/src/hdr_histogram.c"
+    "${_dir}/src/hdr_encoding.c"
+    "${_dir}/src/hdr_histogram_log_no_op.c"
+    "${_dir}/src/hdr_interval_recorder.c"
+    "${_dir}/src/hdr_thread.c"
+    "${_dir}/src/hdr_time.c"
+    "${_dir}/src/hdr_writer_reader_phaser.c"
+  )
+  add_library(Muon::HdrHistogram ALIAS muon_dep_hdr_histogram)
+  set_target_properties(muon_dep_hdr_histogram PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    POSITION_INDEPENDENT_CODE ON
+  )
+  target_include_directories(muon_dep_hdr_histogram
+    SYSTEM PUBLIC "${_dir}/include"
+    PRIVATE "${_dir}/src"
+  )
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(muon_dep_hdr_histogram PRIVATE -Wno-sign-compare -Wno-unused-parameter)
+  endif()
+  target_link_libraries(muon_dep_hdr_histogram PUBLIC
+    Threads::Threads
+    $<$<PLATFORM_ID:Linux>:m>
+  )
+endfunction()
+
+function(muon_provide_tdigest)
+  if(TARGET Muon::TDigest)
+    return()
+  endif()
+  _muon_find_header_dir(_dir "tdigest" "include/tdigest.hpp")
+  add_library(muon_dep_tdigest INTERFACE)
+  add_library(Muon::TDigest ALIAS muon_dep_tdigest)
+  target_include_directories(muon_dep_tdigest SYSTEM INTERFACE "${_dir}/include")
+endfunction()
+
+function(muon_provide_nanoarrow)
+  if(TARGET Muon::Nanoarrow)
+    return()
+  endif()
+  if(NOT CMAKE_C_COMPILER_LOADED)
+    enable_language(C)
+  endif()
+  _muon_find_header_dir(_dir "nanoarrow" "include/nanoarrow/nanoarrow.hpp")
+  add_library(muon_dep_nanoarrow STATIC
+    "${_dir}/src/nanoarrow.c"
+    "${_dir}/src/nanoarrow_ipc.c"
+    "${_dir}/src/flatcc.c"
+  )
+  add_library(Muon::Nanoarrow ALIAS muon_dep_nanoarrow)
+  set_target_properties(muon_dep_nanoarrow PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    POSITION_INDEPENDENT_CODE ON
+  )
+  target_include_directories(muon_dep_nanoarrow
+    SYSTEM PUBLIC "${_dir}/include"
+  )
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(muon_dep_nanoarrow PRIVATE
+      -Wno-unused-function
+      -Wno-sign-compare
+      -Wno-unused-parameter
+    )
+  endif()
+endfunction()
+
+function(muon_provide_quill)
+  if(TARGET Muon::Quill)
+    return()
+  endif()
+  muon_provide_threads()
+  _muon_find_header_dir(_dir "quill" "include/quill/Backend.h")
+  add_library(muon_dep_quill INTERFACE)
+  add_library(Muon::Quill ALIAS muon_dep_quill)
+  target_include_directories(muon_dep_quill SYSTEM INTERFACE "${_dir}/include")
+  target_link_libraries(muon_dep_quill INTERFACE Threads::Threads)
+endfunction()

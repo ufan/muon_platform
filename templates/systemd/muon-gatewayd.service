@@ -1,0 +1,36 @@
+[Unit]
+Description=Muon Outer API & Web UI Gateway (muon_gatewayd)
+PartOf=muon.target
+After=muon-stationd.service muon-online-pipe.service
+Wants=muon-stationd.service
+
+[Service]
+Type=notify
+WatchdogSec=15s
+Restart=on-failure
+RestartSec=3s
+User=@USER@
+Group=@USER@
+RuntimeDirectory=muon
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+Environment=MUON_LOG_LEVEL=info
+Environment=MUON_GATEWAY_HOST=0.0.0.0
+Environment=MUON_GATEWAY_PORT=8080
+EnvironmentFile=-@CONFIG_DIR@/muon.env
+ExecStart=@PREFIX@/bin/muon_gatewayd \
+  --host ${MUON_GATEWAY_HOST} \
+  --port ${MUON_GATEWAY_PORT} \
+  --rpc ipc:///run/muon/station_rpc.sock \
+  --state ipc:///run/muon/station_state.sock \
+  --descriptor-file @PREFIX@/share/muon/contracts/contracts.pb.bin \
+  --web-root @PREFIX@/share/muon/web \
+  --log-file @DATA_DIR@/logs/muon_gatewayd.log \
+  --log-level ${MUON_LOG_LEVEL}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=muon-gatewayd
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=muon.target

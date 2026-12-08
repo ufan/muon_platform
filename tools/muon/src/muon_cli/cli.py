@@ -15,7 +15,7 @@ import sys
 
 import yaml
 
-from . import __version__, agents, legacy, ops
+from . import __version__, agents, deploy, legacy, ops
 from .workspace import CONFIG_FILE, Workspace, WorkspaceError
 
 IMPL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -75,6 +75,15 @@ def build_parser():
 
     td = sub.add_parser("testdata", help="pass-through to testdata/tools/testdata.py", add_help=False)
     td.add_argument("args", nargs=argparse.REMAINDER)
+
+    dp = sub.add_parser("deploy", help="render deployment artifacts from platform/templates")
+    ds = dp.add_subparsers(dest="deploy_cmd", required=True)
+    sd = ds.add_parser("systemd", help="render systemd units, tmpfiles, and env defaults")
+    sd.add_argument("--dest", required=True, help="output directory for rendered systemd files")
+    sd.add_argument("--prefix", default="/opt/muon", help="installed Muon binaries/share prefix")
+    sd.add_argument("--data-dir", default="/data/muon", help="runtime data/log/DB directory")
+    sd.add_argument("--config-dir", default="/etc/muon", help="station configuration directory")
+    sd.add_argument("--user", default="muon", help="system user/group running Muon daemons")
     return ap
 
 
@@ -181,6 +190,18 @@ def main(argv=None):
             return 0
         if args.cmd == "legacy":
             return cmd_legacy(ws, args)
+        if args.cmd == "deploy":
+            if args.deploy_cmd == "systemd":
+                written = deploy.deploy_systemd(
+                    ws,
+                    dest=args.dest,
+                    prefix=args.prefix,
+                    data_dir=args.data_dir,
+                    config_dir=args.config_dir,
+                    user=args.user,
+                )
+                print(f"rendered {len(written)} systemd files -> {os.path.abspath(args.dest)}")
+                return 0
         if args.cmd == "testdata":
             td = ws.get("testdata")
             if td is None or not td.cloned:

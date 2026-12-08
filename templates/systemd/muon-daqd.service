@@ -1,0 +1,32 @@
+[Unit]
+Description=Muon FX3 DAQ Daemon (muon_daqd)
+PartOf=muon.target
+After=network-online.target time-sync.target
+Wants=time-sync.target
+
+[Service]
+Type=notify
+WatchdogSec=15s
+Restart=on-failure
+RestartSec=3s
+User=@USER@
+Group=@USER@
+RuntimeDirectory=muon
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+Environment=MUON_LOG_LEVEL=info
+EnvironmentFile=-@CONFIG_DIR@/muon.env
+ExecStart=@PREFIX@/bin/muon_daqd \
+  --rpc-endpoint ipc:///run/muon/daq_rpc.sock \
+  --state-endpoint ipc:///run/muon/daq_state.sock \
+  --slab-endpoint ipc:///run/muon/daq_slab.sock \
+  --output-dir @DATA_DIR@/daq \
+  --log-file @DATA_DIR@/logs/muon_daqd.log \
+  --log-level ${MUON_LOG_LEVEL}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=muon-daqd
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=muon.target

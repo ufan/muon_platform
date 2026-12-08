@@ -1,0 +1,33 @@
+[Unit]
+Description=Muon Online Physics Pipeline Daemon (muon_online_pipe)
+PartOf=muon.target
+After=muon-daqd.service time-sync.target
+Wants=muon-daqd.service
+
+[Service]
+Type=notify
+WatchdogSec=15s
+Restart=on-failure
+RestartSec=3s
+User=@USER@
+Group=@USER@
+RuntimeDirectory=muon
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+Environment=MUON_LOG_LEVEL=info
+EnvironmentFile=-@CONFIG_DIR@/muon.env
+ExecStart=@PREFIX@/bin/muon_online_pipe \
+  --config @CONFIG_DIR@/pipeline.toml \
+  --slab-endpoint ipc:///run/muon/daq_slab.sock \
+  --daq-state ipc:///run/muon/daq_state.sock \
+  --state-pub ipc:///run/muon/pipe_state.sock \
+  --rpc-endpoint ipc:///run/muon/pipe_rpc.sock \
+  --log-file @DATA_DIR@/logs/muon_online_pipe.log \
+  --log-level ${MUON_LOG_LEVEL}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=muon-online-pipe
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=muon.target

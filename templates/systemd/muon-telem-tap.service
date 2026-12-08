@@ -1,0 +1,36 @@
+[Unit]
+Description=Muon SQLite Telemetry Spool & Rollup Daemon (muon_telem_tap)
+PartOf=muon.target
+After=muon-stationd.service muon-online-pipe.service
+Wants=muon-stationd.service
+
+[Service]
+Type=notify
+WatchdogSec=15s
+Restart=on-failure
+RestartSec=3s
+User=@USER@
+Group=@USER@
+RuntimeDirectory=muon
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+Environment=MUON_LOG_LEVEL=info
+Environment=MUON_STATION_ID=shentie-device-3
+EnvironmentFile=-@CONFIG_DIR@/muon.env
+ExecStart=@PREFIX@/bin/muon_telem_tap \
+  --station-id ${MUON_STATION_ID} \
+  --state ipc:///run/muon/station_state.sock \
+  --state ipc:///run/muon/pipe_state.sock \
+  --state ipc:///run/muon/daq_state.sock \
+  --sqlite-spool \
+  --spool-path @DATA_DIR@/telem/telemetry_spool.sqlite \
+  --poll-ms 1000 \
+  --log-file @DATA_DIR@/logs/muon_telem_tap.log \
+  --log-level ${MUON_LOG_LEVEL}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=muon-telem-tap
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=muon.target

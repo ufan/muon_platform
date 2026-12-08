@@ -1,0 +1,7 @@
+[Unit]
+Description=Muon Portable Muography Instrument Services
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target muon-daqd.service muon-stationd.service muon-online-pipe.service muon-telem-tap.service muon-gatewayd.service
+
+[Install]
+WantedBy=multi-user.target

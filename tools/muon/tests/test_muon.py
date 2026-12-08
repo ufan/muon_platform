@@ -450,3 +450,47 @@ def test_agent_check_validates_custom_opencode_entries_without_replacing_them(re
     cfg.write_text(json.dumps(data))
     assert cli.main(["agents", "sync", "--check"]) == 0
     assert json.loads(cfg.read_text())["model"] == "custom-model"
+
+
+def test_deploy_systemd_renders_all_units(remotes, monkeypatch, tmp_path):
+    import shutil
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    real_templates = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "..", "templates", "systemd")
+    )
+    shutil.copytree(real_templates, top / "platform" / "templates" / "systemd")
+    out_dir = tmp_path / "systemd_out"
+    monkeypatch.chdir(top)
+    assert cli.main([
+        "deploy", "systemd",
+        "--dest", str(out_dir),
+        "--prefix", "/srv/muon",
+        "--data-dir", "/var/lib/muon",
+        "--config-dir", "/etc/muon-site",
+        "--user", "muond",
+    ]) == 0
+
+    expected_units = [
+        "muon.target",
+        "muon-daqd.service",
+        "muon-stationd.service",
+        "muon-online-pipe.service",
+        "muon-telem-tap.service",
+        "muon-gatewayd.service",
+        "muon.env",
+        "muon-tmpfiles.conf",
+    ]
+    for name in expected_units:
+        rendered = (out_dir / name).read_text()
+        for token in ("@PREFIX@", "@DATA_DIR@", "@CONFIG_DIR@", "@USER@"):
+            assert token not in rendered, f"unsubstituted {token} in {name}"
+        if name.endswith(".service"):
+            assert "Type=notify" in rendered
+            assert "WatchdogSec=15s" in rendered
+            assert "Restart=on-failure" in rendered
+            assert "User=muond" in rendered
+            assert "/srv/muon/bin/" in rendered
+    assert "/var/lib/muon/telem/telemetry_spool.sqlite" in (out_dir / "muon-telem-tap.service").read_text()
+    assert "/etc/muon-site/station_topology.toml" in (out_dir / "muon-stationd.service").read_text()
+
