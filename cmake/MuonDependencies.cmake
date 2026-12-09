@@ -338,51 +338,14 @@ function(muon_provide_eigen3)
   target_compile_definitions(muon_dep_eigen3 INTERFACE EIGEN_NO_DEBUG)
 endfunction()
 
-function(muon_provide_hdr_histogram)
-  if(TARGET Muon::HdrHistogram)
+function(muon_provide_boost_histogram)
+  if(TARGET Muon::BoostHistogram)
     return()
   endif()
-  if(NOT CMAKE_C_COMPILER_LOADED)
-    enable_language(C)
-  endif()
-  muon_provide_threads()
-  _muon_find_header_dir(_dir "hdr_histogram" "include/hdr/hdr_histogram.h")
-  add_library(muon_dep_hdr_histogram STATIC
-    "${_dir}/src/hdr_histogram.c"
-    "${_dir}/src/hdr_encoding.c"
-    "${_dir}/src/hdr_histogram_log_no_op.c"
-    "${_dir}/src/hdr_interval_recorder.c"
-    "${_dir}/src/hdr_thread.c"
-    "${_dir}/src/hdr_time.c"
-    "${_dir}/src/hdr_writer_reader_phaser.c"
-  )
-  add_library(Muon::HdrHistogram ALIAS muon_dep_hdr_histogram)
-  set_target_properties(muon_dep_hdr_histogram PROPERTIES
-    C_STANDARD 11
-    C_STANDARD_REQUIRED ON
-    POSITION_INDEPENDENT_CODE ON
-  )
-  target_include_directories(muon_dep_hdr_histogram
-    SYSTEM PUBLIC "${_dir}/include"
-    PRIVATE "${_dir}/src"
-  )
-  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(muon_dep_hdr_histogram PRIVATE -Wno-sign-compare -Wno-unused-parameter)
-  endif()
-  target_link_libraries(muon_dep_hdr_histogram PUBLIC
-    Threads::Threads
-    $<$<PLATFORM_ID:Linux>:m>
-  )
-endfunction()
-
-function(muon_provide_tdigest)
-  if(TARGET Muon::TDigest)
-    return()
-  endif()
-  _muon_find_header_dir(_dir "tdigest" "include/tdigest.hpp")
-  add_library(muon_dep_tdigest INTERFACE)
-  add_library(Muon::TDigest ALIAS muon_dep_tdigest)
-  target_include_directories(muon_dep_tdigest SYSTEM INTERFACE "${_dir}/include")
+  _muon_find_header_dir(_dir "boost_histogram" "include/boost/histogram.hpp")
+  add_library(muon_dep_boost_histogram INTERFACE)
+  add_library(Muon::BoostHistogram ALIAS muon_dep_boost_histogram)
+  target_include_directories(muon_dep_boost_histogram SYSTEM INTERFACE "${_dir}/include")
 endfunction()
 
 function(muon_provide_nanoarrow)

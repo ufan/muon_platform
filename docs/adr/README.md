@@ -38,6 +38,7 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 | [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) | Multi-domain instrument v2 (`SafetySupervisor` × `Lifecycle` × `Context`), 3-way thresholds + `HitCalibrator`, 3-DB split, `muon_regimed` context/ring fusion, `StationExtrinsics` and pure-consumer TSDB tap | Accepted |
 | [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) | Unified v3 architecture: `Protobuf + ZeroMQ` `Muon::Backbone`, outer `Muon::Gateway`, `contracts/wire` `CommsChampion`, standalone `MuonCore` (`oneTBB` configurable DAG + `NodeTap`), extracted `daq/`, `MuonCMake`, and verified OK3568-C BSP6 baseline | Accepted |
 | [020](ADR-020_v3_modular_contracts_edm_layering_and_webui.md) | Modular shared `contracts/`, 3-tier `MuonCore` EDM layering (Planar + TPC + Recon), multi-column concurrency & persistence, synchronized multi-domain replay, universal `CLI11`, physics optimization, and `uPlot` Web UI | Accepted |
+| [021](ADR-021_unified_boost_histogram_alignment_lifecycle_and_modular_qc.md) | Unified standalone `Boost.Histogram`, QC-monitored `detector_alignment` IOV lifecycle, dual 3D/2D track fitters, proven Micromegas clustering + plugin backups, and modular `Muon::Qc` | Accepted |
 
 ### Repositories
 

@@ -27,4 +27,4 @@ You work on a portable muography instrument (Micromegas detectors, hardware cont
 
 ## Skills
 
-Live in `platform/.agents/skills/` (`muon agents sync`): `muon-session`, `muon-verify`, `muon-domain-iteration`, `muon-legacy-archaeology`, `muon-new-project`, `muon-promote`.
+Live in `platform/.agents/skills/` (`muon agents sync`): `muon-session`, `muon-verify`, `muon-domain-iteration`, `muon-legacy-archaeology`, `muon-new-project`, `muon-promote`, `muon-science-algorithm-tuning`.

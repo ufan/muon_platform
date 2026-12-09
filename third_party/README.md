@@ -17,6 +17,5 @@ Single canonical vendor tree resolved via `platform/cmake/MuonDependencies.cmake
 | `tomlplusplus/` | `marzer/tomlplusplus` | `9cd09ed` | MIT | `core/`, `instrument/` |
 | `eigen3/` | `libeigen/eigen` | `3.4.0` | MPL-2.0 | `core/recon/` |
 | `quill/` | `odygrd/quill` | `v9.0.3` | MIT | `backbone/` (log helper), `daq/`, `instrument/`, `gateway/` |
-| `hdr_histogram/` | `HdrHistogram/HdrHistogram_c` | `0.11.8` | CC0-1.0 / BSD-2-Clause | `core/pipeline/` |
-| `tdigest/` | `apache/datasketches-cpp` (`tdigest`) | `5.2.0` (`tdigest`) | Apache-2.0 | `core/monitoring/`, `core/cli/` |
+| `boost_histogram/` | `boostorg/{histogram,config,core,mp11,variant2,throw_exception,assert}` | `Boost 1.87` minimal standalone subset (`313` headers) | BSL-1.0 | `core/` (`pipeline/`, `monitoring/`, `qc/`, `cli/`, pImpl-isolated) |
 | `nanoarrow/` | `apache/arrow-nanoarrow` (bundled + `flatcc` IPC) | `v0.9.0` | Apache-2.0 | `core/io/`, `core/cli/` |

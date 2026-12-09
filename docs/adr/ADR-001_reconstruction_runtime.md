@@ -1,6 +1,6 @@
 # ADR-001 Reconstruction runtime
 
-Status: Accepted (re-baselined 2026-10-25; confirmed by owner 2026-10-26); extended by [ADR-016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) (pins C++17 `Taskflow v3.11.x` for ARM64 Buildroot compatibility)
+Status: Superseded in part by [ADR-020](ADR-020_v3_modular_contracts_edm_layering_and_webui.md) and [ADR-021](ADR-021_unified_boost_histogram_alignment_lifecycle_and_modular_qc.md) (execution engine migrated from `Taskflow v3.11.x` to `oneTBB` flow graph + `Muon::Qc` / `Boost.Histogram`; single-process configurable DAG principle retained).
 
 ## Decision
 
