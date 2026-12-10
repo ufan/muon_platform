@@ -9,5 +9,6 @@ list(APPEND CMAKE_MODULE_PATH "${MUON_CMAKE_DIR}")
 
 include("${MUON_CMAKE_DIR}/MuonCompileOptions.cmake")
 include("${MUON_CMAKE_DIR}/MuonDependencies.cmake")
+include("${MUON_CMAKE_DIR}/MuonCommsDslCodegen.cmake")
 include("${MUON_CMAKE_DIR}/MuonProtoCodegen.cmake")
 include("${MUON_CMAKE_DIR}/MuonPackageHelpers.cmake")
