@@ -27,7 +27,15 @@ Extends: [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordinatio
    - Keep TPC prototype stages minimal and interface-focused until physical TPC hardware is available.
 
 5. **Extensible `Muon::Qc` Architecture & Self-Describing Data Usability Statuses:**
-   - Extract QC into a plugin-extensible `Muon::Qc` library (`IQcComponent` registry + declarative TOML profiles) using self-describing run usability statuses: **`SCIENCE_READY`**, **`RECALIBRATION_NEEDED`**, **`DEGRADED_USABLE`**, **`REJECT_UNUSABLE`**, and **`INCONCLUSIVE_LOW_STATS`**.
+   - Extract QC into a plugin-extensible `Muon::Qc` library (`IQcComponent` registry + 8 built-in components + declarative TOML profiles in `core/configs/qc/`) using self-describing run usability statuses: **`SCIENCE_READY`**, **`RECALIBRATION_NEEDED`**, **`DEGRADED_USABLE`**, **`REJECT_UNUSABLE`**, and **`INCONCLUSIVE_LOW_STATS`**.
+
+6. **Mixed Detector Variants, 3-Zone Spatial Apertures & Dedicated 5-Stage Parameter Tuner (`LayerTuningProfile` IOV):**
+   - Support mixed detector variants (`0.4×384`, `0.8×512` 8-chip ADM with `ChannelMap::IsPhysicalChannel`, `1.0×384`, `1.6×256`, minimal `TPC`, and non-monotonic-$Z$ stacks via physical $Z$-extremum alignment gauge pinning) with 3 nested per-layer spatial zones (`readout_box_mm`, `fiducial_box_mm`, `calib_core_box_mm`).
+   - Separate commissioning parameter tuning into an explicit 5-stage offline/testbench workflow (`muon_calib tune` / `muon-pipe tune`, `T1..T5`) publishing immutable `layer_tuning_profile` IOVs.
+
+7. **Two-Tier Combinatorial Track Quality Selection & `"stage_for_approval"` Online Alignment Policy:**
+   - Provide **Tier 1** (`analytic_baseline`, default in `T1_standard_muon.toml`) for predictable, explainable MPV- and pitch-normalized analytical physics selection alongside **Tier 2** (`libmuon_mva_recon_plugin.so` + `T8_advanced_mva_muon.toml`, zero external ML dependencies) offering learned variant-normalized `gbdt_phys` (recommended MVA default), `mlp_phys`, and `svd_qda` scorers behind `ITrackQualityScorer`.
+   - Default `CampaignConfig.alignment_policy` to `"stage_for_approval"` (staging post-pose-shift / post-shock alignment alerts for operator approval via `RunCalibration(kind="alignment")`, with `"auto_shadow_canary"` and `"monitor_only"` configurable).
 
 ## Why
 

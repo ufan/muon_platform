@@ -3,74 +3,49 @@ name: muon-science-algorithm-tuning
 description: >-
   Use whenever designing, modifying, tuning, auditing, or benchmarking scientific
   data pipeline algorithms in MuonCore (pedestal/threshold calibration, common-mode
-  filtering, gas-gain normalization, clustering, centroid/covariance models, spacepoint
-  building, 2D/3D track reconstruction, detector alignment, efficiency estimation, or
-  data quality control). Enforces literature reuse, Preprocess-vs-Recon boundaries,
-  HV-off negative controls, backup-data forensics, Tag-and-Probe efficiency, empirical
-  hit-range verification, and studentized pull/chi-square statistical verification.
+  filtering, gas-gain normalization, mixed detector variants, clustering, centroid/covariance
+  models, 3-zone spacepoint building, 2D/3D track reconstruction, Two-Tier baseline/MVA
+  combinatorial selection, detector alignment, 5-stage T1..T5 parameter tuning, Tag-and-Probe
+  efficiency, or Muon::Qc data quality control).
 ---
 
 # Science Pipeline Algorithm Tuning & Verification Playbook
 
-Reference spec: `core/docs/science_pipeline_algorithms.md`. Keep this specification synchronized whenever equations, cuts, covariance models, or stage behaviors change.
+Reference spec: `core/docs/science_pipeline_algorithms.md` (`ADR-021`). Keep this specification synchronized whenever equations, cuts, covariance models, detector variants, or stage behaviors change.
 
 ## 1. Literature Reuse & Modular Plugin Flexibility (`Try–Compare–Decide–Reuse`)
 
-1. **Never reinvent established detector/HEP physics**: Ground every stage in peer-reviewed Micromegas, gaseous-detector, and muography methods (e.g., Guo 2011 + LM Gaussian pedestal fit, CMS APV25 median/clipped common-mode subtraction, Townsend gas-density/HV scaling, Awes 1992 logarithmic centroids, Gatti–Mathieson 1988 EM deconvolution, Belau 1983 $\eta$-correction, Blobel Millepede weak-mode gauge pinning, EcoMug / PDG cosmic flux).
-2. **Do not hard-code one irreversible choice when valid alternatives exist**: Keep alternative reconstruction/clustering mechanisms as independent `IStage` dynamic plugin libraries (`.so`, loaded via `--plugin`) with sensible defaults in TOML (e.g., coupled 3D WLS with 6-DOF alignment by default alongside decoupled 2D WLS with offset-only alignment).
-3. **Keep unverified hardware paths minimal**: When a prototype subdetector (e.g., TPC) lacks real hardware bench data, keep its algorithm implementation minimal and focus on clean EDM/interface extensibility.
+1. **Never reinvent established detector/HEP physics**: Ground every stage in peer-reviewed Micromegas, gaseous-detector, and muography methods (Guo 2011 + LM Gaussian pedestal fit, CMS APV25 dense-only median/clipped common-mode subtraction, per-layer Townsend gas-density/HV scaling, Awes 1992 logarithmic centroids, pitch-scaled Gatti–Mathieson 1988 EM deconvolution, Belau 1983 $\eta$-correction, Blobel Millepede physical $Z$-extremum gauge pinning, Friedman 2001 GBDT, EcoMug / PDG cosmic flux).
+2. **Preserve configurable alternatives via plugins & Two-Tier scoring**:
+   - Keep alternative reconstruction/clustering mechanisms in dynamic plugin libraries (`libmuon_track_fit_2d_plugin.so`, `libmuon_clustering_plugins.so`, `libmuon_mva_recon_plugin.so`).
+   - Maintain **Two-Tier Combinatorial Track Selection** (`ITrackQualityScorer`): **Tier 1** (`analytic_baseline` default in `T1_standard_muon.toml`) for predictable, explainable MPV- and pitch-normalized physics cuts; **Tier 2** (`gbdt_phys` recommended MVA default, `mlp_phys`, `svd_qda` in `T8_advanced_mva_muon.toml`, pure C++17 `constexpr` weights with zero external ML runtimes per `ADR-019`).
+3. **Keep unverified hardware paths minimal**: Keep prototype subdetectors lacking bench data (e.g., TPC) minimal and interface-focused, while preventing hybrid planar/TPC bitmask collisions (`LayerBitFor`: `0..15` planar, `16..63` TPC).
 
-## 2. Enforce Architectural Stage Boundaries
+## 2. Enforce the Four Architectural Regimes
 
 1. **Fast, Robust Real-Time `Preprocess` (Local, Stateless, $O(N_{\text{ch}})$)**:
-   - Keep channel zero-suppression thresholds low with seed/neighbor hysteresis (`3.0σ / 2.0σ`) so charge-sharing cluster flanks and lower-Landau ionization hits are never truncated.
-   - Guard per-chip common-mode subtraction with a dense-occupancy check (`mode = "dense_only"`) so hardware-zero-suppressed sparse frames never subtract muon hits as baseline.
-   - Treat hardware `trigger_id` as event-synchronization ground truth; treat `dcm_sync_id` / `adm_sync_id` mismatches as advisory DQM warnings, never fatal frame drops.
-   - Explicitly document every calibration normalization reference (electronic `fC/ADC` charge-range reference, dimensionless channel gain `1.0`, and environmental Townsend reference $(T_{\text{ref}}, P_{\text{ref}}, V_{\text{mesh,ref}})$).
-2. **Accurate Combinatorial `Recon` (Joint HEP Pattern Recognition)**:
-   - Place multi-plane ambiguity resolution and noise-rejection purity gates in `Recon` over the joint `(Track, SpacePoint, Cluster1D)` tuple—never by raising global `Preprocess` thresholds.
-   - Trade **topological redundancy** against **correlated gas-avalanche ionization & kinematic evidence**:
-     - Full 6-of-6 coincidence tracks ($\nu = 2$) retain full single-plane Landau acceptance (rejecting only double-pedestal-noise 2D pairs).
-     - Single-missing-plane 5-of-6 rescue tracks ($\nu = 1$) lack orthogonal confirmation on their 1D layer and MUST exploit correlated multivariate observables (2D anchor gas-avalanche charge & XY charge-sharing PCA/asymmetry, 1D rescue cluster charge/S/N/multiplicity conditioned on track inclination $\sec\theta$ and plane hit multiplicity, local active hitrange containment on the unmeasured extrapolated axis, and calibrated $\chi^2(\nu)$ probability).
-3. **Epoch-Scoped `Calibration` & Actionable `QC`**:
-   - Never run track-based detector alignment as a per-batch mutating stage. Run alignment as an event-driven (pose shift, shock/vibration) or low-cadence IOV calibration gated by `EvaluateAlignmentShadowCanary` (`tracks_used`, convergence, Hessian $\kappa$, non-regressing RMS, shift/rotation bounds).
-   - Use domain-meaningful operational QC status names (e.g., `QUALIFIED`, `DEGRADED`, `NON_VIABLE`), never vague letter grades (`'A'`, `'B'`).
+   - Keep channel zero-suppression thresholds low with per-layer seed/neighbor hysteresis (`3.0σ / 2.0σ`, `signal_adc > 0` on neighbors) so charge-sharing flanks and lower-Landau hits are preserved; exclude coherent EMI bursts from dynamic hot-strip quarantine.
+   - Guard per-chip common-mode subtraction with `mode = "dense_only"` (`min_chip_occupancy = 96`) so sparse zero-suppressed frames never subtract muon signals.
+   - Treat `trigger_id` as synchronization ground truth (`dcm_sync_id != adm_sync_id` warning-only) and preserve upstream UTC epoch `BatchFrame::timestamp_ns()` across `TriggerEventBuilder` so downstream causal IOV lookups succeed.
+   - Use per-layer `ref_mesh_hv_v` in `GasGainNormalizer` and `ChannelMap::IsPhysicalChannel` in `BaselineExtractor` / `ThresholdBuilder` for mixed 6-chip (`768 ch`) / 8-chip (`1,024 ch`) ADMs.
+2. **Accurate Combinatorial `Recon` (Mixed-Variant & 3-Zone Safe)**:
+   - Normalize all combinatorial features by per-layer avalanche MPV ($Q / Q_{\text{mpv},l}$) and expected normal-incidence strip multiplicity $N_{\text{exp}}(p_l, d_{\text{gap},l})\sec\theta_{\text{proj}}$ across `0.4×384`, `0.8×512`, `1.0×384`, and `1.6×256` variants.
+   - Enforce the **3-Zone Spatial Aperture Model** (`Box2dMm`):
+     - `readout_box_mm`: active unmasked strip envelope (`PlanarSpacePointBuilder::WithinReadoutBox`).
+     - `fiducial_box_mm`: 50% efficiency boundary (`CheckMissingPlaneFiducial` on missing-plane extrapolation).
+     - `calib_core_box_mm`: undistorted drift-field plateau inset by $\max(15\text{ mm}, 3 d_{\text{gap}})$ (`CosmicTrackAligner` & `TagAndProbeEfficiencyQc`).
+3. **Dedicated 5-Stage Offline/Testbench Parameter Tuning (`muon_calib tune` / `muon-pipe tune`, `T1..T5`)**:
+   - Keep parameter tuning a separate commissioning procedure producing immutable `layer_tuning_profile` IOVs: `T1` unconstrained 3-zone & Tag-and-Probe profiling -> `T2` core Landau MPV $Q_{\text{mpv},l}$ -> `T3` idempotent 1-per-layer studentized pull `pos_sigma_scale` -> `T4` HV-off negative-control audit WITH the tuned profile -> `T5` qualification gate & IOV publish.
+4. **Epoch-Scoped `Calibration` & Modular `Muon::Qc`**:
+   - Pin physical $Z$-extremum layers ($\arg\min_l z_l$, $\arg\max_l z_l$) in `CosmicTrackAligner` (supporting non-monotonic-$Z$ stacks like `150test/fullsys`) using `alignment_mode = "base_survey_only"` + 6-gate `EvaluateAlignmentShadowCanary`, governed online by `CampaignConfig.alignment_policy` (default `"stage_for_approval"`).
+   - Use modular `Muon::Qc` (`IQcComponent` registry + declarative `core/configs/qc/*.toml` profiles) and canonical `UsabilityStatus` verdicts: `SCIENCE_READY`, `RECALIBRATION_NEEDED`, `DEGRADED_USABLE`, `REJECT_UNUSABLE`, `INCONCLUSIVE_LOW_STATS`.
 
-## 3. Fast C++ In-Memory Forensic Harnesses
+## 3. Mandatory Verification & Statistical Checklist
 
-- Avoid dumping multi-hundred-MB unfiltered JSONL files when evaluating multi-run or 24h soak campaigns. Build a small standalone C++17 `IDataSink` analyzer in `testdata/scratch/<study>/` linking `Muon::Core` directly in memory (~2 s per 87k-event segment). Never write inside `testdata/golden/`, `legacy/`, or `study/`.
-
-## 4. First-Principles Physical Bounds & Reference-Tool Audits
-
-1. **Absolute Cosmic-Ray Rate Cross-Check**: Validate observed track rates against exact 2D $(\theta,\phi)$ telescope aperture integration and EcoMug / PDG sea-level muon flux, weighted by measured per-plane efficiencies ($\prod_{p=1}^6 \epsilon_p$ for 6-of-6 and the exact binomial ceiling $R_{6\text{P}}\sum_{p=1}^6 (1-\epsilon_{5\text{P},p})/\epsilon_{5\text{P},p}$ for genuine 5-of-6 rescue).
-2. **Audit Reference Utilities Before Trusting Them**: Always inspect the source code and CLI defaults of legacy/reference tools (e.g., `legacy/muon_tools/rate_estimate` defaulted `--angle` to `55°` -> `3.63 Hz` instead of `0°` -> `9.85 Hz`, lacked `t >= 0` ray checks, and leaked heap matrices).
-
-## 5. Mandatory Multi-Dataset & Negative-Control Matrix
-
-Test every algorithm or cut modification across all four regimes—and **mine additional backup datasets (`testdata/golden/`) whenever clues are inconclusive**:
-
-1. **Zero-Amplification & Partial-HV Negative Controls**:
-   - All-HV-off baselines and HV-on electronics-only / no-gas captures (`0.00 Hz` tracks required).
-   - **Single-layer HV-off (`0 V`) captures under 2-layer hardware triggers** (e.g., `seg_0002`): verify that 2-layer muons + random $3\sigma$ 1-strip pedestal noise on the dead layer do NOT produce fake 5-of-6 tracks. Can also pair masked 6-of-6 real tracks (pure signal) against single-layer HV-off 5-of-6 tracks (pure hardware noise background) for unbiased data-driven ROC optimization.
-2. **Hardware Trigger-Mode Cross-Checks**: Compare `2-layer`-triggered runs (high 2-layer muon + 3rd-layer noise combinatorics) against `3-layer` (`3layer_2hit`) hardware-triggered runs.
-3. **Multi-Epoch Field & Soak Campaigns**: Cross-check historical campaigns (e.g., October) against multi-hour/24h steady-state soak captures (e.g., December) on the same detector/pose.
-4. **Stage-by-Stage Ablation**: Isolate each modified stage one at a time on identical inputs so regressions or gains are attributed to exact mechanisms.
-
-## 6. Efficiency, Statistical Pulls & Empirical Fiducial Boundaries
-
-1. **Unbiased Sideband-Subtracted Tag-and-Probe Efficiency**:
-   - Never estimate plane efficiency circularly from `6P / (6P + 5P)`.
-   - Use clean 2D avalanche tags on the two non-probe layers ($\theta \le 22^\circ$, central undistorted fiducial core) and subtract local sideband accidental probability:
-     $$\hat{\epsilon} = \frac{f_{\text{sig}} - p_{\text{acc}}}{1 - p_{\text{acc}}}$$
-   - Report both **4-plane tag total efficiency** (captures correlated 2D gas-gap pillar/spacer losses) and **5-plane tag single-axis strip efficiency** (governs genuine 5-of-6 binomial rate). Verify $\hat{\epsilon} \approx 0.0\%$ on HV-off layers.
-2. **Statistical Pull, $\chi^2(\nu)$, and $p$-Value Verification (`RMSE` $\ne$ Pull)**:
-   - Raw 6-plane track `RMSE` ($\nu = 2$) follows a Rayleigh distribution plus Molière multiple-scattering tails—never judge covariance health from `RMSE` alone.
-   - Verify **Studentized / Leave-One-Out residual pulls** $p_1 = r_{\text{LOO},1} / \sigma_{\text{LOO},1}$ against $\mathcal{N}(0, 1)$ ($|\mu| \le 0.05$, $\sigma_{\text{MAD}} \in [0.90, 1.10]$), check $\text{median}(\chi^2_{\nu=2}) \approx 2\ln 2 = 1.386$, and check upper-tail $p$-value uniformity across $[0.1, 1.0]$.
-   - Calibrate single-plane variance $\sigma_{\text{eff}}^2(N_s, \text{S/N}, k)$ empirically across strip multiplicity $N_s$ (accounting for coarse 2-strip threshold discretization on wide strip pitch), inclined drift-gap longitudinal ionization clustering ($\propto k^2$), and multiple Coulomb scattering rather than assuming normal-incidence test-beam formulas.
-3. **Empirical Fiducial & Hit-Range Boundary Assessment**:
-   - Do not trust arbitrary geometry/hitrange config numbers without profiling unconstrained (`enforce_hitrange = false`) real data across all strips: check unmasked live strip envelope, Tag-and-Probe edge efficiency roll-off, and drift-frame electric-field inward residual bias $\langle u_{\text{meas}} - u_{\text{pred}}\rangle$. Distinguish **active readout acceptance** (outermost live strips), **missing-plane extrapolation aperture** (50% efficiency boundary), and **undistorted calibration core** (flat plateau free of edge E-field pull, used for alignment & plateau efficiency).
-
-## 7. Evidence-Rich Reporting & Reproducible Specification
-
-- Back every tuning conclusion with multi-panel distribution charts (rates vs theory, charge/residual forensics, Tag-and-Probe efficiencies, studentized pulls & $p$-values) and per-stage ablation tables on real data—never vague simplified tables.
-- Update `core/docs/science_pipeline_algorithms.md` with rationale, exact equations, covariance propagation, literature citations, and `file:line` references, then run `muon verify core`.
+1. **First-Principles Rate & Reference-Tool Audit**: Cross-check observed track rates against exact 2D $(\theta,\phi)$ `DetectorGeometry` aperture integration + EcoMug/PDG flux (`~9.85 Hz` horizontal `409.6² mm²` @ `H=300 mm`), and audit legacy utilities before trusting them (`legacy/muon_tools/rate_estimate` defaulted `--angle 55°` -> `3.63 Hz`).
+2. **HV-Off Negative Controls & Backup Datasets**: Verify `< 0.5%` fake tracks/event (`>99%` suppression) on single-layer HV-off 2L-triggered runs (`seg_0002`), `0.00 Hz` on all-HV-off baselines, and mine additional golden datasets (`testdata/golden/`) whenever clues are ambiguous.
+3. **Unbiased $N$-Layer Sideband-Subtracted Tag-and-Probe Efficiency**: Report both 2D layer efficiency (`4P` tag) and single-axis strip efficiency (`5P` tag) inside `calib_core_box_mm` with annular/1D sideband subtraction (`0.000` on HV-off layers).
+4. **Exact 1-per-Layer Inlier Studentized Pulls (`RMSE` $\ne$ Pull)**:
+   - Select **strictly the single closest 2D inlier SpacePoint per layer** in detector frame (never looping over all combinatorial split-cluster ghost SpacePoints in the event!) and include the full projected variance $\sigma_{\text{eff},x}^2 = \text{cov}_{xx} + \sigma_{\text{MCS},l}^2 + k_x^2(\text{cov}_{zz} + c_{\text{drift},l}^2) - 2 k_x \text{cov}_{xz}$ before subtracting $(H C_\tau H^T)_{ll,x}$.
+   - Verify $p_{l,x}, p_{l,y} \sim \mathcal{N}(0,1)$ ($\sigma_{\text{MAD}} \in [0.80, 1.25]$), full-plane $\text{median}(\chi^2_{\nu=2}) \approx 1.386$, and $p$-value uniformity.
+5. **Sync & Verify**: Update `core/docs/science_pipeline_algorithms.md`, run `muon agents sync`, and run `muon verify core`.
