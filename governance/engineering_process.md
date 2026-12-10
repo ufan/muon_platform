@@ -57,7 +57,7 @@ model) specifies and develops its part in detail.
 | Architecture, decision | `docs/architecture/`, `docs/adr/` | its own architecture and ADRs (`daq:ADR-006`) |
 | Behaviour spec | — | `openspec/specs/<capability>/`: SHALL requirements with scenarios |
 | Component spec | — | design, rationale and interpretation rules, linked from `SPEC.md` |
-| Contract | interface rules (ADR-003, ADR-014) | machine-readable: protobuf, schemas, state-machine tables (`core/contracts/`; device wire protocol in `core/daq/ref/<target>/`) |
+| Contract | interface rules (ADR-003, ADR-014, ADR-019) | machine-readable: protobuf, wire codecs, schemas (`contracts/`; hardware reference docs in `daq/ref/<target>/`) |
 | Verification | system and integration tests (instrument, later) | unit, contract, conformance, golden-data and replay tests |
 | Plan | iterations (`iterations/`) | its own roadmap, if any |
 
@@ -68,8 +68,7 @@ model) specifies and develops its part in detail.
   the repository qualifier (`core:domain-service`).
 - **Flow-up:** a component that finds a system requirement or decision wrong or missing raises it at
   the system level (requirement change or ADR); it never diverges silently.
-- **Shared system behaviour** is specified where its contract lives: in core next to
-  `core/contracts/system/` now, in `contracts` after extraction (§5).
+- **Shared system behaviour** is specified where its contract lives: in `contracts/` (`contracts/proto/`, `contracts/wire/`, `contracts/system/`).
 - **One fact, one home.** The requirement file states the need (one line and its acceptance); the
   behaviour spec states the observable behaviour and cites the requirement, never copying it; the
   component spec explains design and rationale and links the behaviour spec and contract instead of
@@ -78,7 +77,7 @@ model) specifies and develops its part in detail.
 
 ## 3. Requirement IDs
 
-- Repositories own their requirement IDs (e.g. `FR-001` in `core/daq/doc/feature-requirements.md`);
+- Repositories own their requirement IDs (e.g. `FR-001` in `daq/doc/feature-requirements.md`);
   outside the owner, qualify them: `daq:FR-001`. Repository decision records are qualified the same
   way (`daq:ADR-006`).
 - Platform requirements use `<AREA>-<NNN>` (`SYS-001`, `HV-001`), assigned when a domain enters its iteration.

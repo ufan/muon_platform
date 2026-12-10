@@ -16,7 +16,7 @@ repositories:
     type: git
     url: git@github.com:jw-1404/usb_app2.git
     version: daemon-dev
-    muon: {maturity: legacy, informs: [core], role: "prototype DAQ software tested on the current hardware (deploy = field branch)", spec: core/daq/doc/guides/prototype-reference.md}
+    muon: {maturity: legacy, informs: [daq], role: "prototype DAQ software tested on the current hardware (deploy = field branch)", spec: daq/doc/guides/prototype-reference.md}
   legacy/config:
     type: git
     url: git@gitee.com:chinamyworld/muon_config.git
