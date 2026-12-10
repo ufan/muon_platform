@@ -15,13 +15,27 @@ RuntimeDirectory=muon
 RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755
 Environment=MUON_LOG_LEVEL=info
+Environment=MUON_PIPE_DETECTOR=shentie
+Environment=MUON_PIPE_QC_PROFILE=tunnel_quiet
+Environment=MUON_PIPE_WORKERS=2
+Environment=MUON_TRACKS_MAX_SEGMENT_BYTES=33554432
+Environment=MUON_TRACKS_MAX_SEGMENT_SECONDS=3600
+Environment=MUON_TRACKS_MAX_RETAINED_SEGMENTS=48
 EnvironmentFile=-@CONFIG_DIR@/muon.env
 ExecStart=@PREFIX@/bin/muon_online_pipe \
   --config @CONFIG_DIR@/pipeline.toml \
-  --slab-endpoint ipc:///run/muon/daq_slab.sock \
-  --daq-state ipc:///run/muon/daq_state.sock \
-  --state-pub ipc:///run/muon/pipe_state.sock \
-  --rpc-endpoint ipc:///run/muon/pipe_rpc.sock \
+  --detector ${MUON_PIPE_DETECTOR} \
+  --conditions-db @DATA_DIR@/conditions \
+  --qc-profile ${MUON_PIPE_QC_PROFILE} \
+  --workers ${MUON_PIPE_WORKERS} \
+  --slab-endpoint ipc://@RUNTIME_DIR@/daq_slab.sock \
+  --daq-state ipc://@RUNTIME_DIR@/daq_state.sock \
+  --state-pub ipc://@RUNTIME_DIR@/pipe_state.sock \
+  --rpc-endpoint ipc://@RUNTIME_DIR@/pipe_rpc.sock \
+  --tracks-out @DATA_DIR@/tracks/tracks.mcap \
+  --tracks-max-segment-bytes ${MUON_TRACKS_MAX_SEGMENT_BYTES} \
+  --tracks-max-segment-seconds ${MUON_TRACKS_MAX_SEGMENT_SECONDS} \
+  --tracks-max-retained-segments ${MUON_TRACKS_MAX_RETAINED_SEGMENTS} \
   --log-file @DATA_DIR@/logs/muon_online_pipe.log \
   --log-level ${MUON_LOG_LEVEL}
 StandardOutput=journal

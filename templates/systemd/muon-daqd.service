@@ -15,12 +15,24 @@ RuntimeDirectory=muon
 RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755
 Environment=MUON_LOG_LEVEL=info
+Environment=MUON_DAQ_THRESHOLD_CONVENTION=field_relative
+Environment=MUON_DAQ_CHIPS_PER_ADM=6
+Environment=MUON_DAQ_SEGMENT_MAX_BYTES=67108864
+Environment=MUON_DAQ_SEGMENT_MAX_SECONDS=3600
+Environment=MUON_DAQ_MAX_RETAINED_SEGMENTS=64
+Environment=MUON_DAQ_MAX_RETAINED_BYTES=4294967296
 EnvironmentFile=-@CONFIG_DIR@/muon.env
 ExecStart=@PREFIX@/bin/muon_daqd \
-  --rpc-endpoint ipc:///run/muon/daq_rpc.sock \
-  --state-endpoint ipc:///run/muon/daq_state.sock \
-  --slab-endpoint ipc:///run/muon/daq_slab.sock \
+  --rpc-endpoint ipc://@RUNTIME_DIR@/daq_rpc.sock \
+  --state-endpoint ipc://@RUNTIME_DIR@/daq_state.sock \
+  --slab-endpoint ipc://@RUNTIME_DIR@/daq_slab.sock \
+  --threshold-convention ${MUON_DAQ_THRESHOLD_CONVENTION} \
+  --chips-per-adm ${MUON_DAQ_CHIPS_PER_ADM} \
   --output-dir @DATA_DIR@/daq \
+  --segment-max-bytes ${MUON_DAQ_SEGMENT_MAX_BYTES} \
+  --segment-max-seconds ${MUON_DAQ_SEGMENT_MAX_SECONDS} \
+  --max-retained-segments ${MUON_DAQ_MAX_RETAINED_SEGMENTS} \
+  --max-retained-bytes ${MUON_DAQ_MAX_RETAINED_BYTES} \
   --log-file @DATA_DIR@/logs/muon_daqd.log \
   --log-level ${MUON_LOG_LEVEL}
 StandardOutput=journal

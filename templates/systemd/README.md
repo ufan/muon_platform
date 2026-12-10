@@ -1,0 +1,62 @@
+# Muon Platform `systemd` Service Packaging (`platform/templates/systemd/`)
+
+Production `systemd` unit templates and installer (`platform/tools/install_systemd_units.sh`) for 7x24 unattended operation on `OK3568-C` (ARM64) and `x86_64` hosts.
+
+## Service DAG (`muon.target`)
+
+All services use `Type=notify`, `WatchdogSec=15s`, `Restart=on-failure`, `RestartSec=3s`, and `TimeoutStopSec=15s`:
+
+- `muon-mbusd@.service`: Optional per-bus Modbus TCP/RTU multiplexer (`muon_mbusd --config @CONFIG_DIR@/device_map.toml --bus %i`).
+- `muon-daqd.service`: FX3 USB readout + bounded raw MCAP ring (`--max-retained-segments`, `--max-retained-bytes`).
+- `muon-online-pipe.service`: oneTBB reconstruction + `Muon::Qc` + bounded segmented track output (`--tracks-max-segment-bytes`, `--tracks-max-segment-seconds`, `--tracks-max-retained-segments`).
+- `muon-stationd.service`: Consolidated station & slow-control coordinator (`--mode ${MUON_STATION_MODE}`, default `gen1`).
+- `muon-instrumentd.service`: Standalone campaign coordinator (alternative to `muon-stationd.service` for split-process deployments).
+- `muon-telem-tap.service`: Bounded SQLite WAL + JSONL telemetry spool (`--sqlite-spool <path> --max-sqlite-rows ... --spool-path <path> --max-spool-bytes ...`).
+- `muon-gatewayd.service`: Quarantined HTTP/REST/WS/SSE/OpenMetrics edge gateway (`ADR-019`).
+- `muon.target`: Top-level umbrella target (`WantedBy=multi-user.target` in `--system` mode, `WantedBy=default.target` in `--user` mode).
+
+## Directory Layout
+
+| Role | `--system` (root) | `--user` (unprivileged) |
+|---|---|---|
+| Binaries / share (`@PREFIX@`) | `/usr/local` | `$HOME/.local` |
+| Config (`@CONFIG_DIR@`) | `/etc/muon` | `$HOME/.config/muon` |
+| Persistent data (`@DATA_DIR@`) | `/var/lib/muon` | `$HOME/.local/share/muon` |
+| Runtime sockets (`@RUNTIME_DIR@`) | `/run/muon` | `%t/muon` |
+
+## Installation
+
+### System-wide install (OK3568-C / production host)
+```bash
+sudo platform/tools/install_systemd_units.sh \
+  --system \
+  --user-name muon \
+  --prefix /usr/local \
+  --config-dir /etc/muon \
+  --data-dir /var/lib/muon \
+  --runtime-dir /run/muon
+sudo systemctl daemon-reload
+sudo systemctl enable --now muon.target
+```
+
+### Unprivileged user install (bench / development host)
+```bash
+platform/tools/install_systemd_units.sh \
+  --user \
+  --prefix "$HOME/.local" \
+  --config-dir "$HOME/.config/muon" \
+  --data-dir "$HOME/.local/share/muon" \
+  --runtime-dir "%t/muon"
+systemctl --user daemon-reload
+systemctl --user enable --now muon.target
+```
+
+## Bounded eMMC/SSD Retention Defaults (`muon.env`)
+
+- `MUON_DAQ_MAX_RETAINED_SEGMENTS=64` (0 = unlimited)
+- `MUON_DAQ_MAX_RETAINED_BYTES=4294967296` (4 GiB; 0 = unlimited)
+- `MUON_TRACKS_MAX_SEGMENT_BYTES=33554432` (32 MiB)
+- `MUON_TRACKS_MAX_SEGMENT_SECONDS=3600` (1 hour)
+- `MUON_TRACKS_MAX_RETAINED_SEGMENTS=48` (0 = unlimited)
+- `MUON_TELEM_MAX_ROWS=500000` (periodic `PRAGMA wal_checkpoint(TRUNCATE)` after eviction)
+- `MUON_TELEM_MAX_SPOOL_BYTES=67108864` (64 MiB)

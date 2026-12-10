@@ -21,8 +21,8 @@ EnvironmentFile=-@CONFIG_DIR@/muon.env
 ExecStart=@PREFIX@/bin/muon_gatewayd \
   --host ${MUON_GATEWAY_HOST} \
   --port ${MUON_GATEWAY_PORT} \
-  --rpc ipc:///run/muon/station_rpc.sock \
-  --state ipc:///run/muon/station_state.sock \
+  --rpc ipc://@RUNTIME_DIR@/station_rpc.sock \
+  --state ipc://@RUNTIME_DIR@/station_state.sock \
   --descriptor-file @PREFIX@/share/muon/contracts/contracts.pb.bin \
   --web-root @PREFIX@/share/muon/web \
   --log-file @DATA_DIR@/logs/muon_gatewayd.log \

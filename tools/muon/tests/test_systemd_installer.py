@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import pathlib
+import re
+import subprocess
+
+
+PLATFORM_ROOT = pathlib.Path(__file__).resolve().parents[3]
+INSTALLER = PLATFORM_ROOT / "tools" / "install_systemd_units.sh"
+
+EXPECTED_UNITS = [
+    "muon.target",
+    "muon-mbusd@.service",
+    "muon-daqd.service",
+    "muon-online-pipe.service",
+    "muon-stationd.service",
+    "muon-instrumentd.service",
+    "muon-telem-tap.service",
+    "muon-gatewayd.service",
+]
+
+
+def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
+    unit_dir = tmp_path / "etc" / "systemd" / "system"
+    tmpfiles_dir = tmp_path / "etc" / "tmpfiles.d"
+    config_dir = tmp_path / "etc" / "muon"
+    data_dir = tmp_path / "var" / "lib" / "muon"
+    runtime_dir = tmp_path / "run" / "muon"
+    prefix = tmp_path / "opt" / "muon"
+
+    res = subprocess.run(
+        [
+            str(INSTALLER),
+            "--system",
+            "--user-name",
+            "muon",
+            "--prefix",
+            str(prefix),
+            "--config-dir",
+            str(config_dir),
+            "--data-dir",
+            str(data_dir),
+            "--runtime-dir",
+            str(runtime_dir),
+            "--unit-dir",
+            str(unit_dir),
+            "--tmpfiles-dir",
+            str(tmpfiles_dir),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "system mode" in res.stdout
+
+    for u in EXPECTED_UNITS:
+        p = unit_dir / u
+        assert p.is_file(), f"missing rendered unit {u}"
+        txt = p.read_text(encoding="utf-8")
+        assert not re.findall(r"@[A-Z0-9_]+@", txt), f"unresolved token in {u}"
+
+    env_txt = (config_dir / "muon.env").read_text(encoding="utf-8")
+    assert "MUON_STATION_MODE=gen1" in env_txt
+    assert "MUON_DAQ_MAX_RETAINED_SEGMENTS=" in env_txt
+    assert "MUON_TRACKS_MAX_RETAINED_SEGMENTS=" in env_txt
+    assert "MUON_TELEM_MAX_ROWS=" in env_txt
+
+    telem_txt = (unit_dir / "muon-telem-tap.service").read_text(encoding="utf-8")
+    assert f"--sqlite-spool {data_dir}/telem/telemetry_spool.sqlite" in telem_txt
+    assert "--max-sqlite-rows ${MUON_TELEM_MAX_ROWS}" in telem_txt
+    assert f"--spool-path {data_dir}/telem/telemetry_spool.jsonl" in telem_txt
+    assert "--max-spool-bytes ${MUON_TELEM_MAX_SPOOL_BYTES}" in telem_txt
+
+    station_txt = (unit_dir / "muon-stationd.service").read_text(encoding="utf-8")
+    assert "Environment=MUON_STATION_MODE=gen1" in station_txt
+    assert "User=muon" in station_txt
+
+    tmpf = (tmpfiles_dir / "muon.conf").read_text(encoding="utf-8")
+    assert f"d {data_dir}/tracks 0755 muon muon -" in tmpf
+
+
+def test_install_systemd_units_user_mode(tmp_path: pathlib.Path) -> None:
+    unit_dir = tmp_path / "user_units"
+    config_dir = tmp_path / "user_cfg"
+    data_dir = tmp_path / "user_data"
+    prefix = tmp_path / "user_prefix"
+
+    subprocess.run(
+        [
+            str(INSTALLER),
+            "--user",
+            "--prefix",
+            str(prefix),
+            "--config-dir",
+            str(config_dir),
+            "--data-dir",
+            str(data_dir),
+            "--runtime-dir",
+            "%t/muon",
+            "--unit-dir",
+            str(unit_dir),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    for u in EXPECTED_UNITS:
+        txt = (unit_dir / u).read_text(encoding="utf-8")
+        assert not re.findall(r"@[A-Z0-9_]+@", txt), f"unresolved token in {u}"
+        assert "User=" not in txt
+        assert "Group=" not in txt
+        assert "RuntimeDirectory=" not in txt
+
+    target_txt = (unit_dir / "muon.target").read_text(encoding="utf-8")
+    assert "WantedBy=default.target" in target_txt
+    daq_txt = (unit_dir / "muon-daqd.service").read_text(encoding="utf-8")
+    assert "ipc://%t/muon/daq_rpc.sock" in daq_txt
+    assert "ExecStartPre=/bin/mkdir -p %t/muon" in daq_txt

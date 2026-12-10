@@ -1,0 +1,30 @@
+[Unit]
+Description=Muon Shared Modbus Bus Multiplexer (muon_mbusd @ %i)
+PartOf=muon.target
+Before=muon-stationd.service
+After=network-online.target
+
+[Service]
+Type=notify
+WatchdogSec=15s
+Restart=on-failure
+RestartSec=3s
+User=@USER@
+Group=@USER@
+RuntimeDirectory=muon
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+Environment=MUON_LOG_LEVEL=info
+EnvironmentFile=-@CONFIG_DIR@/muon.env
+ExecStart=@PREFIX@/bin/muon_mbusd \
+  --config @CONFIG_DIR@/device_map.toml \
+  --bus %i \
+  --log-file @DATA_DIR@/logs/muon_mbusd_%i.log \
+  --log-level ${MUON_LOG_LEVEL}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=muon-mbusd-%i
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=muon.target

@@ -15,19 +15,19 @@ RuntimeDirectory=muon
 RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755
 Environment=MUON_LOG_LEVEL=info
-Environment=MUON_STATION_MODE=live
+Environment=MUON_STATION_MODE=gen1
 EnvironmentFile=-@CONFIG_DIR@/muon.env
 ExecStart=@PREFIX@/bin/muon_stationd \
   --mode ${MUON_STATION_MODE} \
   --device-map @CONFIG_DIR@/device_map.toml \
   --topology @CONFIG_DIR@/station_topology.toml \
-  --ipc-dir /run/muon \
-  --rpc-endpoint ipc:///run/muon/station_rpc.sock \
-  --state-endpoint ipc:///run/muon/station_state.sock \
-  --daq-rpc ipc:///run/muon/daq_rpc.sock \
-  --daq-state ipc:///run/muon/daq_state.sock \
-  --pipe-rpc ipc:///run/muon/pipe_rpc.sock \
-  --pipe-state ipc:///run/muon/pipe_state.sock \
+  --ipc-dir @RUNTIME_DIR@ \
+  --rpc-endpoint ipc://@RUNTIME_DIR@/station_rpc.sock \
+  --state-endpoint ipc://@RUNTIME_DIR@/station_state.sock \
+  --daq-rpc ipc://@RUNTIME_DIR@/daq_rpc.sock \
+  --daq-state ipc://@RUNTIME_DIR@/daq_state.sock \
+  --pipe-rpc ipc://@RUNTIME_DIR@/pipe_rpc.sock \
+  --pipe-state ipc://@RUNTIME_DIR@/pipe_state.sock \
   --db-dir @DATA_DIR@/conditions \
   --work-dir @DATA_DIR@/work \
   --daq-output-dir @DATA_DIR@/daq \
