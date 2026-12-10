@@ -16,6 +16,7 @@ RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755
 Environment=MUON_LOG_LEVEL=info
 Environment=MUON_PIPE_DETECTOR=shentie
+Environment=MUON_PIPE_SITE_CONFIG=@CONFIG_DIR@/site_config
 Environment=MUON_PIPE_QC_PROFILE=tunnel_quiet
 Environment=MUON_PIPE_WORKERS=2
 Environment=MUON_TRACKS_MAX_SEGMENT_BYTES=33554432
@@ -25,6 +26,7 @@ EnvironmentFile=-@CONFIG_DIR@/muon.env
 ExecStart=@PREFIX@/bin/muon_online_pipe \
   --config @CONFIG_DIR@/pipeline.toml \
   --detector ${MUON_PIPE_DETECTOR} \
+  --site-config ${MUON_PIPE_SITE_CONFIG} \
   --conditions-db @DATA_DIR@/conditions \
   --qc-profile ${MUON_PIPE_QC_PROFILE} \
   --workers ${MUON_PIPE_WORKERS} \

@@ -75,6 +75,17 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert "Environment=MUON_STATION_MODE=gen1" in station_txt
     assert "User=muon" in station_txt
 
+    gw_txt = (unit_dir / "muon-gatewayd.service").read_text(encoding="utf-8")
+    assert f"--rpc station=ipc://{runtime_dir}/station_rpc.sock" in gw_txt
+    assert f"--rpc pipeline=ipc://{runtime_dir}/pipe_rpc.sock" in gw_txt
+    assert f"--rpc daq=ipc://{runtime_dir}/daq_rpc.sock" in gw_txt
+    assert f"--state ipc://{runtime_dir}/pipe_state.sock" in gw_txt
+    assert f"--state ipc://{runtime_dir}/daq_state.sock" in gw_txt
+
+    pipe_txt = (unit_dir / "muon-online-pipe.service").read_text(encoding="utf-8")
+    assert "--site-config ${MUON_PIPE_SITE_CONFIG}" in pipe_txt
+    assert f"Environment=MUON_PIPE_SITE_CONFIG={config_dir}/site_config" in pipe_txt
+
     tmpf = (tmpfiles_dir / "muon.conf").read_text(encoding="utf-8")
     assert f"d {data_dir}/tracks 0755 muon muon -" in tmpf
 
