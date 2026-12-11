@@ -95,6 +95,7 @@ None: the owner settles every `show` request.
 | Date | What changed | Affected artifacts | Approvals reopened |
 |---|---|---|---|
 | 2026-12-08 | Reconciled planning with accepted ADR-019/020 and repository extraction; original decisions and results retained | proposal, tasks, contracts, golden-data, archaeology navigation, work index | None by this documentation change; unresolved requests remain provisional |
+| 2026-12-11 | Attached revision-bound v3 verification evidence (x86_64, live `shentie-device-3`, 3h `jw-muon-150test`, and unified ARM64 `ok3568-device-1` 50/50 CTest + `systemd`/`gateway.toml` replay smoke) | proposal, tasks, `ok3568_cross_compile.md` | None; `DAQ-4`/`DAQ-5`/`DAQ-6` remain provisional and `ok3568-device-2` hardware integration remains deferred |
 
 ## Reconciliation evidence (2026-12-08)
 
@@ -117,6 +118,18 @@ None: the owner settles every `show` request.
   are still needed here before claiming those acceptance criteria passed.
 - DAQ-2 remains approved; DAQ-4/5/6 remain provisional. The retained earlier schemas and
   proposed API docs are not proof of v3 conformance. See [contracts](contracts.md).
+
+## Verification evidence (2026-12-11)
+
+- Revision-bound v3 verification results are recorded in [tasks](tasks.md#verification-evidence-2026-12-11)
+  for `contracts@947f44f`, `backbone@06d8605`, `core@d311ce3`, `daq@972aeb0`, `gateway@9f54f5a`,
+  `instrument@b6a07b8`, and `platform@6a1b42d`: workstation `x86_64` `muon verify` &
+  `muon station validate --strict` PASS, unified ARM64 `ok3568-device-1` (`3a:af:62:02:4d:c0`)
+  `50/50` native C++ test invocations + 7-unit `systemd`/`gateway.toml` live replay smoke PASS
+  (`slabs_dropped_overflow=0`, `WAL=0 B`), and live `x86_64` hardware bench runs on
+  `shentie-device-3` and `jw-muon-150test` (3-hour HV-ON cosmic run under `systemd --user`).
+  `ok3568-device-2` physical hardware bench integration remains deferred until the bench is ready,
+  and open `DAQ-4`/`DAQ-5`/`DAQ-6` decisions remain provisional.
 
 ## Risks and verification impact
 
