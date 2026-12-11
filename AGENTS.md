@@ -6,7 +6,7 @@ You work on a portable muography instrument (Micromegas detectors, hardware cont
 
 - Repositories: `platform/repos/*.repos` (`muon list`); dependency rules: `platform/docs/architecture/repository_model.md`.
 - `platform/` holds specs, ADRs, `cmake/` (`MuonCMake`), shared `third_party/` vendor cache, and `muon` CLI (zero product C++).
-- `contracts/` holds binary wire codecs (`WireFx3`) and `.proto`/JSON contracts; `backbone/` holds `Protobuf+ZMQ` internal IPC; `gateway/` holds outer HTTP/WS/SSE; `core/` is the standalone hardware-free science SDK & `muon-pipe` CLI; `daq/` owns FX3 USB readout; `instrument/` coordinates domains, `muon_stationd`, and `muon_online_pipe`.
+- `contracts/` holds binary wire codecs (`WireFx3`) and `.proto`/JSON contracts; `backbone/` holds `Protobuf+ZMQ` internal IPC; `gateway/` holds outer HTTP/WS/SSE; `core/` is the standalone hardware-free science SDK & `muon-pipe` CLI; `daq/` owns FX3 USB readout; `instrument/` coordinates domains, `muon_stationd`, `muon_online_pipe`, and `muonctl`; `ui/` owns capability-adaptive web surfaces, `@muon/client` & `@muon/elements` SDKs, and `muon-desktop`.
 - Primer & index: `platform/docs/context.md`, `platform/docs/README.md`, `platform/docs/adr/README.md`. Process & work index: `platform/governance/`, `platform/work/index.yml`.
 - Bench inventory & credentials (`0600`, git-excluded): `.muon/bench/bench.yml`, `.muon/bench/credentials.env` (`platform/templates/bench/README.md`).
 

@@ -1,9 +1,9 @@
 # Repository model
 
-Status: current (binding; updated per [ADR-019](../adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md)).
+Status: current (binding; updated per [ADR-019](../adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) and [ADR-022](../adr/ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md)).
 
 Repository boundaries, dependency directions and contract ownership. Rationales live in
-[ADR-015](../adr/ADR-015_repository_and_instrument_layering.md) and [ADR-019](../adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md).
+[ADR-015](../adr/ADR-015_repository_and_instrument_layering.md), [ADR-019](../adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md), and [ADR-022](../adr/ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md).
 
 ## Repositories
 
@@ -15,7 +15,8 @@ Repository boundaries, dependency directions and contract ownership. Rationales 
 | `muon_gateway` (`gateway/`) | `Muon::Gateway` + `muon_gatewayd`: outer perimeter HTTP/REST/WebSocket/SSE/OpenMetrics + Auth/TLS + standalone `gateway.toml` (`CLI/envvar > gateway.toml > default`) + dynamic `TypeResolver` Protobuf↔JSON transcoding for Web UI, SSH TUI, CLI, and remote GUI. |
 | `muon_core` (`core/`) | Pure hardware-free, backbone-free scientific SDK (`MuonCore`) & `muon-pipe` batch CLI: `Edm` (`BatchFrame`, `FrameDepot`, `FrameLease`), configurable `oneTBB` `Pipeline` + arbitrary-node `NodeMetrics`/`NodeTap`, `Preprocess`, `Calibration`, `Recon`, `Monitoring`, `Qc` (`Muon::Qc`), `Conditions`, and multi-backend `Io`. |
 | `muon_daq` (`daq/`) | Hardware detector acquisition (`libusb` FX3, `HFSM2` FSM, `SlabStore`, `McapSegmentWriter`, `muon_daqd`, `muon_replay`). Extracted from `core/` so hardware dependencies stay isolated. |
-| `muon_instrument` (`instrument/`) | Station orchestration (`muon_stationd` `inproc://` host), `hal/` (`muon_mbusd`), slow-control domain services, `regime/`, `HFSM2` coordinator + `ConditionsBridge`, `muon_online_pipe` (`core`↔`backbone`+`XPUB` `NodeTap` bridge), `muon_telem_tap`, `muon_plant_replayd`, and `muonctl`. |
+| `muon_instrument` (`instrument/`) | Station orchestration (`muon_stationd` `inproc://` host), `hal/` (`muon_mbusd`), slow-control domain services, `regime/`, `HFSM2` coordinator + `ConditionsBridge`, `muon_online_pipe` (`core`↔`backbone`+`XPUB` `NodeTap` bridge), `muon_telem_tap`, `muon_plant_replayd`, and `muonctl` (`CLI` + `FTXUI` tunnel TUI). |
+| `muon_ui` (`ui/`) | Omni-channel UI suite ([ADR-022](../adr/ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md)): capability-adaptive web apps (`muon-monitor`, `muon-ops`, `muon-workbench` installed to `share/muon_gateway/web/<app>`), framework-free `@muon/client` TS SDK, `@muon/elements` W3C Custom Elements, and `muon-desktop` C++17 academic lab GUI (`WebKit2GTK` + `--browser` fallback; `-DMUON_UI_BUILD_DESKTOP=OFF` on `OK3568-C`). |
 | Domain repositories (planned split when hardware lifecycles diverge) | Individual firmware + slow-control domain repos split out of `instrument/` per [ADR-015](../adr/ADR-015_repository_and_instrument_layering.md). |
 | `muon_testdata` (`testdata/`) | Dataset catalog and immutable golden data ([ADR-011](../adr/ADR-011_test_data.md)). |
 | `study/` | Support; changed only on explicit request (ignored by workspace-wide `muon verify`). |
@@ -31,9 +32,10 @@ Repository boundaries, dependency directions and contract ownership. Rationales 
 | `gateway/` | `contracts/proto`, `backbone/`, `libhv` (or `Boost.Beast`). Pure outer client; never linked by internal domains. |
 | `core/` (`MuonCore` SDK) | `contracts/wire` (`Muon::WireFx3`), `oneTBB`, `Boost.Histogram` (header-only, `ADR-021`), `SQLite3`/`SQLiteCpp`, `zstd`, `mcap`, `CLI11`, optional `ROOT`/`Arrow`. **Zero** `backbone`, `gateway`, `daq`, `Protobuf`, `ZeroMQ`, or hardware libs. |
 | `daq/` | `contracts/` (`WireFx3` + `ContractsProto`), `backbone/`, `libusb`, `mcap`, `HFSM2` (retains JSON schema compatibility with `core/contracts/science/persistence/` only; zero CMake/C++ link dependency on `core/`). Never `gateway` or `instrument`. |
-| `instrument/` | `contracts/`, `backbone/`, `core/` (`MuonCore`), `daq/` service API, `libmodbus`, `SQLite3`, `HFSM2`. |
+| `instrument/` | `contracts/`, `backbone/`, `core/` (`MuonCore`), `daq/` service API, `libmodbus`, `SQLite3`, `HFSM2`, vendored `FTXUI` (`muonctl`). Never `gateway/` or `ui/`. |
+| `ui/` | Outer HTTP/SSE/WS/JSON APIs exposed by `gateway/` (`/api/v1/{openapi.json,asyncapi.json,capabilities,history,reference-sky-map,state,stream,rpc/*}`); Node/Vite/Preact toolchain (`ui/web/`); optional `CLI11` + `WebKit2GTK` (`ui/desktop/`, disabled on `OK3568-C` via `-DMUON_UI_BUILD_DESKTOP=OFF`) supervising installed station binaries at runtime. **Zero** C++/CMake link dependency from `core/`, `daq/`, `backbone/`, `gateway/`, or `instrument/` onto `ui/`. |
 | Offline R&D applications | `core/` (`MuonCore`) + optional `contracts/wire`. |
-| External / Lab UIs | `gateway/` (HTTP/REST/WS/JSON) or `backbone/` (`Protobuf+ZMQ` native). |
+| Third-party SCADA / Digital-Twin UIs | `gateway/` (`OpenAPI 3.1` + `AsyncAPI 3.0` HTTP/SSE/WS), `@muon/client` (`ui/web/packages/protocol`), `@muon/elements` W3C Custom Elements (`ui/web/packages/elements`), or `backbone/` (`Protobuf+ZMQ` native). |
 
 ## Contract ownership
 
@@ -43,3 +45,5 @@ Repository boundaries, dependency directions and contract ownership. Rationales 
 | Control, RPC, telemetry, domain-service, time & tap `.proto` / JSON schemas | `contracts/proto/` & `contracts/system/` (`muon_contracts`) |
 | EDM in-memory records & pipeline stage port types | `core/` (`Muon::Edm`) |
 | Conditions payload schemas and interpretation | `core/` (`Muon::Conditions`) |
+| Synthesized external HTTP/SSE/WS `OpenAPI 3.1` & `AsyncAPI 3.0` schemas | `gateway/` (`Muon::Gateway`, reflected from `contracts.d/*.pb.bin`) |
+| TypeScript client SDK (`@muon/client`) & W3C Custom Elements (`@muon/elements`) | `ui/` (`muon_ui`) |

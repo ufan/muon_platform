@@ -1,7 +1,7 @@
 # ADR-020 Modular Per-Domain Contracts, 3-Tier `MuonCore` EDM Layering, Synchronized Multi-Domain Replay, and Desktop Real-Time Web UI
 
-Status: Accepted (2026-12-07; supersedes static monolithic `libmuon_contracts_proto.a` and tight `gateway`/`backbone`/`core` coupling noted in [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md))
-Related: [ADR-002](ADR-002_muon_edm_serialization.md), [ADR-015](ADR-015_repository_and_instrument_layering.md), [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md), [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md), [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md)
+Status: Accepted (2026-12-07; supersedes static monolithic `libmuon_contracts_proto.a` and tight `gateway`/`backbone`/`core` coupling noted in [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md); §4 monolithic `gateway/web/` layout superseded by [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md))
+Related: [ADR-002](ADR-002_muon_edm_serialization.md), [ADR-015](ADR-015_repository_and_instrument_layering.md), [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md), [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md), [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md), [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md)
 
 ## Decision
 
@@ -21,8 +21,9 @@ Related: [ADR-002](ADR-002_muon_edm_serialization.md), [ADR-015](ADR-015_reposit
    - Adopt `CLI11` across all 18 workspace binaries (`->envname("MUON_...")`, `set_config`, `fallthrough()`), preserving machine-JSON error contracts (`muon_calib`).
    - Drive fast DAQ (`.dat` w/ unwrapped `8 ns` ticks + `.mcap` w/ `ClockCorrelation`), slow-control `TraceReplayCursor`, and `TbmReplaySource` (`CSV` / `detector_api` `shield_raw` / `shield_ring`) from a unified `ScenarioReplayService` virtual clock into causal `RegimeEngine` $\to$ `ExtrinsicsSynthesizer` $\to$ `conditions.db`.
 
-4. **Desktop Real-Time Control & Telemetry Web UI (`gateway/web/`):**
+4. **Desktop Real-Time Control & Telemetry Web UI (`gateway/web/` → superseded by `ui/` in [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md)):**
    - Select **`P1 = uPlot v1.6.32` (MIT, self-hosted)** over `P2 = Apache ECharts v6.1.0` and `P3 = Plotly.js` for 60 FPS WebSocket rolling time-series paired with high-DPI Canvas 2D statistical histograms and 2D heatmaps served purely by `muon_gatewayd`.
+   - *Note (2026-12-11):* [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md) supersedes the monolithic `gateway/web/` single-page bundle with the dedicated `muon_ui` (`ui/`) repository (`Preact + @preact/signals + preact/compat`, multi-surface `monitor`/`ops`/`workbench` apps installed to `share/muon_gateway/web/<app>`, `@muon/client` & `@muon/elements` SDKs, and `muon-desktop`, while retaining `uPlot v1.6.32` for high-rate time-series alongside modular `Apache ECharts` and on-demand `JSROOT`).
 
 ## Why
 
