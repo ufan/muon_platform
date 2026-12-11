@@ -16,6 +16,7 @@ RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755
 Environment=MUON_LOG_LEVEL=info
 Environment=MUON_STATION_MODE=gen1
+Environment=MUON_CHANNEL_MAP=@CONFIG_DIR@/site_config
 EnvironmentFile=-@CONFIG_DIR@/muon.env
 ExecStart=@PREFIX@/bin/muon_stationd \
   --mode ${MUON_STATION_MODE} \
@@ -31,8 +32,8 @@ ExecStart=@PREFIX@/bin/muon_stationd \
   --db-dir @DATA_DIR@/conditions \
   --work-dir @DATA_DIR@/work \
   --daq-output-dir @DATA_DIR@/daq \
-  --channel-map @CONFIG_DIR@/channel_map.csv \
-  --contracts-dir @PREFIX@/share/muon/contracts \
+  --channel-map ${MUON_CHANNEL_MAP} \
+  --contracts-dir @PREFIX@/share/muon_core/contracts \
   --log-file @DATA_DIR@/logs/muon_stationd.log \
   --log-level ${MUON_LOG_LEVEL} \
   --auto-start

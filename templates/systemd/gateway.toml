@@ -7,13 +7,13 @@ schema_version = 1
 bind_host = "0.0.0.0"
 bind_port = 8080
 worker_threads = 1
-web_root = "@PREFIX@/share/muon/web"
+web_root = "@PREFIX@/share/muon_gateway/web"
 protect_metrics = false
 max_pending_msgs = 64
 tap_max_hz = 30.0
 
 [backbone]
-descriptor_file = "@PREFIX@/share/muon/contracts/contracts.pb.bin"
+descriptor_file = "@PREFIX@/share/muon_contracts/contracts.pb.bin"
 rpc_timeout_ms = 5000
 io_threads = 1
 state_endpoints = [

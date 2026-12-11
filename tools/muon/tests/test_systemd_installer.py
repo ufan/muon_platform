@@ -74,6 +74,12 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     station_txt = (unit_dir / "muon-stationd.service").read_text(encoding="utf-8")
     assert "Environment=MUON_STATION_MODE=gen1" in station_txt
     assert "User=muon" in station_txt
+    assert f"--contracts-dir {prefix}/share/muon_core/contracts" in station_txt
+    assert "--channel-map ${MUON_CHANNEL_MAP}" in station_txt
+
+    inst_txt = (unit_dir / "muon-instrumentd.service").read_text(encoding="utf-8")
+    assert f"--contracts-dir {prefix}/share/muon_core/contracts" in inst_txt
+    assert "--channel-map ${MUON_CHANNEL_MAP}" in inst_txt
 
     gw_txt = (unit_dir / "muon-gatewayd.service").read_text(encoding="utf-8")
     assert f"--config {config_dir}/gateway.toml" in gw_txt
@@ -81,6 +87,8 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert "--port ${MUON_GATEWAY_PORT}" in gw_txt
 
     gw_toml = (config_dir / "gateway.toml").read_text(encoding="utf-8")
+    assert f'web_root = "{prefix}/share/muon_gateway/web"' in gw_toml
+    assert f'descriptor_file = "{prefix}/share/muon_contracts/contracts.pb.bin"' in gw_toml
     assert f'station = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
     assert f'pipeline = "ipc://{runtime_dir}/pipe_rpc.sock"' in gw_toml
     assert f'daq = "ipc://{runtime_dir}/daq_rpc.sock"' in gw_toml
