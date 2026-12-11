@@ -1,6 +1,6 @@
 # Golden-data plan: DAQ (task 2 → task 3)
 
-Status: provisional (2026-10-23; fixture set and values are decision request DAQ-6; navigation reconciled 2026-12-08). Iteration step 2 (engineering process §1), ADR-011.
+Status: approved & curated (2026-12-11; DAQ-6 approved, `fx3-gen1-raw@v1` imported into `testdata` and pinned in `daq/tests/golden.yml`). Iteration step 2 (engineering process §1), ADR-011.
 
 ## 1. What exists
 
@@ -26,16 +26,16 @@ chain's outputs: `*_ustcformat.dat` from the fx3 converter, per-link files start
 - **fx3 converter:** runs offline; it builds with C++20 + Boost, but I haven't run it. Its outputs (`*_ustcformat.dat`) already sit next to many raw files. They're a reference for **decoding** (preprocess iteration), not for DAQ.
 - **Structural expectations** come from an independent scanner written to the spec (scratch script used for `as-is.md` §4). Each number is hand-checkable against the spec. Task 3 recorded its C++ test-helper implementation on 2026-12-04; the extracted fixtures and pins now live in `daq/tests/`.
 
-## 3. Proposed DAQ fixtures
+## 3. Curated DAQ fixtures (`fx3-gen1-raw@v1`)
 
-These become a curated dataset, proposed id `fx3-gen1-raw@v1`. It is imported with `muon testdata import` in task 3, after owner approval, and pinned in `daq/tests/golden.yml`.
+Imported on 2026-12-11 via `muon testdata import fx3-gen1-raw` (`5 files, 87.2M`, fingerprint `sha256:6b8e79e8772ad4e02a26380db09d20174d1e22375083311540774ad150865155`, locked read-only) and consolidated as the sole pin in `daq/tests/golden.yml`:
 
-| Fixture | Source (current placeholder path) | Size | Covers |
-|---|---|---|---|
-| F1 baseline, start of run | `shentie@v1 assembly/cabin_assembly/baseline/nohv/run-0.dat` | 64 MB | `ffab530f`; `frame_index` from 0; 3 leading status frames; full 128-channel chips |
-| F2 cosmic, small | `shentie@v1 device_3/20260311_1835/run-0.dat` | 0.74 MB | 3 ADMs (`shentie-device-3`); 3 leading status frames (`fa0504fe`, `fa8104fe`, `fa0707fe`); 3 timestamp wraps |
-| F3 cosmic, 4 ADMs | `150fullsys@v1 detector1/gain0x17/845v860v_3sigma_neg10sigma/run-110.dat` | 2.8 MB | 4 ADMs |
-| F4 cosmic, full 10-min file | `nankeda@v1 run-1.dat` | 24 MB | 123,864 frames; 18 timestamp wraps |
+| Fixture | Curated file (`fx3-gen1-raw@v1`) | Source placeholder path | Size | Covers |
+|---|---|---|---|---|
+| F1 baseline, start of run | `f1_baseline_shentie.dat` | `shentie@v1 assembly/cabin_assembly/baseline/nohv/run-0.dat` | 64 MB | `ffab530f`; `frame_index` from 0; 3 leading status frames; full 128-channel chips |
+| F2 cosmic, small | `f2_cosmic_shentie_3adm.dat` | `shentie@v1 device_3/20260311_1835/run-0.dat` | 0.74 MB | 3 ADMs (`shentie-device-3`); 3 leading status frames (`fa0504fe`, `fa8104fe`, `fa0707fe`); 3 timestamp wraps |
+| F3 cosmic, 4 ADMs | `f3_cosmic_150fullsys_4adm.dat` | `150fullsys@v1 detector1/gain0x17/845v860v_3sigma_neg10sigma/run-110.dat` | 2.8 MB | 4 ADMs |
+| F4 cosmic, full 10-min file | `f4_cosmic_nankeda_4adm.dat` | `nankeda@v1 run-1.dat` | 24 MB | 123,864 frames; 18 timestamp wraps |
 
 Small cuts of F1 and F2 (including the status frames: bytes `[0:640740]` of F1 with 198 baseline frames and 3 leading status frames `fa0602fe`, `fa0604fe`, `fa0707fe`, and bytes `[0:129880]` of F2 with 330 cosmic frames, 3 leading status frames `fa0504fe`, `fa8104fe`, `fa0707fe`, and 1 timestamp wrap) are committed in `daq/tests/fixtures/` as tier T0 (ADR-011), originally in core and now in the extracted daq repository. They record their source `id@version` and SHA-256 digests in `daq/tests/fixtures/README.md`, so unit tests (`daq.fx3_stream_demux_t0`, `daq.raw_segment_roundtrip`) run without the data root.
 
@@ -70,14 +70,14 @@ Record one complete `usb_app2` session (`daemon-dev`) with Linux `usbmon` (pcap,
 
 This gives the command/status golden sequence, real status timings, and one fault trace. Store it as `fx3-gen1-session@v1`, together with the GUI log and the Excel thresholds used.
 
-## 6. Evidence limits and current navigation (2026-12-08)
+## 6. Evidence limits and current navigation (2026-12-11)
 
-The numeric expectations, tolerances, source datasets, byte cuts and historical verification
-above are unchanged. Current pins are `daq/tests/golden.yml`; provenance hashes remain in
-`daq/tests/fixtures/README.md`. The dotted `daq.*` names above identify historical tests;
-the current DAQ build registers `daq_fx3_golden_replay` and `daq_raw_segment_roundtrip`.
-No fixture replay or hardware test was performed by the documentation reconciliation.
+The numeric expectations, tolerances, source datasets, and byte cuts above are unchanged. On
+2026-12-11, `fx3-gen1-raw@v1` was curated and imported into `testdata/catalog.yml`, pinned in
+`daq/tests/golden.yml` (`muon testdata check-pins daq/tests/golden.yml` OK; `muon testdata verify
+fx3-gen1-raw@v1` OK), and verified end-to-end by `daq_fx3_golden_replay` (`t0=2, full=4/4,
+full_frames=148093`, tolerance 0). Provenance hashes for Tier-T0 cuts live in
+`daq/tests/fixtures/README.md`.
 
-The separate December 4 rewrite bench result is preserved in [tasks](tasks.md#recorded-validation-historical).
-It does not demonstrate that the legacy USB trace, GUI log and thresholds required by §5 were
-recorded, nor does it validate later v3 changes, ARM64 hardware, or sustained operation.
+Task 10's legacy `usb_app2` reference session (`fx3-gen1-session@v1`, §5) remains open pending
+hardware scheduling.
