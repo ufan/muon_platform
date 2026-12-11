@@ -4,9 +4,6 @@ version: 1
 iterations:
   - id: daq-iteration-1
     domain: daq
-    status: active
+    status: completed
     proposal: platform/iterations/2026-10-daq-iteration-1/proposal.md
     tasks: platform/iterations/2026-10-daq-iteration-1/tasks.md
-# Science pipeline and v3 integration implementation exist beyond this DAQ iteration.
-# No separate preprocess/integration iteration is registered; this index makes no new commitment.
-# Current evidence and gaps: platform/iterations/2026-10-daq-iteration-1/proposal.md

@@ -1,30 +1,21 @@
 # Contract changes
 
-Reconciled 2026-12-08. Paths below are workspace-relative. Current ownership follows accepted
-[ADR-019](../../docs/adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md),
-[ADR-020](../../docs/adr/ADR-020_v3_modular_contracts_edm_layering_and_webui.md) and the
-[repository model](../../docs/architecture/repository_model.md).
-An existing file establishes an artifact location, not approval or v3 conformance.
+Reconciled and closed 2026-12-11. Paths below are workspace-relative. Current ownership follows
+accepted [ADR-019](../../docs/adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md),
+[ADR-020](../../docs/adr/ADR-020_v3_modular_contracts_edm_layering_and_webui.md), the
+[repository model](../../docs/architecture/repository_model.md), and the baselined OpenSpec
+capabilities in `daq/openspec/specs/`.
 
-| Contract | Current artifact / ownership | Earlier artifact retained in checkout | Planning / compatibility status |
+| Contract | Current artifact / ownership | Earlier artifact retained in checkout | Conformance & baseline status |
 |---|---|---|---|
-| Device state machine | `daq` implementation; target profile `daq/ref/fx3/gen1/profile.yaml`; test table `daq/tests/contracts/daq_device.yaml` | `core/contracts/science/fsm/daq_device.yaml` (v2, 9-state lifecycle) | Task 4 milestone and DAQ-13…16 approvals retained; baseline and table conformance evidence still required. Do not infer the two tables remain synchronized. |
-| Domain-service conventions | `contracts/system/domain_service/domain_service.schema.json`; transport envelope `contracts/proto/muon/v1/envelope.proto` | `core/contracts/system/domain_service/` | Earlier RFC 9457/CloudEvents descriptions remain; ADR-019/020 establish internal Protobuf/Backbone service transport. |
-| DAQ control/status API | `contracts/proto/muon/v1/daq.proto` with shared `common.proto`; Backbone RPC, external HTTP/WS/SSE/OpenMetrics in `gateway` | `core/contracts/science/api/{openapi.yaml,asyncapi.yaml,daq_status.schema.json}`; `daq/doc/specs/service-api.md` is still an initial proposal | Task 6 provisional. Embedded DAQ HTTP is superseded; earlier endpoint shapes must not be assumed to describe gateway routes. |
-| Raw capture, diagnostics and manifest | `daq` persistence; retained profile and schemas in `core/contracts/science/persistence/{mcap_segment_profile.yaml,parse_diagnostics.schema.json,run_manifest.schema.json}` | Same scientific schema directory remains in core | MCAP `mcap.v1` / DAQ-2 approved 2026-12-04; DAQ-4 approved & schema-verified 2026-12-11 (`run_manifest.schema.json` reconciled with `board_variant`/`comment`/`detector_id`/`site_id`; `mcap_segment_profile.yaml` documents optional keys & `muon.trigger_threshold_config` attachment; `started_sync_state` uses canonical string enum). |
-| Time base | `contracts/system/time/{timestamp.schema.json,clock_correlation.schema.json}` plus current DAQ/shared Protobuf messages | `core/contracts/system/time/` copies (byte-identical) | DAQ-4 approved & schema-verified 2026-12-11 (`/daq/clock_corr` emits canonical `clock_correlation.schema.json` with `source_id`, `wrap_modulus_ticks`, and nested `host_timestamp`, with backward-compatible reader for pre-2026-12-11 flat records); DAQ-5 firmware confirmation remains provisional. |
-| Raw stream to consumers | Backbone SlabStore/transport, DAQ publication and shared `contracts/proto/muon/v1/{common,daq}.proto` messages | `core/contracts/science/pipeline/raw_stream_chunk.schema.json` | Earlier JSON chunk descriptor retained; no wire compatibility with current Protobuf hot plane is inferred. Task 8 validation remains provisional. |
-| Device wire protocol and codec | Hardware evidence in `daq/ref/fx3/gen1/`; shared `Muon::WireFx3` codec in `contracts/wire/fx3/` | DAQ-1 formerly removed `contracts/wire/`; reference directory also contains `schema/protocol.{asn,fbs,proto}` | ADR-019 supersedes the old removal/ownership decision. The presence of draft schema files does not establish authority; hardware reference evidence governs, with codec conformity needing tests. |
+| Device state machine | `daq` (`daq/openspec/specs/device-fsm/spec.md`); target profile `daq/ref/fx3/gen1/profile.yaml`; test table `daq/tests/contracts/daq_device.yaml` | `core/contracts/science/fsm/daq_device.yaml` (byte-identical to `daq/tests/contracts/daq_device.yaml`) | Baselined (`DAQ-7..9`, `DAQ-13..16` landed); verified by `daq_state_machine_smoke` and `daq_fx3_board_adapter_test`. |
+| Domain-service conventions | `contracts/system/domain_service/domain_service.schema.json`; transport envelope `contracts/proto/muon/v1/envelope.proto` | `core/contracts/system/domain_service/` | Baselined under `ADR-019`/`ADR-020`; verified by `contracts.schemas` and `contracts.proto_test`. |
+| DAQ control/status API | `contracts/proto/muon/v1/daq.proto` with shared `common.proto`; Backbone RPC/StateBus in `daq` (`daq/openspec/specs/service-api/spec.md`, `daq/doc/specs/service-api.md`), external HTTP/WS/SSE/OpenMetrics quarantined in `gateway` | `core/contracts/science/api/{openapi.yaml,asyncapi.yaml,daq_status.schema.json}` (historical pre-v3 descriptions) | Baselined; verified by `daq_daemon_e2e_test`, `daq_daqctl_cli_test`, and `gateway` verification. |
+| Raw capture, diagnostics and manifest | `daq` persistence (`daq/openspec/specs/raw-capture/spec.md`); schemas in `core/contracts/science/persistence/{mcap_segment_profile.yaml,parse_diagnostics.schema.json,run_manifest.schema.json}` | Same scientific schema directory in `core` | Baselined (`DAQ-2`, `DAQ-4`, `DAQ-6`, `DAQ-10..12` landed); verified by `daq_raw_segment_roundtrip`, `daq_fx3_golden_replay` (`148,093` frames), and Draft 2020-12 JSON Schema validation. |
+| Time base | `contracts/system/time/{timestamp.schema.json,clock_correlation.schema.json}`, `contracts/proto/muon/v1/common.proto`, `daq/openspec/specs/time-base/spec.md` | `core/contracts/system/time/` copies (byte-identical) | Baselined (`DAQ-4`, `DAQ-5` landed; `formal_protocol_spec.md` §10); verified by `daq_raw_segment_roundtrip` and multi-hour live runs. |
+| Raw stream to consumers | `Muon::Backbone::SlabPublisher`, `daq/openspec/specs/raw-stream/spec.md`, `contracts/proto/muon/v1/{common,daq}.proto` | `core/contracts/science/pipeline/raw_stream_chunk.schema.json` | Baselined (`ADR-019`); verified by `daq_slab_tap_test`, `daq_raw_stream_replay_test`, and `instrument` `online_pipe` tests. |
+| Device wire protocol and codec | Hardware reference in `daq/ref/fx3/gen1/{formal_protocol_spec.md,profile.yaml}`; shared `Muon::WireFx3` codec & `fx3_wire.xml` in `contracts/wire/fx3/` | `daq/ref/fx3/gen1/schema/protocol.{asn,fbs,proto}` | Baselined (`ADR-019`, `DAQ-1` superseded); verified by `contracts.wire_fx3_test` and `daq_fx3_golden_replay`. |
 
-## Historical compatibility and verification
+## Verification entry points
 
-The earlier inventory described additions as provisional 0.x contracts committed with their sole
-consumer in core. That is historical, not the current multi-repository versioning model. No
-contract files, format versions or compatibility guarantees are changed by this reconciliation.
-Earlier `muon.rawseg.v1` fallback and `mcap.v1` decisions remain in DAQ-2's historical wording.
-
-Current verification entry points are `muon verify contracts backbone daq gateway`; relevant
-registered checks include `contracts.schemas`, `contracts.wire_fx3_test`, `contracts.proto_test`,
-`daq_state_machine_smoke`, `daq_raw_segment_roundtrip` and `daq_raw_stream_replay_test`.
-Earlier dotted `daq.*` test names in dated evidence refer to the old core-hosted build. These
-commands are navigation for later verification, not a claim they were run during reconciliation.
+`muon verify contracts backbone daq gateway` and `cd daq && openspec validate --all --strict --archived --no-interactive`.

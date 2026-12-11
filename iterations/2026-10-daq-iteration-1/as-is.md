@@ -1,6 +1,6 @@
 # As-is specification: legacy DAQ (task 2)
 
-Status: done (2026-11-12; citations verified; DAQ-7 … DAQ-12 approved; D13 resolved 2026-11-12 and D3 resolved 2026-12-02 by owner; external questions D1, D2, D4, D9–D12, D14 tracked in task 9). Iteration step 1 (engineering process §1). Legacy code is reference only.
+Status: done (2026-11-12; citations verified; DAQ-7 … DAQ-12 approved; D13 resolved 2026-11-12 and D3 resolved 2026-12-02; D1, D2, D4, D9–D12, D14 settled 2026-12-11 in `daq/ref/fx3/gen1/formal_protocol_spec.md` §10 and `profile.yaml`). Iteration step 1 (engineering process §1). Legacy code is reference only.
 
 Navigation reconciled 2026-12-08: the hardware reference moved from `core/daq/ref/fx3/gen1/`
 to `daq/ref/fx3/gen1/` under ADR-019. Legacy source revisions, observations, discrepancy IDs
@@ -134,24 +134,24 @@ Physics and hardware constants used by the legacy code:
 
 ## 5. Discrepancies with the authoritative references
 
-None of these is resolved here; they need owner or hardware decisions.
+All items below are now resolved and codified in `daq/ref/fx3/gen1/{formal_protocol_spec.md,profile.yaml}` and `daq/openspec/specs/` (2026-12-11).
 
-| # | Topic | Legacy | Spec / evidence | Question |
+| # | Topic | Legacy | Spec / evidence | Resolution |
 |---|---|---|---|---|
-| D1 | op 0x05 | "Th_value", 0x07 / 0x02 | "threshold count" | Same thing? What are valid values? |
-| D2 | op 0x04 `op_value` | chip index | `ram_id` | Is `ram_id` the chip index, or a separate RAM selector? |
+| D1 | op 0x05 | "Th_value", 0x07 / 0x02 | "threshold count" | Resolved (2026-12-11): per-ADM minimum over-threshold strip multiplicity (`threshold_count` / `fired_strips`, `uint8` `1..255`), verified live on `shentie-device-3` (`2`) and `jw-muon-150test` |
+| D2 | op 0x04 `op_value` | chip index | `ram_id` | Resolved (2026-12-11): in host command `0x04`, `op_value` selects per-chip threshold RAM (`0..chips_per_adm-1`); in uploaded Chip Frame DW0, `ram_id` reports the circular FPGA view-window slot |
 | D3 | op 0x08 "Filter" | sent per board, value 0 | not defined; owner 2026-12-02: unsupported and will not be supported | Resolved: drop; do not implement |
-| D4 | Register naming | `02-Reg02`→op 0x02, `02-Reg03`→op 0x03 | 0x02=REG1, 0x03=REG0 | Confirm default values and their meaning |
-| D5 | Status timeout | 1000 ms (300 ms for thresholds) | 0..2 s | Use the spec's 2 s? |
-| D6 | Failure handling | abort sequence | Stop → recover → reconfigure | Spec wins (FR-002) |
-| D7 | Status validation | length only | header/tail/op/ack bitmap | Spec wins |
-| D8 | Status/data demultiplexing | none (status lands in raw files) | not specified | Specify: demultiplex 4-byte `FA..FE` frames while acquiring; never persist them as data |
-| D9 | CRC | ignored | evidence: CRC-32/MPEG-2 | Confirm with firmware and add to the spec |
-| D10 | `frame_index` | never checked | evidence: DCM-wide, reset at Start | Confirm, add to the spec, check continuity (FR-009) |
-| D11 | Timestamp width | 32-bit read | evidence: 32-bit, wraps ~34 s | Confirm; affects the clock-correlation design (system architecture §6) (DAQ decision 5) |
-| D12 | Chips per ADM | default 24 / 6 / fixed 6 | evidence: 6 | Is 6 fixed for gen1, or does it vary by ADM variant? |
+| D4 | Register naming | `02-Reg02`→op 0x02, `02-Reg03`→op 0x03 | 0x02=REG1, 0x03=REG0 (`adas1128.pdf`) | Resolved (2026-12-11): `0x02` = 24-bit ADAS1128 `REG1` (default `0x00ac0837`, echoed in `0x83 cr1`), `0x03` = 24-bit ADAS1128 `REG0` (default `0x0080010f`, echoed in `0x82 cr0`, carries ADC gain code) |
+| D5 | Status timeout | 1000 ms (300 ms for thresholds) | 0..2 s | Resolved (`DAQ-7`): use 2000 ms |
+| D6 | Failure handling | abort sequence | Stop → recover → reconfigure | Resolved (`DAQ-8`): spec wins (`FR-002`) |
+| D7 | Status validation | length only | header/tail/op/ack bitmap | Resolved (`DAQ-9`): spec wins |
+| D8 | Status/data demultiplexing | none (status lands in raw files) | not specified | Resolved (`DAQ-10`): demultiplex 4-byte `FA..FE` frames while acquiring; never persist them as data |
+| D9 | CRC | ignored | evidence: CRC-32/MPEG-2 | Resolved (2026-12-11): CRC-32/MPEG-2 over `DW1..DW(N+2)` (`0` errors across `148,093` golden frames and `>3M` bench/fleet frames; `formal_protocol_spec.md` §10) |
+| D10 | `frame_index` | never checked | evidence: DCM-wide, reset at Start | Resolved (2026-12-11): 16-bit DCM-wide modulo-65536 counter, reset to `0` after `Stop`/reset, continuous across file/MCAP rotation (`formal_protocol_spec.md` §10) |
+| D11 | Timestamp width | 32-bit read | evidence: 32-bit, wraps ~34.36 s | Resolved (`DAQ-5`, 2026-12-11): 32-bit 8 ns DCM tick counter (`2^32` modulus, `34.36 s` wrap, reset on `Stop`), unwrapped per ADM and anchored via `/daq/clock_corr` |
+| D12 | Chips per ADM | default 24 / 6 / fixed 6 | evidence: 6 (`384/256` ch) and 8 (`0.8×512`) | Resolved (2026-12-11): variable by ADM/detector variant (`6` on `0.4×384`/`1.0×384`/`1.6×256`, `8` on `0.8×512` fleet detectors; `chips_per_adm` configurable) |
 | D13 | Threshold algorithm | `daemon-dev` absolute vs `deploy-*` relative (pedestal-subtracted) | owner 2026-11-12: each matches a different on-board firmware version | Resolved: affects baseline extraction and board configuration only; recorded raw data format is identical |
-| D14 | Stop scope | broadcast `FF` | `adm_select` selects boards | Always broadcast? |
+| D14 | Stop scope | broadcast `FF` | `adm_select` selects boards | Resolved (2026-12-11): always broadcast `FA FF 07 00`; `Stop` emits no 4-byte status ACK (`stop_emits_status_ack: false`) and requires bulk-IN quiet drain + `post_stop_settle_ms = 1000` (`profile.yaml`) |
 | D15 | Data loss | silent drop when queue is full | DAQ integrity (FR-004/006) | Rewrite never drops raw data (already in requirements) |
 | D16 | Frame alignment of files | files start on frame boundaries in the evidence | — | Capture format must not rely on it |
 | D17 | Recovery bugs | "auto Start" sends `06 00`; USB reset not executed | — | Lesson only |

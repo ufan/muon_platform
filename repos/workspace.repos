@@ -32,7 +32,7 @@ repositories:
     type: git
     url: git@github.com:ufan/muon_daq.git
     version: main
-    muon: {maturity: incubating, role: "detector acquisition domain: FX3 USB readout, HFSM2 device FSM, SlabStore publisher, MCAP recording, muon_daqd and muon_replay"}
+    muon: {maturity: active, role: "detector acquisition domain: FX3 USB readout, HFSM2 device FSM, SlabStore publisher, MCAP recording, muon_daqd and muon_replay"}
   instrument:
     type: git
     url: git@github.com:ufan/muon_instrument.git

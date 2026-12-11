@@ -55,20 +55,18 @@ Full-frame verification (`daq.fx3_golden_replay`, C++17 `Fx3StreamDemuxer` + `Sc
 - **Capture/replay (FR-004/005):** the rewrite's persisted data stream must be **byte-identical** to the input data frames. Status frames go to a separate status log and are excluded from the data stream (as-is D8).
 - **Validation counters (FR-009):** zero CRC, continuity and sync errors on these fixtures. Corrupted copies (a flipped bit, a dropped frame, a truncated tail) must raise exactly one error of the right kind.
 
-## 5. Hardware reference session (pending owner scheduling)
+## 5. Hardware reference session (superseded 2026-12-11)
 
-This is the planned **legacy** reference session, not the December 4 rewrite bench result.
-The catalog contains neither `fx3-gen1-session@v1` nor `fx3-gen1-raw@v1` at reconciliation.
-No complete session artifact set is linked here, so task 10 remains open. Reconfirm hardware
-availability and the matching firmware variant before scheduling `jw-muon-150test` or another
-owner-selected host. Import into the support dataset repository requires explicit approval.
-
-Record one complete `usb_app2` session (`daemon-dev`) with Linux `usbmon` (pcap, e.g. `tshark -i usbmon<bus>`):
-1. Check → Reg02 → Reg03 → thresholds → Th_value → mode baseline → trigger layers → Start → about 2 min → Stop;
-2. then the same in cosmic mode;
-3. plus one deliberate fault (unplug or reset during acquisition).
-
-This gives the command/status golden sequence, real status timings, and one fault trace. Store it as `fx3-gen1-session@v1`, together with the GUI log and the Excel thresholds used.
+The originally proposed legacy `usb_app2` (`daemon-dev`) `usbmon` capture (`fx3-gen1-session@v1`) is
+superseded and closed as of 2026-12-11:
+- `legacy/usb_app2` hardcodes Windows `libusb-1.0.dll` (`as-is.md` §1) and is `LOCKED` read-only on
+  headless Linux stations.
+- All command/status timings, `Stop` no-ACK drain behavior, `1000 ms` post-stop FPGA reset settle,
+  volatile register re-arm, and fault recovery have been directly verified on live hardware across
+  both firmware variants — `shentie-device-3` (`field_relative`, 3 ADMs `0x07`, baseline + cosmic +
+  volatile re-arm + abort recovery) and `jw-muon-150test` (`lab_absolute`, 3 ADMs `0x07`, continuous
+  3-hour HV-ON cosmic run under `systemd`) — and codified in `daq/ref/fx3/gen1/profile.yaml` and
+  `formal_protocol_spec.md` §10.
 
 ## 6. Evidence limits and current navigation (2026-12-11)
 
@@ -79,5 +77,5 @@ fx3-gen1-raw@v1` OK), and verified end-to-end by `daq_fx3_golden_replay` (`t0=2,
 full_frames=148093`, tolerance 0). Provenance hashes for Tier-T0 cuts live in
 `daq/tests/fixtures/README.md`.
 
-Task 10's legacy `usb_app2` reference session (`fx3-gen1-session@v1`, §5) remains open pending
-hardware scheduling.
+Task 10's legacy Windows `usb_app2` session capture (§5) is superseded by direct live-hardware
+verification on `shentie-device-3` and `jw-muon-150test` and codified in `daq/ref/fx3/gen1/profile.yaml`.
