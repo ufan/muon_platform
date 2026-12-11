@@ -25,7 +25,7 @@ Reference spec: `core/docs/science_pipeline_algorithms.md` (`ADR-021`). Keep thi
 
 1. **Fast, Robust Real-Time `Preprocess` (Local, Stateless, $O(N_{\text{ch}})$)**:
    - Keep channel zero-suppression thresholds low with per-layer seed/neighbor hysteresis (`3.0σ / 2.0σ`, `signal_adc > 0` on neighbors) so charge-sharing flanks and lower-Landau hits are preserved; exclude coherent EMI bursts from dynamic hot-strip quarantine.
-   - Guard per-chip common-mode subtraction with `mode = "dense_only"` (`min_chip_occupancy = 96`) so sparse zero-suppressed frames never subtract muon signals.
+   - Guard per-chip common-mode subtraction with `mode = "dense_only"` (`min_chip_occupancy = 96`) and calibrated-only burst gating so sparse zero-suppressed frames never subtract muon signals; guard `ZeroSuppressor` per chip (sparse vs dense) so hardware-zero-suppressed sparse chips are never destructively double-thresholded.
    - Treat `trigger_id` as synchronization ground truth (`dcm_sync_id != adm_sync_id` warning-only) and preserve upstream UTC epoch `BatchFrame::timestamp_ns()` across `TriggerEventBuilder` so downstream causal IOV lookups succeed.
    - Use per-layer `ref_mesh_hv_v` in `GasGainNormalizer` and `ChannelMap::IsPhysicalChannel` in `BaselineExtractor` / `ThresholdBuilder` for mixed 6-chip (`768 ch`) / 8-chip (`1,024 ch`) ADMs.
 2. **Accurate Combinatorial `Recon` (Mixed-Variant & 3-Zone Safe)**:
@@ -33,12 +33,13 @@ Reference spec: `core/docs/science_pipeline_algorithms.md` (`ADR-021`). Keep thi
    - Enforce the **3-Zone Spatial Aperture Model** (`Box2dMm`):
      - `readout_box_mm`: active unmasked strip envelope (`PlanarSpacePointBuilder::WithinReadoutBox`).
      - `fiducial_box_mm`: 50% efficiency boundary (`CheckMissingPlaneFiducial` on missing-plane extrapolation).
-     - `calib_core_box_mm`: undistorted drift-field plateau inset by $\max(15\text{ mm}, 3 d_{\text{gap}})$ (`CosmicTrackAligner` & `TagAndProbeEfficiencyQc`).
+     - `calib_core_box_mm`: undistorted drift-field plateau inset by $\max(15\text{ mm}, 3 d_{\text{gap}})$ (`CosmicTrackAligner`, `TagAndProbeEfficiencyQc`, `TrackingStatisticalQc`, and `AlignmentResidualQc`).
 3. **Dedicated 5-Stage Offline/Testbench Parameter Tuning (`muon_calib tune` / `muon-pipe tune`, `T1..T5`)**:
    - Keep parameter tuning a separate commissioning procedure producing immutable `layer_tuning_profile` IOVs: `T1` unconstrained 3-zone & Tag-and-Probe profiling -> `T2` core Landau MPV $Q_{\text{mpv},l}$ -> `T3` idempotent 1-per-layer studentized pull `pos_sigma_scale` -> `T4` HV-off negative-control audit WITH the tuned profile -> `T5` qualification gate & IOV publish.
 4. **Epoch-Scoped `Calibration` & Modular `Muon::Qc`**:
-   - Pin physical $Z$-extremum layers ($\arg\min_l z_l$, $\arg\max_l z_l$) in `CosmicTrackAligner` (supporting non-monotonic-$Z$ stacks like `150test/fullsys`) using `alignment_mode = "base_survey_only"` + 6-gate `EvaluateAlignmentShadowCanary`, governed online by `CampaignConfig.alignment_policy` (default `"stage_for_approval"`).
-   - Use modular `Muon::Qc` (`IQcComponent` registry + declarative `core/configs/qc/*.toml` profiles) and canonical `UsabilityStatus` verdicts: `SCIENCE_READY`, `RECALIBRATION_NEEDED`, `DEGRADED_USABLE`, `REJECT_UNUSABLE`, `INCONCLUSIVE_LOW_STATS`.
+   - Ignore unverified legacy `alignmentbase.{csv,txt}` / `rotatebase.{csv,txt}` in `DetectorGeometry::LoadFromLegacySiteDir`; pin physical $Z$-extremum layers ($\arg\min_l z_l$, $\arg\max_l z_l$) in `CosmicTrackAligner` (supporting non-monotonic-$Z$ stacks like `150test/fullsys` and Reference-Telescope + 4-DOF DUT calibration via `LayerRole::kTracker`/`kDut` in `T9_dut_calibration_bench.toml`, plus 4-layer `T10_4layer_muon.toml` with auto `min_layers = TrackerLayerCount()`) using `alignment_mode = "base_survey_only"` + 6-gate `EvaluateAlignmentShadowCanary`, governed online by `CampaignConfig.alignment_policy` (default `"stage_for_approval"`).
+   - Resolve physical mounting pose via `station_extrinsics` Pose IOV (`muon_calib publish-pose`) > CLI `--mount-rotation` / TOML `mount_rotation_deg` > `system.json` fallback, feeding `90×72` tilt-aware quadrature `AngularExposureQc` (15 exact $6^\circ$ zenith bins with $90^\circ$ folding).
+   - Use modular `Muon::Qc` (`IQcComponent` registry, 9 built-in components including `DutCalibrationQc` and sliding-window `PullRingBuffer`, 6 declarative `core/configs/qc/*.toml` profiles) and canonical `UsabilityStatus` verdicts: `SCIENCE_READY`, `RECALIBRATION_NEEDED`, `DEGRADED_USABLE`, `REJECT_UNUSABLE`, `INCONCLUSIVE_LOW_STATS`.
 
 ## 3. Mandatory Verification & Statistical Checklist
 

@@ -73,7 +73,7 @@ vs. full system bench) recorded in `.muon/bench/bench.yml`. See [`ok3568_cross_c
 muon_wkspc/            plain directory, no tool state
   .muon/               per-workspace local config (workspace.yml, bench/; never committed)
   AGENTS.md CLAUDE.md GEMINI.md   generated (muon agents sync)
-  platform/  core/  contracts/  testdata/  study/
+  platform/  contracts/  backbone/  gateway/  core/  daq/  instrument/  testdata/  study/
   legacy/<dir>/        read-only legacy references (locked)
   archive/<dir>/       host-local old trees (not managed)
   local.repos          optional per-host overrides (never committed)
@@ -90,8 +90,8 @@ Discussion needs no writes. For changes, inspect workspace status, work within t
 verify affected repositories and commit scoped changes. Hand off to the relevant task or integrator;
 only iteration work updates that iteration's pending actions. Pushing needs the owner's confirmation.
 
-Commands: `muon status`, `muon verify [repo…]`, `muon branch <name> <repo…>`,
-`muon ws sync [--update]`, `muon freeze`, `muon doctor`, `muon testdata …`.
+Commands: `muon status`, `muon verify [repo…]`, `muon station validate <config-dir> [--strict] [--json]`,
+`muon branch <name> <repo…>`, `muon ws sync [--update]`, `muon freeze`, `muon doctor`, `muon testdata …`.
 
 **Verification belongs to each repository.** Its `.muon/repo.yml` supplies a plain shell command;
 the repository chooses the checks appropriate to its domain and current stage, and improves them as
@@ -123,7 +123,7 @@ While prototyping (engineering process §5):
 - Use the same branch name in each repository: `muon branch <topic> core platform`.
 - Agents may edit any repository, but must **announce** every repository they touched outside their starting one.
 - Contracts used only by core stay in core and change in the same commit as their consumer.
-- System contracts are drafted in `core/contracts/system/`. Record their rationale in the contract's README (a `governance/decision_log.md` entry may point to it).
+- System contracts (`WireFx3`, `.proto` IDLs, `system/*.schema.json`) live in `contracts/` (`ADR-019`, `ADR-020`); retained core-only scientific schemas live in `core/contracts/science/`. Record contract rationale in the contract's README (a `governance/decision_log.md` entry may point to it).
 - Run `muon status` before pushing, so that no repository is left dirty or on an unexpected branch.
 
 Behaviour that spans repositories is one OpenSpec change per repository, linked from the iteration

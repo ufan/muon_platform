@@ -1,7 +1,7 @@
 [project]
 name = "muon-cli"
-version = "0.3.0"
-description = "Muon platform workspace tool (implementation; run through muon-workspace): vcs2l workspaces, legacy locks, verify, agent files"
+version = "0.4.0"
+description = "Muon platform workspace tool (implementation; run through muon-workspace): vcs2l workspaces, legacy locks, verify, station validate, agent files"
 requires-python = ">=3.9"
 dependencies = ["pyyaml>=5.4", "vcs2l>=1.1"]
 

@@ -27,7 +27,7 @@ Extends: [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordinatio
    - Keep TPC prototype stages minimal and interface-focused until physical TPC hardware is available.
 
 5. **Extensible `Muon::Qc` Architecture & Self-Describing Data Usability Statuses:**
-   - Extract QC into a plugin-extensible `Muon::Qc` library (`IQcComponent` registry + 8 built-in components + declarative TOML profiles in `core/configs/qc/`) using self-describing run usability statuses: **`SCIENCE_READY`**, **`RECALIBRATION_NEEDED`**, **`DEGRADED_USABLE`**, **`REJECT_UNUSABLE`**, and **`INCONCLUSIVE_LOW_STATS`**.
+   - Extract QC into a plugin-extensible `Muon::Qc` library (`IQcComponent` registry + 9 built-in components including `DutCalibrationQc` + 6 declarative TOML profiles in `core/configs/qc/`) using self-describing run usability statuses: **`SCIENCE_READY`**, **`RECALIBRATION_NEEDED`**, **`DEGRADED_USABLE`**, **`REJECT_UNUSABLE`**, and **`INCONCLUSIVE_LOW_STATS`**.
 
 6. **Mixed Detector Variants, 3-Zone Spatial Apertures & Dedicated 5-Stage Parameter Tuner (`LayerTuningProfile` IOV):**
    - Support mixed detector variants (`0.4×384`, `0.8×512` 8-chip ADM with `ChannelMap::IsPhysicalChannel`, `1.0×384`, `1.6×256`, minimal `TPC`, and non-monotonic-$Z$ stacks via physical $Z$-extremum alignment gauge pinning) with 3 nested per-layer spatial zones (`readout_box_mm`, `fiducial_box_mm`, `calib_core_box_mm`).
@@ -41,3 +41,7 @@ Extends: [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordinatio
 
 - Unifying on `Boost.Histogram` eliminates 5 fragmented DIY histogrammers plus 2 extra third-party packages (`HdrHistogram_c`, `tdigest`), cuts per-worker stage-metric RAM by `12.4x` on `OK3568-C`, and avoids `tdigest`'s `11.5%` bimodal `p95` cliff error at negligible (`+1.6 ns/batch`) runtime delta.
 - Preserving both 3D full-alignment and 2D offset-only track fitters plus alternative Micromegas clustering plugins via declarative TOML `[pipeline] plugins` gives physicists and field operators complete algorithmic configurability without core bloat.
+
+## Revision Notes
+
+- **2026-12-11:** Expanded `Muon::Qc` to 9 built-in `IQcComponent`s by adding `DutCalibrationQc` and `LayerRole` (`tracker`/`dut`) for unbiased Reference-Telescope + 4-DOF DUT calibration (`T9_dut_calibration_bench.toml`, `dut_calibration_bench.toml`); added 4-layer `T10_4layer_muon.toml` with automatic `min_layers = TrackerLayerCount()`; replaced frozen 10k pull vectors with bounded per-`(layer, axis)` sliding-window `PullRingBuffer`; upgraded `AngularExposureQc` to `90×72` tilt-aware quadrature with exact `15×6°` zenith bins and `90°` folding; and enforced authoritative v3 `detector_alignment` and `station_extrinsics` Pose IOV precedence (`muon_calib publish-pose`) while ignoring unverified legacy `alignmentbase.{csv,txt}` and `rotatebase.{csv,txt}`.
