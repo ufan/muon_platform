@@ -77,6 +77,11 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert f"--contracts-dir {prefix}/share/muon_core/contracts" in station_txt
     assert "--channel-map ${MUON_CHANNEL_MAP}" in station_txt
 
+    mbusd_txt = (unit_dir / "muon-mbusd@.service").read_text(encoding="utf-8")
+    assert "Type=simple" in mbusd_txt
+    assert "--log-file" not in mbusd_txt
+    assert "--log-level" not in mbusd_txt
+
     inst_txt = (unit_dir / "muon-instrumentd.service").read_text(encoding="utf-8")
     assert f"--contracts-dir {prefix}/share/muon_core/contracts" in inst_txt
     assert "--channel-map ${MUON_CHANNEL_MAP}" in inst_txt

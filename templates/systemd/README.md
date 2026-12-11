@@ -4,9 +4,9 @@ Production `systemd` unit templates and installer (`platform/tools/install_syste
 
 ## Service DAG (`muon.target`)
 
-All services use `Type=notify`, `WatchdogSec=15s`, `Restart=on-failure`, `RestartSec=3s`, and `TimeoutStopSec=15s`:
+The 6 primary daemons use `Type=notify`, `WatchdogSec=15s`, `Restart=on-failure`, `RestartSec=3s`, and `TimeoutStopSec=15s`; `muon-mbusd@.service` uses `Type=simple` with `Restart=on-failure`, `RestartSec=3s`, and `TimeoutStopSec=15s`:
 
-- `muon-mbusd@.service`: Optional per-bus Modbus TCP/RTU multiplexer (`muon_mbusd --config @CONFIG_DIR@/device_map.toml --bus %i`).
+- `muon-mbusd@.service`: Optional per-bus Modbus TCP/RTU multiplexer (`Type=simple`; `muon_mbusd --config @CONFIG_DIR@/device_map.toml --bus %i`).
 - `muon-daqd.service`: FX3 USB readout + bounded raw MCAP ring (`--max-retained-segments`, `--max-retained-bytes`).
 - `muon-online-pipe.service`: oneTBB reconstruction + `Muon::Qc` + bounded segmented track output (`--tracks-max-segment-bytes`, `--tracks-max-segment-seconds`, `--tracks-max-retained-segments`).
 - `muon-stationd.service`: Consolidated station & slow-control coordinator (`--mode ${MUON_STATION_MODE}`, default `gen1`).
