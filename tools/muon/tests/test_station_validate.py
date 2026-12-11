@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+import json
+import pathlib
+import subprocess
+
+from muon_cli import cli, station_validate
+
+
+PLATFORM_ROOT = pathlib.Path(__file__).resolve().parents[3]
+WORKSPACE_ROOT = PLATFORM_ROOT.parent
+INSTALLER = PLATFORM_ROOT / "tools" / "install_systemd_units.sh"
+
+
+def _write_minimal_site_config(site_dir: pathlib.Path, layer_nr: int = 3) -> None:
+    site_dir.mkdir(parents=True, exist_ok=True)
+    (site_dir / "channel_mapping").mkdir(exist_ok=True)
+    (site_dir / "channel_mapping" / "0.csv").write_text("chip,ch,strip\n0,0,0\n", encoding="utf-8")
+    (site_dir / "system.json").write_text(
+        json.dumps({"geometry": {"layer_nr": layer_nr}}), encoding="utf-8"
+    )
+    rows = ["link,idx,layer,is_x,is_pos,lsb,width,offset"]
+    for i in range(layer_nr):
+        rows.append(f"{i},0,{i},1,1,15,1.6,-204")
+        rows.append(f"{i},1,{i},0,1,15,1.6,-204")
+    (site_dir / "link_mapping.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _write_valid_bundle(cfg_dir: pathlib.Path) -> None:
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "muon.env").write_text(
+        "\n".join(
+            [
+                "MUON_STATION_MODE=gen1",
+                "MUON_RUNTIME_DIR=/run/muon",
+                "MUON_DAQ_THRESHOLD_CONVENTION=field_relative",
+                "MUON_DAQ_CHIPS_PER_ADM=6",
+                "MUON_DAQ_TRIGGER_LAYERS=3",
+                "MUON_DAQ_FIRED_STRIPS=2",
+                "MUON_DAQ_SEGMENT_MAX_BYTES=67108864",
+                "MUON_DAQ_MAX_RETAINED_SEGMENTS=64",
+                "MUON_DAQ_MAX_RETAINED_BYTES=4294967296",
+                "MUON_TELEM_MAX_ROWS=500000",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (cfg_dir / "station_topology.toml").write_text(
+        """
+schema_version = 1
+machine_id = "test-station"
+[domains.daq]
+presence = "required"
+rpc_endpoint = "ipc:///run/muon/daq_rpc.sock"
+state_endpoint = "ipc:///run/muon/daq_state.sock"
+[domains.dqm]
+presence = "optional"
+rpc_endpoint = "ipc:///run/muon/pipe_rpc.sock"
+state_endpoint = "ipc:///run/muon/pipe_state.sock"
+[domains.hv]
+presence = "required"
+rpc_endpoint = "ipc:///run/muon/station_rpc.sock"
+state_endpoint = "ipc:///run/muon/station_state.sock"
+""",
+        encoding="utf-8",
+    )
+    (cfg_dir / "device_map.toml").write_text(
+        """
+schema_version = 1
+machine_id = "test-station"
+[buses.bus_hv]
+uri = "rtu:///dev/ttyS0?baud=19200&parity=N&data=8&stop=1"
+shared = false
+[[devices]]
+component_id = "hv_4ch"
+domain_instance = "hv"
+bus_id = "bus_hv"
+unit_id = 8
+driver_model = "gen1_hv_4ch"
+""",
+        encoding="utf-8",
+    )
+    (cfg_dir / "campaign.toml").write_text(
+        """
+schema_version = 1
+firmware_convention = "field_relative"
+[trigger]
+fired_strips = 2
+trigger_layers = 3
+""",
+        encoding="utf-8",
+    )
+    (cfg_dir / "gateway.toml").write_text(
+        """
+schema_version = 1
+[http]
+bind_host = "0.0.0.0"
+bind_port = 8080
+[backbone]
+state_endpoints = [
+  "ipc:///run/muon/station_state.sock",
+  "ipc:///run/muon/pipe_state.sock",
+  "ipc:///run/muon/daq_state.sock",
+]
+[backbone.rpc_endpoints]
+station = "ipc:///run/muon/station_rpc.sock"
+pipeline = "ipc:///run/muon/pipe_rpc.sock"
+daq = "ipc:///run/muon/daq_rpc.sock"
+""",
+        encoding="utf-8",
+    )
+    (cfg_dir / "pipeline.toml").write_text(
+        """
+name = "test_pipe"
+[conditions]
+dut_layers = []
+""",
+        encoding="utf-8",
+    )
+    (cfg_dir / "qc.toml").write_text('profile_id = "tunnel_quiet"\n', encoding="utf-8")
+    _write_minimal_site_config(cfg_dir / "site_config", layer_nr=3)
+
+
+def test_validate_real_workspace_station_bundles() -> None:
+    shentie_dir = WORKSPACE_ROOT / "instrument" / "config" / "shentie_device_3"
+    if shentie_dir.is_dir():
+        rep = station_validate.validate_station_bundle(shentie_dir)
+        assert rep.ok(strict=True), station_validate.format_report_text(rep)
+
+    m150_dir = WORKSPACE_ROOT / "instrument" / "config" / "muon_150test"
+    if m150_dir.is_dir():
+        rep = station_validate.validate_station_bundle(m150_dir)
+        assert rep.ok(strict=True), station_validate.format_report_text(rep)
+
+
+def test_validate_rendered_systemd_bundle(tmp_path: pathlib.Path) -> None:
+    cfg_dir = tmp_path / "etc" / "muon"
+    unit_dir = tmp_path / "units"
+    data_dir = tmp_path / "var"
+    subprocess.run(
+        [
+            str(INSTALLER),
+            "--user",
+            "--prefix",
+            str(tmp_path / "prefix"),
+            "--config-dir",
+            str(cfg_dir),
+            "--data-dir",
+            str(data_dir),
+            "--runtime-dir",
+            "/tmp/muon-rt",
+            "--unit-dir",
+            str(unit_dir),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    rep = station_validate.validate_station_bundle(cfg_dir)
+    assert rep.ok(strict=True), station_validate.format_report_text(rep)
+    assert "muon.env" in rep.files_checked
+    assert "gateway.toml" in rep.files_checked
+
+
+def test_validate_valid_full_bundle_and_cli_json(tmp_path: pathlib.Path, capsys) -> None:
+    cfg_dir = tmp_path / "bundle"
+    _write_valid_bundle(cfg_dir)
+    rc = cli.main(["station", "validate", str(cfg_dir), "--json", "--strict"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["errors"] == 0
+    assert payload["warnings"] == 0
+
+
+def test_validate_detects_cross_file_mismatches(tmp_path: pathlib.Path) -> None:
+    # 1. IPC socket mismatch between station_topology.toml and gateway.toml
+    b1 = tmp_path / "b_ipc"
+    _write_valid_bundle(b1)
+    (b1 / "gateway.toml").write_text(
+        (b1 / "gateway.toml").read_text(encoding="utf-8").replace(
+            "daq_rpc.sock", "wrong_daq_rpc.sock"
+        ),
+        encoding="utf-8",
+    )
+    r1 = station_validate.validate_station_bundle(b1)
+    assert not r1.ok()
+    assert any(f.code == "IPC_RPC_MISMATCH" for f in r1.findings)
+
+    # 2. Threshold convention mismatch between muon.env and campaign.toml
+    b2 = tmp_path / "b_conv"
+    _write_valid_bundle(b2)
+    (b2 / "campaign.toml").write_text(
+        (b2 / "campaign.toml").read_text(encoding="utf-8").replace("field_relative", "lab_absolute"),
+        encoding="utf-8",
+    )
+    r2 = station_validate.validate_station_bundle(b2)
+    assert not r2.ok()
+    assert any(f.code == "CONVENTION_MISMATCH" for f in r2.findings)
+
+    # 3. ADM/layer count mismatch + DUT layer out of range
+    b3 = tmp_path / "b_layers"
+    _write_valid_bundle(b3)
+    (b3 / "site_config" / "system.json").write_text(
+        json.dumps({"geometry": {"layer_nr": 2}}), encoding="utf-8"
+    )
+    (b3 / "pipeline.toml").write_text("name = 'p'\n[conditions]\ndut_layers = [3]\n", encoding="utf-8")
+    r3 = station_validate.validate_station_bundle(b3)
+    assert not r3.ok()
+    codes3 = {f.code for f in r3.findings}
+    assert "SITE_LAYER_LINK_MISMATCH" in codes3
+    assert "TRIGGER_LAYERS_EXCEEDS_GEOMETRY" in codes3
+    assert "DUT_LAYER_OUT_OF_RANGE" in codes3
+
+    # 4. Missing required slow-control device in device_map.toml + duplicate (bus_id, unit_id)
+    b4 = tmp_path / "b_slowctrl"
+    _write_valid_bundle(b4)
+    (b4 / "device_map.toml").write_text(
+        """
+schema_version = 1
+machine_id = "test-station"
+[buses.bus_lv]
+uri = "tcp://192.168.0.7:1330"
+shared = false
+[[devices]]
+component_id = "lv_1"
+domain_instance = "lv"
+bus_id = "bus_lv"
+unit_id = 1
+[[devices]]
+component_id = "lv_dup"
+domain_instance = "lv"
+bus_id = "bus_lv"
+unit_id = 1
+""",
+        encoding="utf-8",
+    )
+    r4 = station_validate.validate_station_bundle(b4)
+    assert not r4.ok()
+    codes4 = {f.code for f in r4.findings}
+    assert "MISSING_REQUIRED_DEVICE" in codes4
+    assert "DEVMAP_DUPLICATE_BUS_UNIT" in codes4
+
+    # 5. Malformed gateway.toml + bad port
+    b5 = tmp_path / "b_gw"
+    _write_valid_bundle(b5)
+    (b5 / "gateway.toml").write_text("[http]\nbind_port = 99999\n", encoding="utf-8")
+    r5 = station_validate.validate_station_bundle(b5)
+    assert not r5.ok()
+    codes5 = {f.code for f in r5.findings}
+    assert "GATEWAY_BAD_PORT" in codes5
+    assert "GATEWAY_EMPTY_RPC" in codes5
+
+    # 6. eMMC budget warning fails --strict but passes non-strict
+    b6 = tmp_path / "b_warn"
+    _write_valid_bundle(b6)
+    (b6 / "muon.env").write_text(
+        (b6 / "muon.env").read_text(encoding="utf-8").replace(
+            "MUON_DAQ_MAX_RETAINED_BYTES=4294967296",
+            "MUON_DAQ_MAX_RETAINED_BYTES=68719476736",
+        ),
+        encoding="utf-8",
+    )
+    r6 = station_validate.validate_station_bundle(b6)
+    assert r6.ok(strict=False)
+    assert not r6.ok(strict=True)
+    assert any(f.code == "EMMC_BUDGET_HIGH" for f in r6.findings)

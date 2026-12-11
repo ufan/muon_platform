@@ -76,11 +76,16 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert "User=muon" in station_txt
 
     gw_txt = (unit_dir / "muon-gatewayd.service").read_text(encoding="utf-8")
-    assert f"--rpc station=ipc://{runtime_dir}/station_rpc.sock" in gw_txt
-    assert f"--rpc pipeline=ipc://{runtime_dir}/pipe_rpc.sock" in gw_txt
-    assert f"--rpc daq=ipc://{runtime_dir}/daq_rpc.sock" in gw_txt
-    assert f"--state ipc://{runtime_dir}/pipe_state.sock" in gw_txt
-    assert f"--state ipc://{runtime_dir}/daq_state.sock" in gw_txt
+    assert f"--config {config_dir}/gateway.toml" in gw_txt
+    assert "--host ${MUON_GATEWAY_HOST}" in gw_txt
+    assert "--port ${MUON_GATEWAY_PORT}" in gw_txt
+
+    gw_toml = (config_dir / "gateway.toml").read_text(encoding="utf-8")
+    assert f'station = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
+    assert f'pipeline = "ipc://{runtime_dir}/pipe_rpc.sock"' in gw_toml
+    assert f'daq = "ipc://{runtime_dir}/daq_rpc.sock"' in gw_toml
+    assert f'"ipc://{runtime_dir}/pipe_state.sock"' in gw_toml
+    assert f'"ipc://{runtime_dir}/daq_state.sock"' in gw_toml
 
     pipe_txt = (unit_dir / "muon-online-pipe.service").read_text(encoding="utf-8")
     assert "--site-config ${MUON_PIPE_SITE_CONFIG}" in pipe_txt

@@ -12,8 +12,20 @@ All services use `Type=notify`, `WatchdogSec=15s`, `Restart=on-failure`, `Restar
 - `muon-stationd.service`: Consolidated station & slow-control coordinator (`--mode ${MUON_STATION_MODE}`, default `gen1`).
 - `muon-instrumentd.service`: Standalone campaign coordinator (alternative to `muon-stationd.service` for split-process deployments).
 - `muon-telem-tap.service`: Bounded SQLite WAL + JSONL telemetry spool (`--sqlite-spool <path> --max-sqlite-rows ... --spool-path <path> --max-spool-bytes ...`).
-- `muon-gatewayd.service`: Quarantined HTTP/REST/WS/SSE/OpenMetrics edge gateway (`ADR-019`).
+- `muon-gatewayd.service`: Quarantined HTTP/REST/WS/SSE/OpenMetrics edge gateway (`ADR-019`) configured via `@CONFIG_DIR@/gateway.toml` (`CLI flag > gateway.toml > default`).
 - `muon.target`: Top-level umbrella target (`WantedBy=multi-user.target` in `--system` mode, `WantedBy=default.target` in `--user` mode).
+
+## Standalone `gateway.toml` & Preflight Validation (`muon station validate`)
+
+`install_systemd_units.sh` renders `@CONFIG_DIR@/gateway.toml` (`[http]`, `[backbone]`, `[logging]`) alongside `muon.env`. Before starting `muon.target`, run the unified cross-file preflight validator on the station config bundle:
+
+```bash
+muon station validate /etc/muon --strict
+# Or pass --validate directly to install_systemd_units.sh:
+sudo platform/tools/install_systemd_units.sh --system --validate
+```
+
+`muon station validate` checks IPC socket parity (`muon.env` ↔ `station_topology.toml` ↔ `gateway.toml`), DAQ/campaign/geometry consistency (`firmware_convention`, `trigger_layers`, `fired_strips`, `site_config/`), required slow-control bindings and duplicate `(bus_id, unit_id)` in `device_map.toml`, `pipeline.toml` `dut_layers`, and eMMC retention budgets.
 
 ## Directory Layout
 

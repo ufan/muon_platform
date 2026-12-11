@@ -1,0 +1,42 @@
+# Standalone configuration for muon_gatewayd (@CONFIG_DIR@/gateway.toml).
+# Precedence: CLI flag / envvar > gateway.toml > compiled default.
+
+schema_version = 1
+
+[http]
+bind_host = "0.0.0.0"
+bind_port = 8080
+worker_threads = 1
+web_root = "@PREFIX@/share/muon/web"
+protect_metrics = false
+max_pending_msgs = 64
+tap_max_hz = 30.0
+
+[backbone]
+descriptor_file = "@PREFIX@/share/muon/contracts/contracts.pb.bin"
+rpc_timeout_ms = 5000
+io_threads = 1
+state_endpoints = [
+  "ipc://@RUNTIME_DIR@/station_state.sock",
+  "ipc://@RUNTIME_DIR@/pipe_state.sock",
+  "ipc://@RUNTIME_DIR@/daq_state.sock",
+]
+
+[backbone.rpc_endpoints]
+station = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+pipeline = "ipc://@RUNTIME_DIR@/pipe_rpc.sock"
+daq = "ipc://@RUNTIME_DIR@/daq_rpc.sock"
+lv = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+hv = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+gas = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+"env/internal" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+"env/external" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+"vibration/internal" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+"vibration/external" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+pose = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+regime = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+
+[logging]
+log_file = "@DATA_DIR@/logs/muon_gatewayd.log"
+log_level = "INFO"
+quiet = false

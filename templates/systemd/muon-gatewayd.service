@@ -19,26 +19,9 @@ Environment=MUON_GATEWAY_HOST=0.0.0.0
 Environment=MUON_GATEWAY_PORT=8080
 EnvironmentFile=-@CONFIG_DIR@/muon.env
 ExecStart=@PREFIX@/bin/muon_gatewayd \
+  --config @CONFIG_DIR@/gateway.toml \
   --host ${MUON_GATEWAY_HOST} \
   --port ${MUON_GATEWAY_PORT} \
-  --rpc station=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc pipeline=ipc://@RUNTIME_DIR@/pipe_rpc.sock \
-  --rpc daq=ipc://@RUNTIME_DIR@/daq_rpc.sock \
-  --rpc lv=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc hv=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc gas=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc env/internal=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc env/external=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc vibration/internal=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc vibration/external=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc pose=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --rpc regime=ipc://@RUNTIME_DIR@/station_rpc.sock \
-  --state ipc://@RUNTIME_DIR@/station_state.sock \
-  --state ipc://@RUNTIME_DIR@/pipe_state.sock \
-  --state ipc://@RUNTIME_DIR@/daq_state.sock \
-  --descriptor-file @PREFIX@/share/muon/contracts/contracts.pb.bin \
-  --web-root @PREFIX@/share/muon/web \
-  --log-file @DATA_DIR@/logs/muon_gatewayd.log \
   --log-level ${MUON_LOG_LEVEL}
 StandardOutput=journal
 StandardError=journal

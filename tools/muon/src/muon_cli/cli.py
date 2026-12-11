@@ -9,13 +9,14 @@ needed to build or test a single repository.
 
 import argparse
 import datetime
+import json
 import os
 import subprocess
 import sys
 
 import yaml
 
-from . import __version__, agents, deploy, legacy, ops
+from . import __version__, agents, deploy, legacy, ops, station_validate
 from .workspace import CONFIG_FILE, Workspace, WorkspaceError
 
 IMPL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -84,6 +85,13 @@ def build_parser():
     sd.add_argument("--data-dir", default="/data/muon", help="runtime data/log/DB directory")
     sd.add_argument("--config-dir", default="/etc/muon", help="station configuration directory")
     sd.add_argument("--user", default="muon", help="system user/group running Muon daemons")
+
+    stn = sub.add_parser("station", help="station configuration bundle tools")
+    stns = stn.add_subparsers(dest="station_cmd", required=True)
+    sv = stns.add_parser("validate", help="cross-file preflight validator for a station config bundle")
+    sv.add_argument("config_dir", help="station configuration directory (e.g. /etc/muon)")
+    sv.add_argument("--json", action="store_true", dest="as_json", help="emit machine-readable JSON report")
+    sv.add_argument("--strict", action="store_true", help="treat warnings as failures")
     return ap
 
 
@@ -138,6 +146,13 @@ def main(argv=None):
     try:
         if args.cmd == "ws" and args.ws_cmd == "init":
             return cmd_init(args)
+        if args.cmd == "station" and args.station_cmd == "validate":
+            rep = station_validate.validate_station_bundle(args.config_dir)
+            if args.as_json:
+                print(json.dumps(rep.to_dict(strict=args.strict), indent=2))
+            else:
+                print(station_validate.format_report_text(rep, strict=args.strict), end="")
+            return 0 if rep.ok(strict=args.strict) else 1
         ws = Workspace()
         if args.cmd == "ws":
             ws.require_isolated()

@@ -17,6 +17,7 @@ UNIT_DIR=""
 TMPFILES_DIR=""
 USER_NAME="muon"
 FORCE_ENV=0
+RUN_VALIDATE=0
 
 usage() {
   cat <<'EOF'
@@ -34,7 +35,8 @@ Options:
   --unit-dir <dir>         Override destination systemd unit directory
   --tmpfiles-dir <dir>     Override systemd-tmpfiles.d directory (--system mode only)
   --user-name <name>       Service User=/Group= in --system mode (default: muon)
-  --force-env              Overwrite existing muon.env in --config-dir
+  --force-env              Overwrite existing muon.env and gateway.toml in --config-dir
+  --validate               Run 'muon station validate <config-dir>' after installation
   -h, --help               Show this help
 EOF
 }
@@ -51,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --tmpfiles-dir) TMPFILES_DIR="$2"; shift 2 ;;
     --user-name) USER_NAME="$2"; shift 2 ;;
     --force-env) FORCE_ENV=1; shift ;;
+    --validate) RUN_VALIDATE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option '$1'" >&2; usage >&2; exit 2 ;;
   esac
@@ -146,6 +149,10 @@ if [[ ! -f "${CONFIG_DIR}/muon.env" || "${FORCE_ENV}" -eq 1 ]]; then
   render_file "${TEMPLATE_DIR}/muon.env" "${CONFIG_DIR}/muon.env" "0"
 fi
 
+if [[ ! -f "${CONFIG_DIR}/gateway.toml" || "${FORCE_ENV}" -eq 1 ]]; then
+  render_file "${TEMPLATE_DIR}/gateway.toml" "${CONFIG_DIR}/gateway.toml" "0"
+fi
+
 if [[ "${MODE}" == "system" && -n "${TMPFILES_DIR}" ]]; then
   mkdir -p "${TMPFILES_DIR}"
   render_file "${TEMPLATE_DIR}/muon-tmpfiles.conf" "${TMPFILES_DIR}/muon.conf" "0"
@@ -157,3 +164,11 @@ echo "  config_dir  : ${CONFIG_DIR}"
 echo "  data_dir    : ${DATA_DIR}"
 echo "  runtime_dir : ${RUNTIME_DIR}"
 echo "  prefix      : ${PREFIX}"
+
+if [[ "${RUN_VALIDATE}" -eq 1 ]]; then
+  if command -v muon >/dev/null 2>&1; then
+    muon station validate "${CONFIG_DIR}"
+  else
+    uv run --quiet --project "${SCRIPT_DIR}/muon" muon station validate "${CONFIG_DIR}"
+  fi
+fi

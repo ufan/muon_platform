@@ -4,7 +4,7 @@ import os
 
 from .workspace import WorkspaceError
 
-PLACEHOLDERS = ("@PREFIX@", "@DATA_DIR@", "@CONFIG_DIR@", "@USER@")
+PLACEHOLDERS = ("@PREFIX@", "@DATA_DIR@", "@CONFIG_DIR@", "@RUNTIME_DIR@", "@USER@")
 
 
 def render_template(text, replacements):
@@ -20,6 +20,7 @@ def deploy_systemd(
     data_dir="/data/muon",
     config_dir="/etc/muon",
     user="muon",
+    runtime_dir="/run/muon",
 ):
     """Render systemd unit templates from platform/templates/systemd into `dest`."""
     template_dir = os.path.join(ws.platform_dir, "templates", "systemd")
@@ -30,6 +31,7 @@ def deploy_systemd(
         "@PREFIX@": prefix.rstrip("/") or "/",
         "@DATA_DIR@": data_dir.rstrip("/") or "/",
         "@CONFIG_DIR@": config_dir.rstrip("/") or "/",
+        "@RUNTIME_DIR@": runtime_dir.rstrip("/") or "/",
         "@USER@": user,
     }
 
