@@ -15,7 +15,7 @@ from datetime import date
 
 import yaml
 
-from . import __version__, agents, legacy
+from . import __version__, agents, legacy, worktrees
 from .workspace import REPOS_FILES
 
 RULES_LIMITS = {"root": 3500, "repo": 2500}     # bytes; engineering process §7
@@ -83,10 +83,12 @@ def sync(ws, update=False, with_legacy=None, log=print):
 
 
 # ---------------------------------------------------------------- status
-def repo_status(r):
+def repo_status(r, ws=None):
     if not r.cloned:
         return {"path": r.path, "state": "missing"}
-    branch = git(r.abspath, "branch", "--show-current") or "(detached " + git(r.abspath, "rev-parse", "--short", "HEAD") + ")"
+    cur_branch = git(r.abspath, "branch", "--show-current")
+    head_full = git(r.abspath, "rev-parse", "HEAD")
+    branch = cur_branch or "(detached " + git(r.abspath, "rev-parse", "--short", "HEAD") + ")"
     dirty = len(git(r.abspath, "status", "--porcelain").splitlines())
     ahead = behind = ""
     counts = git(r.abspath, "rev-list", "--left-right", "--count", "@{upstream}...HEAD")
@@ -94,11 +96,22 @@ def repo_status(r):
         b, a = counts.split()
         ahead, behind = int(a), int(b)
     drift = ""
-    if r.version and not r.is_legacy and git(r.abspath, "branch", "--show-current") != r.version:
+    if r.version and not r.is_legacy and cur_branch != r.version:
         drift = f"pinned {r.version}"
     if r.is_legacy:
         st = legacy.status(r.abspath)
         drift = "LOCKED" if st["locked"] else "UNLOCKED"
+    elif ws is not None and getattr(ws, "is_lane", False):
+        mode = ws.repo_lane_mode(r)
+        if mode == "rw":
+            drift = f"[rw], {drift}" if drift else "[rw]"
+        elif mode == "ro":
+            rec = ((ws.lane.get("repos") or {}).get(r.path)) or {}
+            pinned = rec.get("pinned_sha", "")
+            drifted = bool(pinned and head_full and head_full != pinned)
+            drift = "[RO-DIRTY!]" if (dirty or drifted) else "[ro]"
+        elif mode == "symlink":
+            drift = f"[ro-link], {drift}" if drift else "[ro-link]"
     return {"path": r.path, "state": "ok", "branch": branch, "dirty": dirty, "ahead": ahead, "behind": behind,
             "note": drift}
 
@@ -114,6 +127,24 @@ def format_status(rows):
         facts += [s["note"]] if s["note"] else []
         out.append(f"{s['path']:26} {s['branch']:24} {', '.join(facts) or 'clean'}")
     return "\n".join(out)
+
+
+def format_workspace_status(ws, repo_keys=()):
+    repos = ws.select(repo_keys, include_legacy=True)
+    body = format_status([repo_status(r, ws=ws) for r in repos])
+    if getattr(ws, "is_lane", False):
+        ld = ws.lane or {}
+        hw = ",".join(ld.get("hw_leases") or []) or "none"
+        hdr = (
+            f"lane: {ld.get('name', '?')}  branch={ld.get('branch', '?')}  "
+            f"ipc={ld.get('ipc_dir', '-')}  port={ld.get('http_port', '-')}  hw={hw}"
+        )
+        return f"{hdr}\n{body}"
+    if not repo_keys:
+        lanes = worktrees.summarize_lanes(ws)
+        if lanes:
+            return f"{body}\n\n{worktrees.format_lanes_table(lanes)}"
+    return body
 
 
 # ---------------------------------------------------------------- verify
@@ -141,6 +172,29 @@ def verify(repos, log=print):
     for path, status in results:
         log(f"  {status:10} {path}")
     return bool(results) and all(s == "PASS" for _, s in results)
+
+
+def verify_workspace(ws, repo_keys=(), verify_all=False, log=print):
+    if getattr(ws, "is_lane", False):
+        ro_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
+        if ro_issues:
+            log("=== [!!] lane [ro] worktree integrity violation (verification aborted):")
+            for issue in ro_issues:
+                log(f"  {issue}")
+            return False
+        if not repo_keys and not verify_all:
+            targets = [r for r in ws.writable_repos() if not r.meta.get("verify_ignore")]
+            if not targets:
+                log(
+                    f"=== lane '{ws.lane.get('name', '?')}': 0 [rw] repositories "
+                    "([ro] integrity OK; pass `--all` or `<repo>` to run verification)"
+                )
+                return True
+            return verify(targets, log=log)
+    repos = ws.select(repo_keys)
+    if not repo_keys:
+        repos = [r for r in repos if not r.meta.get("verify_ignore")]
+    return verify(repos, log=log)
 
 
 # ---------------------------------------------------------------- branch
@@ -260,9 +314,22 @@ def doctor(ws, log=print):
             allow = json.load(open(AGY_SETTINGS, encoding="utf-8")).get("permissions", {}).get("allow", [])
         except ValueError:
             allow = []
-        rule = f"read_file({ws.topdir})"
+        agy_root = getattr(ws, "trunk_topdir", ws.topdir)
+        rule = f"read_file({agy_root})"
         advise(rule in allow, "Antigravity (agy) may read this workspace",
                f'add "{rule}" to permissions.allow in {AGY_SETTINGS}')
+    if getattr(ws, "is_lane", False):
+        ro_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
+        check(not ro_issues, f"lane '{ws.lane.get('name', '?')}' [ro] worktrees clean and at pinned SHAs",
+              "; ".join(ro_issues))
+    lanes = worktrees.summarize_lanes(ws)
+    if lanes:
+        bad = [l for l in lanes if l.get("broken") or l.get("ro_issues")]
+        check(
+            not bad,
+            f"lanes: {len(lanes)} active ({', '.join(l['name'] for l in lanes)})",
+            "; ".join(f"{l['name']}: {', '.join(l.get('ro_issues') or [l['state']])}" for l in bad),
+        )
     for path, limit in rules_files(ws):
         size = os.path.getsize(path)
         check(size <= limit, f"{os.path.relpath(path, ws.topdir)} {size} B (limit {limit})", "keep AGENTS.md lean (engineering process §7)")

@@ -120,7 +120,8 @@ def build_plan(ws):
     td = ws.get("testdata")
     golden_paths = list(dict.fromkeys(p for p in
                       (data_root, os.path.join(td.abspath, "golden") if td else None) if p))
-    protected = legacy_paths + [os.path.join(ws.topdir, "archive")] + golden_paths
+    ro_lane_paths = [r.abspath for r in ws.repos if getattr(ws, "is_lane", False) and ws.repo_lane_mode(r) == "ro"]
+    protected = legacy_paths + [os.path.join(ws.topdir, "archive")] + golden_paths + ro_lane_paths
     siblings = [r for r in ws.repos if not r.is_legacy and r.cloned]
 
     # Root sessions need the same generated protections as repository sessions.
@@ -144,8 +145,10 @@ def build_plan(ws):
         plan.opencode(os.path.join(r.abspath, "opencode.json"), hub_rules, [ws.topdir],
                       protected)
         # platform holds the canonical skills in .agents/skills: never ignore them there.
-        lines = GITIGNORE_LINES if r.path != "platform" else [l for l in GITIGNORE_LINES if "/skills/" not in l]
-        plan.gitignore(os.path.join(r.abspath, ".gitignore"), lines)
+        # Inside a lane (.worktrees/<lane>/), info/exclude handles agent excludes so fresh worktrees stay clean.
+        if not getattr(ws, "is_lane", False):
+            lines = GITIGNORE_LINES if r.path != "platform" else [l for l in GITIGNORE_LINES if "/skills/" not in l]
+            plan.gitignore(os.path.join(r.abspath, ".gitignore"), lines)
         if not os.path.isfile(os.path.join(r.abspath, "AGENTS.md")):
             plan.issues.append(f"{r.path}: no AGENTS.md; see platform/templates/project/")
         for shim in ("CLAUDE.md", "GEMINI.md"):

@@ -35,7 +35,7 @@ def make_remote(base, name, files, branch="main"):
 @pytest.fixture(autouse=True)
 def isolated_env(monkeypatch):
     """Tests must not see the workspace they are run from (muon verify sets these)."""
-    for var in ("MUON_WORKSPACE", "MUON_IMPL", "MUON_LAUNCHER", "MUON_DATA_ROOT"):
+    for var in ("MUON_WORKSPACE", "MUON_IMPL", "MUON_LAUNCHER", "MUON_DATA_ROOT", "MUON_EXPLICIT_WS"):
         monkeypatch.delenv(var, raising=False)
 
 
@@ -493,4 +493,248 @@ def test_deploy_systemd_renders_all_units(remotes, monkeypatch, tmp_path):
             assert "/srv/muon/bin/" in rendered
     assert "/var/lib/muon/telem/telemetry_spool.sqlite" in (out_dir / "muon-telem-tap.service").read_text()
     assert "/etc/muon-site/station_topology.toml" in (out_dir / "muon-stationd.service").read_text()
+
+
+@pytest.fixture
+def multi_remotes(tmp_path):
+    core = make_remote(tmp_path, "core", {
+        "AGENTS.md": "# core\n", "CLAUDE.md": "@AGENTS.md\n", "GEMINI.md": "@AGENTS.md\n",
+        ".muon/repo.yml": "maturity: active\nverify: test -f AGENTS.md && touch verified-core\n"})
+    gw = make_remote(tmp_path, "gateway", {
+        "AGENTS.md": "# gateway\n", "CLAUDE.md": "@AGENTS.md\n", "GEMINI.md": "@AGENTS.md\n",
+        "web/index.html": "<html></html>\n",
+        ".muon/repo.yml": "maturity: incubating\nverify: test -f AGENTS.md && touch verified-gateway\n"})
+    td = make_remote(tmp_path, "testdata", {
+        "README.md": "# testdata\n",
+        ".muon/repo.yml": "maturity: support\nverify_ignore: true\n"})
+    old = make_remote(tmp_path, "old", {"src/a.cc": "int a;\n"}, branch="deploy")
+    repos = {"repositories": {
+        "platform": {"type": "git", "url": "", "version": "main",
+                     "muon": {"maturity": "active", "verify": "touch verified-platform"}},
+        "core": {"type": "git", "url": core, "version": "main", "muon": {"maturity": "active"}},
+        "gateway": {"type": "git", "url": gw, "version": "main", "muon": {"maturity": "incubating"}},
+        "testdata": {"type": "git", "url": td, "version": "main", "muon": {"maturity": "support", "verify_ignore": True}},
+    }}
+    leg = {"repositories": {
+        "legacy/old": {"type": "git", "url": old, "version": "deploy", "muon": {"maturity": "legacy", "informs": ["core"]}}}}
+    platform = make_remote(tmp_path, "platform", {
+        "AGENTS.md": "# platform rules\n",
+        "CLAUDE.md": "@AGENTS.md\n", "GEMINI.md": "@AGENTS.md\n",
+        "repos/workspace.repos": yaml.safe_dump(repos),
+        "repos/legacy.repos": yaml.safe_dump(leg),
+        ".agents/skills/muon-demo/SKILL.md": "---\nname: muon-demo\n---\n"})
+    return tmp_path, platform
+
+
+def test_wt_create_discovery_verify_ro_guardrails_and_merge_rm(multi_remotes, monkeypatch, capsys):
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform, "--legacy")
+    (top / "testdata" / "golden").mkdir(parents=True)
+    (top / "testdata" / "golden" / "sample.dat").write_text("immutable")
+    # Commit initial gitignores so trunk is completely clean
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    monkeypatch.chdir(top)
+    assert cli.main(["wt", "create", "ui-polish", "gateway", "--branch", "feat/ui-polish"]) == 0
+    lane = top / ".worktrees" / "ui-polish"
+    assert (lane / ".muon" / "lane.yml").is_file()
+    assert (lane / ".muon" / "lane.env").is_file()
+    assert (lane / ".muon" / "gateway.toml").is_file()
+    # Rendered lane gateway.toml must validate cleanly against station_validate (single source of truth)
+    from muon_cli import station_validate
+    gw_doc = station_validate.tomllib.loads((lane / ".muon" / "gateway.toml").read_text())
+    gw_rep = station_validate.ValidationReport(config_dir=str(lane / ".muon"))
+    station_validate._validate_gateway(gw_doc, gw_rep)
+    assert gw_rep.ok(strict=True), station_validate.format_report_text(gw_rep)
+    assert gw_doc["http"]["bind_host"] == "127.0.0.1"
+    assert gw_doc["http"]["bind_port"] >= 18080
+    assert "instrument" in gw_doc["backbone"]["rpc_endpoints"]
+    assert "config" in gw_doc["backbone"]["rpc_endpoints"]
+    assert ".worktrees/" in (top / ".ignore").read_text()
+    assert os.path.islink(lane / "testdata")
+    assert os.path.islink(lane / "legacy" / "old")
+    assert not os.path.islink(lane / "gateway")
+    assert not os.path.islink(lane / "core")
+
+    # Discovery from lane root, nested [rw], and nested [ro] (including legacy 0.2.0 launcher fallback)
+    for sub in (lane, lane / "gateway", lane / "core"):
+        monkeypatch.chdir(sub)
+        ws = Workspace()
+        assert os.path.realpath(ws.topdir) == os.path.realpath(lane)
+        assert ws.is_lane and ws.repo_lane_mode(ws.get("gateway")) == "rw"
+        assert ws.repo_lane_mode(ws.get("core")) == "ro"
+    monkeypatch.setenv("MUON_IMPL", "1")
+    monkeypatch.setenv("MUON_WORKSPACE", str(top))
+    monkeypatch.chdir(lane / "gateway")
+    assert os.path.realpath(Workspace().topdir) == os.path.realpath(lane)
+    monkeypatch.delenv("MUON_IMPL")
+    monkeypatch.delenv("MUON_WORKSPACE")
+
+    # Bare `muon verify` inside lane runs ONLY [rw] gateway
+    monkeypatch.chdir(lane)
+    assert cli.main(["verify"]) == 0
+    assert (lane / "gateway" / "verified-gateway").exists()
+    assert not (lane / "core" / "verified-core").exists()
+    (lane / "gateway" / "verified-gateway").unlink()
+
+    # [ro] guardrails: branch switch blocked, pre-commit hook refuses commit, verify & doctor fail on dirty [ro]
+    assert cli.main(["branch", "illegal", "core"]) == 2
+    (lane / "core" / "AGENTS.md").write_text("# tampered\n")
+    git("config", "user.email", "t@example.com", cwd=lane / "core")
+    git("config", "user.name", "t", cwd=lane / "core")
+    git("add", "AGENTS.md", cwd=lane / "core")
+    bad_commit = subprocess.run(["git", "-C", str(lane / "core"), "commit", "-m", "bad"], capture_output=True, text=True)
+    assert bad_commit.returncode != 0 and "read-only [ro]" in bad_commit.stderr
+    assert cli.main(["verify"]) == 1
+    assert cli.main(["doctor"]) == 1
+    # Trunk core was completely untouched!
+    assert (top / "core" / "AGENTS.md").read_text() == "# core\n"
+    git("reset", "--hard", "HEAD", cwd=lane / "core")
+    assert cli.main(["verify"]) == 0
+    (lane / "gateway" / "verified-gateway").unlink()
+
+    # Trunk edits do NOT leak into [ro] worktrees until `sync-ro`
+    (top / "core" / "new_api.hh").write_text("// v2\n")
+    git("add", "new_api.hh", cwd=top / "core")
+    git("commit", "-qm", "trunk advance", cwd=top / "core")
+    assert not (lane / "core" / "new_api.hh").exists()
+    assert cli.main(["wt", "sync-ro", "ui-polish"]) == 0
+    assert (lane / "core" / "new_api.hh").exists()
+
+    # Commit on [rw] gateway: `wt rm` protects unmerged commit; merge from trunk -> `wt rm` succeeds & keeps branch
+    (lane / "gateway" / "web" / "index.html").write_text("<html>v2</html>\n")
+    git("config", "user.email", "t@example.com", cwd=lane / "gateway")
+    git("config", "user.name", "t", cwd=lane / "gateway")
+    git("add", "web/index.html", cwd=lane / "gateway")
+    git("commit", "-qm", "ui polish", cwd=lane / "gateway")
+
+    monkeypatch.chdir(top)
+    capsys.readouterr()
+    assert cli.main(["status"]) == 0
+    st_out = capsys.readouterr().out
+    assert "lanes (.worktrees/):" in st_out and "ui-polish" in st_out and "1 ahead" in st_out
+    assert cli.main(["wt", "rm", "ui-polish"]) == 2  # refused: unmerged commit
+
+    git("merge", "--no-ff", "-qm", "merge ui", "feat/ui-polish", cwd=top / "gateway")
+    capsys.readouterr()
+    assert cli.main(["wt", "list"]) == 0
+    assert "merged->main" in capsys.readouterr().out
+    assert cli.main(["wt", "rm", "ui-polish"]) == 0
+    assert not lane.exists()
+    assert (top / "testdata" / "golden" / "sample.dat").read_text() == "immutable"
+    # Branch preserved per AGENTS.md!
+    assert subprocess.run(
+        ["git", "-C", str(top / "gateway"), "rev-parse", "--verify", "refs/heads/feat/ui-polish"],
+        capture_output=True,
+    ).returncode == 0
+
+
+def test_wt_option1_plus_guarded_trunk_head_and_branch_protections(multi_remotes, monkeypatch, capsys):
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    monkeypatch.chdir(top)
+
+    # Cannot check out 'main' as a lane [rw] branch
+    assert cli.main(["wt", "create", "bad-main", "core", "--branch", "main"]) == 2
+
+    # Mixed branches across product repos in trunk must fail without explicit --base
+    git("checkout", "-qb", "exp/wip", cwd=top / "core")
+    assert cli.main(["wt", "create", "mixed-fail", "gateway"]) == 2
+    assert "mixed branches" in capsys.readouterr().err
+    # Explicit --base main succeeds even when trunk has mixed branches
+    assert cli.main(["wt", "create", "explicit-ok", "gateway", "--base", "main"]) == 0
+    assert cli.main(["wt", "rm", "explicit-ok"]) == 0
+
+    # Uniform non-main integration branch across all product repos succeeds automatically
+    for r in ("platform", "gateway"):
+        git("checkout", "-qb", "arch/v3", cwd=top / r)
+    git("checkout", "-qb", "arch/v3", cwd=top / "core")
+    assert cli.main(["wt", "create", "bad-active", "core", "--branch", "arch/v3"]) == 2
+    capsys.readouterr()
+    assert cli.main(["wt", "create", "on-v3", "core", "--branch", "feat/sci-v3"]) == 0
+    assert "uniform trunk branch 'arch/v3'" in capsys.readouterr().out
+    assert cli.main(["wt", "rm", "on-v3"]) == 0
+
+
+def test_wt_add_repo_pinned_sha_and_readonly_soak_lane(multi_remotes, monkeypatch, capsys):
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+    monkeypatch.chdir(top)
+
+    t0_core = subprocess.check_output(["git", "-C", str(top / "core"), "rev-parse", "HEAD"], text=True).strip()
+    assert cli.main(["wt", "create", "ui", "gateway", "--branch", "feat/ui-x"]) == 0
+
+    # Advance trunk core to T1 after lane creation
+    (top / "core" / "t1.txt").write_text("t1\n")
+    git("add", "t1.txt", cwd=top / "core")
+    git("commit", "-qm", "t1", cwd=top / "core")
+
+    # Default `add-repo` branches from coherent pinned_sha (T0), removes [ro] hook, and preserves working edits
+    lane_core = top / ".worktrees" / "ui" / "core"
+    (lane_core / "local_edit.txt").write_text("keep me\n")
+    assert cli.main(["wt", "add-repo", "ui", "core"]) == 0
+    assert (lane_core / "local_edit.txt").read_text() == "keep me\n"
+    assert not (lane_core / "t1.txt").exists()
+    parent_sha = subprocess.check_output(["git", "-C", str(lane_core), "rev-parse", "HEAD"], text=True).strip()
+    assert parent_sha == t0_core
+    git("config", "user.email", "t@example.com", cwd=lane_core)
+    git("config", "user.name", "t", cwd=lane_core)
+    git("add", "local_edit.txt", cwd=lane_core)
+    git("commit", "-qm", "promoted commit ok", cwd=lane_core)
+    assert cli.main(["wt", "rm", "ui", "--force"]) == 0
+
+    # 0-repo read-only soak lane + `wt env`
+    assert cli.main(["wt", "create", "soak-24h"]) == 0
+    monkeypatch.chdir(top / ".worktrees" / "soak-24h")
+    capsys.readouterr()
+    assert cli.main(["wt", "env"]) == 0
+    env_out = capsys.readouterr().out
+    assert "export MUON_LANE=soak-24h" in env_out and "MUON_DAQ_RPC=" in env_out
+    assert cli.main(["verify"]) == 0
+    monkeypatch.chdir(top)
+    assert cli.main(["wt", "rm", "soak-24h"]) == 0
+
+
+def test_wt_bench_leases_validation_sublocks_and_conflicts(multi_remotes, monkeypatch, capsys):
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    bench_dir = top / ".muon" / "bench"
+    bench_dir.mkdir(parents=True, exist_ok=True)
+    (bench_dir / "bench.yml").write_text(yaml.safe_dump({
+        "schema_version": 1,
+        "hosts": {
+            "shentie_device_3": {"ssh_alias": "shentie-device-3"},
+            "jw_ok3568_dev": {"ssh_alias": "jw-ok3568-dev"},
+        },
+    }))
+    monkeypatch.chdir(top)
+
+    # Unknown host rejected; bench key normalized to ssh_alias; custom:<name> allowed
+    assert cli.main(["wt", "create", "bad-hw", "--hw", "nonexistent-board"]) == 2
+    assert "unknown bench host" in capsys.readouterr().err
+    assert cli.main(["wt", "create", "soak-a", "--hw", "shentie_device_3", "--hw", "jw_ok3568_dev:bsp"]) == 0
+
+    # Conflict on identical host AND whole-host vs sub-lock conflict
+    assert cli.main(["wt", "create", "soak-b", "--hw", "shentie-device-3"]) == 2
+    assert not (top / ".worktrees" / "soak-b").exists()
+    assert cli.main(["wt", "create", "vm-whole", "--hw", "jw-ok3568-dev"]) == 2
+    capsys.readouterr()
+
+    # Different sub-lock on same VM + custom resource succeeds!
+    assert cli.main(["wt", "create", "vm-app", "--hw", "jw-ok3568-dev:app1", "--hw", "custom:tpc-rig"]) == 0
+    assert cli.main(["wt", "release", "soak-a", "shentie-device-3"]) == 0
+    assert cli.main(["wt", "lease", "vm-app", "shentie-device-3", "--note", "takeover"]) == 0
+
+    assert cli.main(["wt", "rm", "soak-a"]) == 0
+    assert cli.main(["wt", "rm", "vm-app"]) == 0
+
 

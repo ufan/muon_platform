@@ -16,7 +16,7 @@ import sys
 
 import yaml
 
-from . import __version__, agents, deploy, legacy, ops, station_validate
+from . import __version__, agents, deploy, legacy, ops, station_validate, worktrees
 from .workspace import CONFIG_FILE, Workspace, WorkspaceError
 
 IMPL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +46,8 @@ def build_parser():
     st.add_argument("repos", nargs="*")
 
     v = sub.add_parser("verify", help="run each repo's verify command (.muon/repo.yml)")
+    v.add_argument("--all", action="store_true", dest="verify_all",
+                   help="inside a lane, verify all non-ignored repos instead of only [rw] repos")
     v.add_argument("repos", nargs="*")
 
     b = sub.add_parser("branch", help="create or switch to the same branch in several repos")
@@ -92,6 +94,49 @@ def build_parser():
     sv.add_argument("config_dir", help="station configuration directory (e.g. /etc/muon)")
     sv.add_argument("--json", action="store_true", dest="as_json", help="emit machine-readable JSON report")
     sv.add_argument("--strict", action="store_true", help="treat warnings as failures")
+
+    wt = sub.add_parser("wt", help="multi-session & /swarm lane worktrees (.worktrees/<lane>/) and bench leases")
+    wts = wt.add_subparsers(dest="wt_cmd", required=True)
+    wtc = wts.add_parser("create", help="create an isolated lane worktree under <trunk>/.worktrees/<lane>/")
+    wtc.add_argument("name", help="lane identifier (lowercase letters, digits, '.', '_', '-')")
+    wtc.add_argument("repos", nargs="*", help="writable [rw] repositories (0 repos creates a read-only lane)")
+    wtc.add_argument("--branch", help="task branch for [rw] repos (default: lane/<name>)")
+    wtc.add_argument("--base", help="explicit base ref/SHA instead of uniform trunk HEAD")
+    wtc.add_argument("--hw", action="append", default=[], metavar="RESOURCE",
+                     help="acquire exclusive bench hardware lease (repeatable; validated against bench.yml)")
+    wtc.add_argument("--reuse-branch", action="store_true",
+                     help="attach an existing branch instead of creating a new branch")
+
+    wta = wts.add_parser("add-repo", help="promote a [ro] or support repository in a lane to [rw]")
+    wta.add_argument("name", help="lane name")
+    wta.add_argument("repo", help="repository to promote to [rw]")
+    wta.add_argument("--trunk", action="store_true",
+                     help="branch from current trunk HEAD instead of the lane's recorded pinned_sha")
+    wta.add_argument("--reuse-branch", action="store_true",
+                     help="attach an existing branch instead of creating a new branch")
+
+    wtsync = wts.add_parser("sync-ro", help="advance all [ro] worktrees in a lane to current trunk HEAD")
+    wtsync.add_argument("name", help="lane name")
+    wtsync.add_argument("--base", help="explicit target ref/SHA instead of uniform trunk HEAD")
+
+    wts.add_parser("list", help="list active lanes, [rw] repos, merge/dirty status, ports, and hardware leases")
+
+    wte = wts.add_parser("env", help="print shell exports for a lane's isolated IPC/HTTP/scratch runtime")
+    wte.add_argument("name", nargs="?", help="lane name (defaults to current lane if run inside one)")
+
+    wtl = wts.add_parser("lease", help="acquire exclusive bench hardware lease(s) for a lane")
+    wtl.add_argument("name", help="lane name")
+    wtl.add_argument("resources", nargs="+", help="bench host/sub-lock name(s) (e.g. shentie-device-3, jw-ok3568-dev:bsp)")
+    wtl.add_argument("--note", default="", help="optional lease purpose note")
+
+    wtrel = wts.add_parser("release", help="release bench hardware lease(s) held by a lane")
+    wtrel.add_argument("name", help="lane name")
+    wtrel.add_argument("resources", nargs="*", help="specific resource(s) to release (default: all held by lane)")
+
+    wtrm = wts.add_parser("rm", help="remove a lane worktree and release its leases (preserves git branches)")
+    wtrm.add_argument("name", help="lane name")
+    wtrm.add_argument("--force", action="store_true",
+                      help="remove even if uncommitted changes or unmerged commits exist (branches are still kept)")
     return ap
 
 
@@ -111,9 +156,9 @@ def cmd_init(args):
         with open(cf, "w", encoding="utf-8") as fh:
             fh.write("# This workspace's settings (developer guide §1); not committed anywhere.\n")
             yaml.safe_dump(cfg, fh, sort_keys=False)
-    ws = Workspace(topdir=top)
+    ws = Workspace(start=top, topdir=top)
     ok = ops.sync(ws, with_legacy=args.legacy)
-    ws = Workspace(topdir=top)
+    ws = Workspace(start=top, topdir=top)
     agents.run(agents.build_plan(ws))
     print(f"workspace ready: {top}\nnext: cd {top} && muon doctor")
     return 0 if ok else 1
@@ -158,13 +203,10 @@ def main(argv=None):
             ws.require_isolated()
             return 0 if ops.sync(ws, update=args.update, with_legacy=args.legacy) else 1
         if args.cmd == "status":
-            print(ops.format_status([ops.repo_status(r) for r in ws.select(args.repos, include_legacy=True)]))
+            print(ops.format_workspace_status(ws, args.repos))
             return 0
         if args.cmd == "verify":
-            repos = ws.select(args.repos)
-            if not args.repos:
-                repos = [r for r in repos if not r.meta.get("verify_ignore")]
-            return 0 if ops.verify(repos) else 1
+            return 0 if ops.verify_workspace(ws, args.repos, verify_all=args.verify_all) else 1
         if args.cmd == "branch":
             repos = ws.select(args.repos)
             ws.require_isolated(repos)
@@ -216,6 +258,48 @@ def main(argv=None):
                     user=args.user,
                 )
                 print(f"rendered {len(written)} systemd files -> {os.path.abspath(args.dest)}")
+                return 0
+        if args.cmd == "wt":
+            if args.wt_cmd == "create":
+                worktrees.create(
+                    ws, args.name, repo_keys=args.repos, branch=args.branch,
+                    base=args.base, hw_resources=args.hw, reuse_branch=args.reuse_branch,
+                )
+                return 0
+            if args.wt_cmd == "add-repo":
+                worktrees.add_repo(
+                    ws, args.name, args.repo, use_trunk=args.trunk, reuse_branch=args.reuse_branch,
+                )
+                return 0
+            if args.wt_cmd == "sync-ro":
+                worktrees.sync_ro(ws, args.name, base=args.base)
+                return 0
+            if args.wt_cmd == "list":
+                print(worktrees.format_lanes_table(worktrees.summarize_lanes(ws)))
+                return 0
+            if args.wt_cmd == "env":
+                lname = args.name or (ws.lane.get("name") if ws.is_lane else None)
+                if not lname:
+                    raise ValueError("specify a lane name (`muon wt env <lane>`) or run inside a lane")
+                tws = worktrees.trunk_workspace(ws)
+                lp = worktrees.lane_dir(tws.topdir, lname)
+                print(worktrees.format_env_exports(lp, worktrees.load_lane(lp)), end="")
+                return 0
+            if args.wt_cmd == "lease":
+                tws = worktrees.trunk_workspace(ws)
+                lp = worktrees.lane_dir(tws.topdir, args.name)
+                if not os.path.isdir(lp):
+                    raise WorkspaceError(f"lane '{args.name}' does not exist")
+                leased = worktrees.acquire_leases(tws.topdir, args.name, args.resources, note=args.note)
+                print(f"leased {', '.join(leased)} -> lane '{args.name}'")
+                return 0
+            if args.wt_cmd == "release":
+                tws = worktrees.trunk_workspace(ws)
+                rel = worktrees.release_leases(tws.topdir, args.name, args.resources or None)
+                print(f"released {', '.join(rel) if rel else '(none)'} from lane '{args.name}'")
+                return 0
+            if args.wt_cmd == "rm":
+                worktrees.remove(ws, args.name, force=args.force)
                 return 0
         if args.cmd == "testdata":
             td = ws.get("testdata")

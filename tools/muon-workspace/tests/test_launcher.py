@@ -130,3 +130,38 @@ def test_launcher_uses_the_platform_worktrees_own_implementation(tmp_path, monke
     cmd, env = run.calls[0]
     assert env["MUON_WORKSPACE"] == str(ws)
     assert cmd[5] == str(worker / "tools" / "muon")
+
+
+def test_launcher_discovers_lane_worktree_from_root_and_nested_repo_and_honors_explicit_c(tmp_path, monkeypatch):
+    trunk = make_ws(tmp_path / "trunk")
+    commit_repo(trunk / "platform")
+    core = trunk / "core"
+    core.mkdir()
+    (core / "tracked").touch()
+    commit_repo(core)
+
+    lane = trunk / ".worktrees" / "ui-lane"
+    lane.mkdir(parents=True)
+    git(trunk / "platform", "worktree", "add", "--detach", str(lane / "platform"))
+    git(core, "worktree", "add", "-b", "lane/ui-lane", str(lane / "core"))
+    (lane / ".muon").mkdir(parents=True, exist_ok=True)
+    (lane / ".muon" / "lane.yml").write_text(f"name: ui-lane\ntrunk: {trunk}\n")
+
+    for sub in (lane, lane / "core", lane / "platform"):
+        monkeypatch.chdir(sub)
+        run = Recorder()
+        assert launcher.main(["status"], run=run) == 0
+        cmd, env = run.calls[0]
+        assert env["MUON_WORKSPACE"] == str(lane)
+        assert "MUON_EXPLICIT_WS" not in env
+        assert cmd[5] == str(lane / "platform" / "tools" / "muon")
+
+    # Explicit -C <trunk> from inside a nested lane repo targets trunk directly
+    monkeypatch.chdir(lane / "core")
+    run = Recorder()
+    assert launcher.main(["-C", str(trunk), "status"], run=run) == 0
+    cmd, env = run.calls[0]
+    assert env["MUON_WORKSPACE"] == str(trunk)
+    assert env["MUON_EXPLICIT_WS"] == "1"
+    assert cmd[5] == str(trunk / "platform" / "tools" / "muon")
+

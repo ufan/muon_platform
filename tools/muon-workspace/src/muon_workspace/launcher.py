@@ -19,8 +19,10 @@ from . import __version__
 
 IMPL_ENV = "MUON_IMPL"
 WS_ENV = "MUON_WORKSPACE"
+EXPLICIT_ENV = "MUON_EXPLICIT_WS"
 LAUNCHER_ENV = "MUON_LAUNCHER"            # "<version> <path>", for `muon which` / doctor
 MARKER = os.path.join("platform", "repos", "workspace.repos")
+LANE_MARKER = os.path.join(".muon", "lane.yml")
 IMPL_DIR = os.path.join("platform", "tools", "muon")
 DEFAULT_PLATFORM_URL = "git@github.com:ufan/muon_platform.git"
 UPGRADE_HINT = "uv tool upgrade muon-workspace"
@@ -70,7 +72,21 @@ def _worktree_info(start):
     return None
 
 
+def _find_lane_above(start):
+    d = os.path.abspath(start)
+    while True:
+        if os.path.isfile(os.path.join(d, LANE_MARKER)) and os.path.isfile(os.path.join(d, MARKER)):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
 def find_topdir(start):
+    lane = _find_lane_above(start)
+    if lane:
+        return lane
     worktree = _worktree_info(start)
     source = _find_above(worktree[1]) if worktree else None
     return source or _find_above(start)
@@ -97,11 +113,12 @@ def impl_command(project, argv):
     return ["uv", "run", "--quiet", "--frozen", "--project", project, "python", "-m", "muon_cli", *argv]
 
 
-def delegate(ws, argv, run=subprocess.call):
+def delegate(ws, argv, run=subprocess.call, explicit_ws=False):
     project = os.path.join(ws, IMPL_DIR)
-    worktree = _worktree_info(os.getcwd())
-    if worktree and worktree[1] == _common_dir(os.path.join(ws, "platform")):
-        project = os.path.join(worktree[0], "tools", "muon")
+    if not explicit_ws:
+        worktree = _worktree_info(os.getcwd())
+        if worktree and worktree[1] == _common_dir(os.path.join(ws, "platform")):
+            project = os.path.join(worktree[0], "tools", "muon")
     if not os.path.isfile(os.path.join(project, "pyproject.toml")):
         print(f"error: {ws} has no {IMPL_DIR} (is platform cloned?)", file=sys.stderr)
         return 2
@@ -109,8 +126,11 @@ def delegate(ws, argv, run=subprocess.call):
     if need and _version_tuple(__version__) < _version_tuple(need):
         print(f"warning: this workspace wants muon launcher >= {need}, you have {__version__}; "
               f"upgrade with: {UPGRADE_HINT}", file=sys.stderr)
-    env = dict(os.environ, **{IMPL_ENV: "1", WS_ENV: ws,
-                              LAUNCHER_ENV: f"{__version__} {os.path.dirname(os.path.abspath(__file__))}"})
+    extra = {IMPL_ENV: "1", WS_ENV: ws,
+             LAUNCHER_ENV: f"{__version__} {os.path.dirname(os.path.abspath(__file__))}"}
+    if explicit_ws:
+        extra[EXPLICIT_ENV] = "1"
+    env = dict(os.environ, **extra)
     sys.stdout.flush()                                     # keep our own lines before the implementation's
     return run(impl_command(project, argv), env=env)
 
@@ -152,6 +172,7 @@ def main(argv=None, run=subprocess.call):
     explicit, argv = _split_workspace_option(argv)
     if argv[:2] == ["ws", "init"]:
         return bootstrap_init(argv[2:], run=run)
+    explicit_flag = bool(explicit or os.environ.get(WS_ENV))
     ws = explicit or (os.path.abspath(os.environ[WS_ENV]) if os.environ.get(WS_ENV) else None) \
         or find_topdir(os.getcwd())
     if argv[:1] in (["--version"], ["which"]):
@@ -159,7 +180,7 @@ def main(argv=None, run=subprocess.call):
         if not ws:
             print("workspace       none (not inside a muon workspace)")
             return 0
-        return delegate(ws, ["which"], run=run)
+        return delegate(ws, ["which"], run=run, explicit_ws=explicit_flag)
     if not ws:
         if not argv or argv[0] in ("-h", "--help"):
             print(USAGE, end="")
@@ -167,7 +188,7 @@ def main(argv=None, run=subprocess.call):
         print("error: not inside a muon workspace (cd into one, pass -C <dir>, or create one with "
               "`muon ws init <dir>`)", file=sys.stderr)
         return 2
-    return delegate(ws, argv, run=run)
+    return delegate(ws, argv, run=run, explicit_ws=explicit_flag)
 
 
 if __name__ == "__main__":

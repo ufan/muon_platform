@@ -13,9 +13,11 @@ description: Orient and hand off muon workspace sessions, including discussion, 
 2. For assigned iteration work, read the linked proposal and relevant tasks, including `## Next`.
    For discussion or unrelated maintenance, read only relevant context; do not adopt an iteration.
    An unattended batch session without a bounded assignment reports that it is unassigned and stops.
-3. Before mutations, run `muon status` and note dirty, ahead/behind or off-pin repositories. Inspect
-   branch state as needed for read-only work. Do not fetch, switch or alter other sessions' work
-   merely because it exists; retrieve a remote branch only when required by the assignment.
+3. Before mutations, run `muon status` and note dirty, ahead/behind or off-pin repositories, plus any
+   active lanes (`.worktrees/<lane>/`) or bench hardware leases (`.muon/bench/leases.yml`). Inspect
+   branch state as needed for read-only work. Do not fetch, switch, modify or remove other sessions'
+   branches or `.worktrees/<lane>/` directories merely because they exist; retrieve a remote branch
+   only when required by the assignment.
 4. Skim the active entries in `platform/governance/decision_log.md`. For substantial work, briefly
    explain the scope and next action. Discussion can proceed directly to answering the user.
 
@@ -24,7 +26,15 @@ description: Orient and hand off muon workspace sessions, including discussion, 
 - Respect the request's intent: discussion and backup do not authorize iteration implementation.
 - Act within your assigned role. Never review or approve work you authored.
 - Announce each additional repository changed. Use the same task branch name across changed repos.
-- Concurrent writers use isolated worktrees/checkouts; the index provides no claims or locks.
+- Concurrent writers use isolated worktrees/checkouts (`muon wt`, `platform/work/lanes.md`); the index
+  provides no claims or locks. Conventional single-session work in trunk remains first-class.
+- Inside a lane (`.worktrees/<lane>/`): edit only `[rw]` repositories; never modify `[ro]` worktrees
+  directly (promote first via `muon wt add-repo <lane> <repo>`), source `.muon/lane.env` /
+  `.muon/gateway.toml` for local daemons, and acquire bench locks via `muon wt lease` before touching
+  shared hardware (`shentie-device-3`, `ok3568-device-*`, `jw-ok3568-dev:bsp`).
+- In `/swarm` sessions on this multi-repo workspace: always pass `workspace:"inherit"` (never
+  `share`/`branch` at the workspace root); for concurrent writers on the same repository, create
+  per-worker lanes with `muon wt create` under `.worktrees/` (`platform/work/lanes.md` §4).
 - Record agreed durable decisions in an ADR, or in `platform/governance/decision_log.md` if they pass its log
   test. A document edit with a clear commit message is the record for decisions that document captures.
 

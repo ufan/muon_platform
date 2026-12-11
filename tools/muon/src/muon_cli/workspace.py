@@ -21,6 +21,7 @@ HUB = "platform"
 REPOS_FILES = ("platform/repos/workspace.repos", "platform/repos/legacy.repos", "local.repos")
 META_FILE = os.path.join(".muon", "repo.yml")
 CONFIG_FILE = os.path.join(".muon", "workspace.yml")   # per workspace, never committed (topdir is not a repo)
+LANE_FILE = os.path.join(".muon", "lane.yml")           # present inside <trunk>/.worktrees/<lane>/
 DEV_MATURITIES = ("incubating", "active", "stable")
 
 
@@ -97,11 +98,36 @@ def _find_above(start):
         d = parent
 
 
+def _find_lane_above(start):
+    d = os.path.abspath(start)
+    while True:
+        if os.path.isfile(os.path.join(d, LANE_FILE)) and os.path.isfile(os.path.join(d, REPOS_FILES[0])):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
 def find_topdir(start=None):
+    start = os.path.abspath(start or os.getcwd())
     env = os.environ.get("MUON_WORKSPACE")
     if env:
-        return os.path.abspath(env)
-    start = os.path.abspath(start or os.getcwd())
+        env_top = os.path.abspath(env)
+        if os.environ.get("MUON_IMPL") == "1" and not os.environ.get("MUON_EXPLICIT_WS"):
+            lane = _find_lane_above(start)
+            if lane:
+                try:
+                    with open(os.path.join(lane, LANE_FILE), encoding="utf-8") as fh:
+                        ldata = yaml.safe_load(fh) or {}
+                    if ldata.get("trunk") and os.path.realpath(ldata["trunk"]) == os.path.realpath(env_top):
+                        return lane
+                except OSError:
+                    pass
+        return env_top
+    lane = _find_lane_above(start)
+    if lane:
+        return lane
     checkout = checkout_root(start)
     common = git_common_dir(checkout) if checkout else None
     if is_linked_checkout(checkout, common):
@@ -122,14 +148,24 @@ def load_repos_file(path):
 
 class Workspace:
     def __init__(self, start=None, topdir=None):
-        self.start = os.path.abspath(start or os.getcwd())
+        self.start = os.path.abspath(start or topdir or os.getcwd())
         self.topdir = topdir or find_topdir(self.start)
         if not self.topdir:
             raise WorkspaceError("not inside a muon workspace (no platform/repos/workspace.repos above "
                                  "this directory); create one with `muon ws init <dir>`")
         self.repos = []
         self.worktree = None
-        self.checkout = checkout_root(self.start)
+        self.lane = None
+        lf = os.path.join(self.topdir, LANE_FILE)
+        if os.path.isfile(lf):
+            with open(lf, encoding="utf-8") as fh:
+                self.lane = yaml.safe_load(fh) or {}
+        self.trunk_topdir = (
+            os.path.abspath(self.lane["trunk"]) if (self.lane and self.lane.get("trunk")) else self.topdir
+        )
+        start_lane = _find_lane_above(self.start)
+        self._in_other_lane = bool(start_lane and os.path.realpath(start_lane) != os.path.realpath(self.topdir))
+        self.checkout = None if self._in_other_lane else checkout_root(self.start)
         self.common_dir = git_common_dir(self.checkout) if self.checkout else None
         self.platform_dir = os.path.join(self.topdir, HUB)
         if self.common_dir and self.common_dir == git_common_dir(self.platform_dir):
@@ -172,11 +208,40 @@ class Workspace:
             raise WorkspaceError("current Git worktree is not a repository in the selected workspace; "
                                  "select its source workspace with muon -C <workspace>")
 
+    @property
+    def is_lane(self):
+        return self.lane is not None
+
+    def repo_lane_mode(self, r):
+        if not self.lane:
+            return None
+        rec = ((self.lane.get("repos") or {}).get(r.path)) or {}
+        if rec.get("mode"):
+            return rec["mode"]
+        return "rw" if r.path in (self.lane.get("writable_repos") or []) else "ro"
+
+    def writable_repos(self):
+        if not self.lane:
+            return [r for r in self.repos if not r.is_legacy]
+        return [r for r in self.repos if self.repo_lane_mode(r) == "rw"]
+
     def require_isolated(self, repos=None):
         """A component worktree isolates that repo, not shared workspace maintenance."""
         if self.worktree and (repos is None or any(r is not self.worktree for r in repos)):
             raise WorkspaceError("this component worktree does not isolate the other workspace repositories; "
                                  "use a complete isolated workspace for workspace-wide mutations")
+        if self.lane:
+            lname = self.lane.get("name", os.path.basename(self.topdir))
+            if repos is None:
+                raise WorkspaceError(
+                    f"inside lane '{lname}': run workspace-wide sync from trunk ({self.trunk_topdir})"
+                )
+            ro = [r.path for r in repos if self.repo_lane_mode(r) != "rw"]
+            if ro:
+                cmds = "; ".join(f"muon wt add-repo {lname} {p}" for p in ro)
+                raise WorkspaceError(
+                    f"{', '.join(ro)} read-only in lane '{lname}'; promote first ({cmds})"
+                )
 
     @property
     def data_root(self):
