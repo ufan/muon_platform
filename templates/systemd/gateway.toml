@@ -8,6 +8,8 @@ bind_host = "0.0.0.0"
 bind_port = 8080
 worker_threads = 1
 web_root = "@PREFIX@/share/muon_gateway/web"
+# Allowed CORS Origin ("*" for multi-station Workbench mux, exact origin URL, or "" for same-origin only).
+cors_allowed_origin = "*"
 protect_metrics = false
 max_pending_msgs = 64
 tap_max_hz = 30.0
@@ -24,6 +26,8 @@ state_endpoints = [
 
 [backbone.rpc_endpoints]
 station = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+# Shared with station RPC endpoint by default (e.g., ipc:///tmp/muon_station_rpc.ipc on non-systemd bench configs).
+config = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 pipeline = "ipc://@RUNTIME_DIR@/pipe_rpc.sock"
 daq = "ipc://@RUNTIME_DIR@/daq_rpc.sock"
 lv = "ipc://@RUNTIME_DIR@/station_rpc.sock"
@@ -35,6 +39,10 @@ gas = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 "vibration/external" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 pose = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 regime = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+
+[ui]
+default_app = "operator"
+enabled_apps = ["monitor", "operator", "workbench", "lab"]
 
 [logging]
 log_file = "@DATA_DIR@/logs/muon_gatewayd.log"

@@ -123,8 +123,22 @@ def _find_campaign_file(cfg_dir: pathlib.Path) -> pathlib.Path | None:
     return matches[0] if matches else None
 
 
+VALID_GATEWAY_UI_APPS = {
+    "monitor",
+    "operator",
+    "workbench",
+    "lab",
+    "daq",
+    "slowctrl",
+    "qc",
+    "ops",
+    "replay",
+    "lab-desktop",
+}
+
+
 def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
-    allowed_top = {"schema_version", "http", "backbone", "logging"}
+    allowed_top = {"schema_version", "station_id", "http", "backbone", "rpc_routes", "ui", "logging"}
     for k in gw:
         if k not in allowed_top:
             _add(report, "ERROR", "GATEWAY_UNKNOWN_SECTION", f"unknown top-level key '{k}' in gateway.toml", "gateway.toml")
@@ -135,6 +149,24 @@ def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
         port = http.get("bind_port", 8080)
         if not isinstance(port, int) or isinstance(port, bool) or not (0 <= port <= 65535):
             _add(report, "ERROR", "GATEWAY_BAD_PORT", f"[http].bind_port={port!r} must be in [0, 65535]", "gateway.toml")
+        cors = http.get("cors_allowed_origin")
+        if cors is not None and not isinstance(cors, str):
+            _add(report, "ERROR", "GATEWAY_BAD_CORS", "[http].cors_allowed_origin must be a string", "gateway.toml")
+
+    ui = gw.get("ui")
+    if ui is not None:
+        if not isinstance(ui, dict):
+            _add(report, "ERROR", "GATEWAY_BAD_UI", "[ui] must be a table", "gateway.toml")
+        else:
+            def_app = ui.get("default_app")
+            if def_app is not None and (not isinstance(def_app, str) or def_app not in VALID_GATEWAY_UI_APPS):
+                _add(report, "ERROR", "GATEWAY_BAD_UI_APP", f"[ui].default_app={def_app!r} invalid", "gateway.toml")
+            en_apps = ui.get("enabled_apps")
+            if en_apps is not None:
+                if not isinstance(en_apps, list) or not all(
+                    isinstance(a, str) and a in VALID_GATEWAY_UI_APPS for a in en_apps
+                ):
+                    _add(report, "ERROR", "GATEWAY_BAD_UI_APPS", "[ui].enabled_apps contains invalid app names", "gateway.toml")
 
     bb = gw.get("backbone", {})
     if not isinstance(bb, dict):

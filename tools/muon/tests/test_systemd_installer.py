@@ -93,10 +93,14 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
 
     gw_toml = (config_dir / "gateway.toml").read_text(encoding="utf-8")
     assert f'web_root = "{prefix}/share/muon_gateway/web"' in gw_toml
+    assert 'cors_allowed_origin = "*"' in gw_toml
     assert f'descriptor_file = "{prefix}/share/muon_contracts/contracts.pb.bin"' in gw_toml
     assert f'station = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
+    assert f'config = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
     assert f'pipeline = "ipc://{runtime_dir}/pipe_rpc.sock"' in gw_toml
     assert f'daq = "ipc://{runtime_dir}/daq_rpc.sock"' in gw_toml
+    assert 'default_app = "operator"' in gw_toml
+    assert 'enabled_apps = ["monitor", "operator", "workbench", "lab"]' in gw_toml
     assert f'"ipc://{runtime_dir}/pipe_state.sock"' in gw_toml
     assert f'"ipc://{runtime_dir}/daq_state.sock"' in gw_toml
 
