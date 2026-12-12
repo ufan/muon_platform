@@ -37,12 +37,12 @@ repositories:
     type: git
     url: git@github.com:ufan/muon_instrument.git
     version: main
-    muon: {maturity: active, role: "station runtime: hal, slow-control domains, regime, HFSM2 coordinator, muon_stationd, muon_online_pipe and muonctl", spec: instrument/SPEC.md}
+    muon: {maturity: active, role: "station runtime & Host SDK (Muon::InstrumentSdk): hal, slow-control domains, ConfigService, HFSM2 coordinator, muon_stationd, muon_online_pipe, muon-sim HIL, workbench replay backend and dual-plane muonctl", spec: instrument/SPEC.md}
   ui:
     type: git
     url: git@github.com:ufan/muon_ui.git
     version: main
-    muon: {maturity: incubating, role: "omni-channel UI suite: capability-adaptive web surfaces (monitor, ops, workbench), @muon/client & @muon/elements SDKs, and muon-desktop academic lab GUI", spec: ui/SPEC.md}
+    muon: {maturity: incubating, role: "omni-channel UI suite: 5-surface persona taxonomy (monitor, multi-window operator, pluggable workbench & replay, lab), @muon/client & @muon/elements SDKs, and dual-topology muon-desktop", spec: ui/SPEC.md}
   testdata:
     type: git
     url: git@github.com:ufan/muon_testdata.git

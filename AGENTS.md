@@ -6,7 +6,7 @@ You work on a portable muography instrument (Micromegas detectors, hardware cont
 
 - Repositories: `platform/repos/*.repos` (`muon list`); dependency rules: `platform/docs/architecture/repository_model.md`.
 - `platform/` holds specs, ADRs, `cmake/` (`MuonCMake`), shared `third_party/` vendor cache, and `muon` CLI (zero product C++).
-- `contracts/` holds binary wire codecs (`WireFx3`) and `.proto`/JSON contracts; `backbone/` holds `Protobuf+ZMQ` internal IPC; `gateway/` holds outer HTTP/WS/SSE; `core/` is the standalone hardware-free science SDK & `muon-pipe` CLI; `daq/` owns FX3 USB readout; `instrument/` coordinates domains, `muon_stationd`, `muon_online_pipe`, and `muonctl`; `ui/` owns capability-adaptive web surfaces, `@muon/client` & `@muon/elements` SDKs, and `muon-desktop`.
+- `contracts/` holds binary wire codecs (`WireFx3`) and `.proto`/JSON contracts; `backbone/` holds `Protobuf+ZMQ` internal IPC; `gateway/` holds outer HTTP/WS/SSE; `core/` is the standalone hardware-free science SDK & `muon-pipe` CLI; `daq/` owns FX3 USB readout; `instrument/` owns domains, `ConfigService`, `muon_stationd`, `muon_online_pipe`, `Muon::InstrumentSdk` (C++17/C ABI `inproc://` host runtime), `muon-sim` HIL, `WorkbenchReplayService`, and dual-plane/2-mode `muonctl`; `ui/` owns the persona-separated web surfaces (`/monitor/`, multi-window `/operator/` [no replay], pluggable `/workbench/` + Replay, `/lab/`), `@muon/client` & `@muon/elements` SDKs, and dual-topology `muon-desktop` (`ADR-022`).
 - Primer & index: `platform/docs/context.md`, `platform/docs/README.md`, `platform/docs/adr/README.md`. Process & work index: `platform/governance/`, `platform/work/index.yml`.
 - Bench inventory & credentials (`0600`, git-excluded): `.muon/bench/bench.yml`, `.muon/bench/credentials.env` (`platform/templates/bench/README.md`).
 
@@ -23,7 +23,7 @@ You work on a portable muography instrument (Micromegas detectors, hardware cont
 - Support repos (`study`, `testdata`) change only on explicit request.
 - Never push, create remotes, or delete branches without explicit user confirmation (`muon status` and `muon verify` before push).
 - Never touch, copy, echo, commit, or push `.muon/bench/credentials.env` or its secrets.
-- Never embed HTTP servers inside `backbone/`, `core/`, `daq/`, or domain controllers (`ADR-019`); keep `core/` free of `backbone/`/`daq/`/`Protobuf`/`ZMQ`/`libusb`. Keep Linux ARM64 (`OK3568-C`) supported.
+- Never embed HTTP servers inside `backbone/`, `core/`, `daq/`, or domain controllers (`ADR-019`); keep `core/` free of `backbone/`/`daq/`/`Protobuf`/`ZMQ`/`libusb`. Keep `/monitor/` zero-RPC read-only and keep `muon-sim` HIL target verification separate from workstation `Workbench Replay` (`ADR-022`). Keep Linux ARM64 (`OK3568-C`) supported.
 - Record durable decisions in ADRs, specs, or `platform/governance/decision_log.md`.
 
 ## Skills
