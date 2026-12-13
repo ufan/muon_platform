@@ -1,6 +1,6 @@
 # ADR-019 Unified v3 Architecture: Backbones, Outer Gateway, Standalone Science SDK (`MuonCore`), Modular CMake & OK3568-C BSP6 Ground Truth
 
-Status: Accepted (2026-12-06; confirmed by owner across Stage-3 evaluation & architecture gate); proposed amendment in §3 (`Muon::InstrumentSdk::Fx3` optional CMake `.so` carrying `libusb` + `daq` core while base `Muon::InstrumentSdk` remains `libusb`-free) per [ADR-023](ADR-023_instrument_control_model_and_recipes.md)
+Status: Accepted (2026-12-06; confirmed by owner across Stage-3 evaluation & architecture gate); amended in §3 (`Muon::InstrumentSdk::Fx3` optional CMake `.so` carrying `libusb` + `daq` core while base `Muon::InstrumentSdk` remains `libusb`-free) per [ADR-023](ADR-023_instrument_control_model_and_recipes.md)
 Supersedes / Refines: [ADR-001](ADR-001_reconstruction_runtime.md) (`oneTBB` replaces `Taskflow`), [ADR-003](ADR-003_hardware_domains_services_and_controllers.md) (`Protobuf + ZeroMQ` P1 backbone over `gRPC` P2 fallback), [ADR-015](ADR-015_repository_and_instrument_layering.md) (`backbone`, `gateway`, and extracted `daq` repositories), [ADR-016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) (corrects OK3568-C BSP facts and removes internal HTTP/SSE mesh), [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md) (fixes Buildroot package claims and unifies `CLI11` + `MuonCMake`)
 Related: [ADR-002](ADR-002_muon_edm_serialization.md), [ADR-008](ADR-008_data_sources_and_verification.md), [ADR-014](ADR-014_hardware_domains_transports.md), [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md)
 
@@ -24,7 +24,7 @@ Related: [ADR-002](ADR-002_muon_edm_serialization.md), [ADR-008](ADR-008_data_so
 3. **Seven-Repository Boundary & Standalone Hardware-Free `MuonCore` SDK:**
    - Repositories: `platform/` -> `contracts/` (`WireFx3` + `ContractsProto`) -> `backbone/` (`Muon::Backbone`, zero HTTP) -> `gateway/` (`Muon::Gateway`, outer-only HTTP/WS/SSE/Auth) -> `core/` (pure hardware-free, backbone-free SDK `MuonCore` + `muon-pipe` CLI, linking only `Muon::WireFx3` + `oneTBB` + storage libs) -> `daq/` (FX3/USB readout, `SlabStore`, `HFSM2`, `muon_daqd`) -> `instrument/` (`hal`, domains, `regime`, `coordinator`, consolidated `inproc://` `muon_stationd`, `muon_online_pipe` bridge, `muon_telem_tap`, `muonctl`).
    - Shared `platform/cmake/` (`MuonCMake`) drives both workspace superbuilds and independent `find_package(MuonCore)` / `CPack` SDK packages without duplicating third-party source trees.
-   - *(Proposed amendment, `instrument-control-iteration-1` / `ADR-023`)*: `instrument/` exports an optional CMake component **`Muon::InstrumentSdk::Fx3`** (separate shared library carrying `libusb` + `daq` core) for direct-host FX3 consumers (`muon-desktop` Case 2 and OEM USB bench kits), while base **`Muon::InstrumentSdk`** remains strictly `libusb`-free.
+   - *(Amended 2026-12-14, `instrument-control-iteration-1` / `ADR-023`)*: `instrument/` exports an optional CMake component **`Muon::InstrumentSdk::Fx3`** (separate shared library carrying `libusb` + `daq` core) for direct-host FX3 consumers (`muon-desktop` Case 2 and OEM USB bench kits), while base **`Muon::InstrumentSdk`** remains strictly `libusb`-free.
 
 ## Why
 

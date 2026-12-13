@@ -27,7 +27,7 @@ on 2026-10-26 into the [engineering process](../governance/engineering_process.m
 | # | Section | What it answers |
 |---|---|---|
 | 1 | [requirements/](requirements/system_requirements.md) | What the instrument is for (product, applications, deployment modes) and what it must do |
-| 2 | [architecture/](architecture/system_architecture.md) | [System architecture](architecture/system_architecture.md): principles, composition, services, planes, the scientific data path (§5), conditions, deployment; [repository model](architecture/repository_model.md): boundaries and dependencies; [control model glossary](architecture/control_glossary.md): canonical control/authority/lifecycle/MVI terms (proposed) |
+| 2 | [architecture/](architecture/system_architecture.md) | [System architecture](architecture/system_architecture.md): principles, composition, services, planes, the scientific data path (§5), conditions, deployment; [repository model](architecture/repository_model.md): boundaries and dependencies; [control model glossary](architecture/control_glossary.md): canonical control/authority/lifecycle/MVI terms |
 | 3 | [ADR topic and status index](adr/README.md) | Decisions that constrain implementation, numbered `ADR-NNN` |
 | 4 | [Notes](#notes) | Proposals, research and historical records; not decisions |
 | — | [Work discovery and session scope](../work/README.md) | Active iteration index, explicit assignments, human and batch sessions |

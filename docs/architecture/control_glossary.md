@@ -1,6 +1,6 @@
 # Control Model Glossary
 
-Status: proposed (M1 governance draft for `instrument-control-iteration-1`; pairs with proposed `ADR-023`, `ADR-024`, and `ADR-025`).
+Status: current (confirmed by owner 2026-12-14 for `instrument-control-iteration-1`; pairs with `ADR-023`, `ADR-024`, and `ADR-025`).
 
 Canonical naming for instrument orchestration, authority arbitration, configuration tiers, and UI client state across all products (**P1** 7×24 field instrument, **P2** desktop lab instrument, **P3** QC bench / OEM detector system).
 

@@ -1,6 +1,6 @@
 # ADR-024 Backend-Authoritative Client State Architecture (MVVM/MVI on `@preact/signals`)
 
-Status: Proposed (2026-12-13; pending owner confirmation at M1 gate for `instrument-control-iteration-1`)
+Status: Accepted (2026-12-14; confirmed by owner at M1 gate for `instrument-control-iteration-1`)
 Extends: [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md) (Web UI `Preact + @preact/signals`, multi-window surfaces, 3-tier SDKs)
 Related: [ADR-023](ADR-023_instrument_control_model_and_recipes.md), [ADR-025](ADR-025_control_authority_and_access_governance.md), [control glossary](../architecture/control_glossary.md), [platform/iterations/2026-12-instrument-control-iteration-1/proposal.md](../../iterations/2026-12-instrument-control-iteration-1/proposal.md)
 

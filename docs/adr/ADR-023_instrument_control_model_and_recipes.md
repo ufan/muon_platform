@@ -1,6 +1,6 @@
 # ADR-023 Unified Instrument Control Model, Four-Region `HFSM2` Core, Data-Driven Recipes, Configurability Tiers & Proxy Domain Control
 
-Status: Proposed (2026-12-13; pending owner confirmation at M1 gate for `instrument-control-iteration-1`)
+Status: Accepted (2026-12-14; confirmed by owner at M1 gate for `instrument-control-iteration-1`)
 Partially supersedes: [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md) (§1 4th bullet: coordinator-less desktop lab entry point), [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) (§1 1st & 2nd bullets: 3-region FSM, lifecycle state `ManualHold`, TBM-specific pause states, standalone `muon_instrumentd`), [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md) (§2 & §6: direct mutating domain calls from web/desktop clients)
 Amends: [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) (§3: optional `Muon::InstrumentSdk::Fx3` component carrying `libusb`)
 Related: [ADR-024](ADR-024_client_state_architecture_mvi.md), [ADR-025](ADR-025_control_authority_and_access_governance.md), [control glossary](../architecture/control_glossary.md), [platform/iterations/2026-12-instrument-control-iteration-1/proposal.md](../../iterations/2026-12-instrument-control-iteration-1/proposal.md)
