@@ -2,7 +2,7 @@
 
 Status: active
 Owner: project owner (human)
-Affected repositories: `platform`, `contracts`, `backbone`, `gateway`, `daq`, `instrument`, `ui` (task branch `feat/instrument-control-v2`)
+Affected repositories: `platform`, `contracts`, `backbone`, `gateway`, `core`, `daq`, `instrument`, `ui` (task branch `feat/instrument-control-v2`)
 Requirements: `platform/docs/requirements/system_requirements.md` (§3–§6), `instrument:FR-001`..`instrument:FR-009`, `daq:FR-001`, `ui:FR-001`..`ui:FR-002`, `ui:FR-004`..`ui:FR-009`, `ui:FR-011`..`ui:FR-012`
 
 ## Capabilities
@@ -16,6 +16,7 @@ Requirements: `platform/docs/requirements/system_requirements.md` (§3–§6), `
 | Control Authority, Accounts/Tokens & Break-Glass (M4) | `gateway`, `instrument`, `daq`, `backbone` | 3 (scheduled) | delta proposed |
 | Client State Architecture MVI & Elements (M5) | `ui` | 3 (scheduled; parallel with M3/M4 after M2) | controlled (`openspec/changes/2026-12-client-state-mvi`) |
 | SDK, `nanobind` Python Bindings & HAL Driver Parity (M6 — P2) | `instrument`, `daq`, `ui` | 3 (scheduled) | delta proposed |
+| Shared Component Framework `Muon::Component` (registry, plugin ABI, param schemas; M2 protos + M3 code) | `core`, `contracts`, `instrument`, `ui` | 3 (scheduled) | delta proposed |
 | OEM Productisation, Action-Generated `muonctl` & Release (M7 — P3) | `platform`, `contracts`, `instrument`, `ui` | 3 (scheduled) | delta proposed |
 
 ## Why
@@ -52,6 +53,8 @@ Classes and fields: skill `muon-domain-iteration`. Only the integrator edits thi
 | IC-8 | show | tech-stack (Layer D) | Contract governance & TS codegen: `P1` offline `buf` v1.75 + `@bufbuild/protobuf` (`protobuf-es` v2, `47.3 KB` gz, exact `bigint`, snake-case `fromJson`, `ignoreUnknownFields:true` guardrail) > `P2` `ts-proto` (`50.8 KB` gz) > `P3` `protobufjs` (disqualified) | Confirm `P1 > P2` behind `@muon/contracts` codec | Stage-2 `proto_ts_codegen` + C++ `ProtoJsonTranscoder` oracle parity tests | Swap behind `@muon/contracts` adapter | Owner review of `m1_tech_stack_evaluation.md` | `ADR-023` §4, `ADR-024` §3 | open |
 | IC-9 | show | tech-stack (Layer E) | Python SDK bindings (`Muon::InstrumentSdk`): `P1` `nanobind 3.1.0` (`STABLE_ABI` `abi3`, `137 KB` x86_64 / `121 KB` aarch64 `.abi3.so`, `0.665 s` rebuild, `.pyi` stubgen, GIL release across all blocking calls & dtor) > `P2` `pybind11 3.1.0` > `P3` `cffi` > `ctypes` | Confirm `P1 > P2` + vendoring `platform/third_party/nanobind/` | Stage-2 `proto_py_sdk` benchmarks, `aarch64` cross-build, GIL deadlock test | Swap binding layer in `instrument/sdk/` | Owner review of `m1_tech_stack_evaluation.md` | `ADR-023` §4 | open |
 
+| IC-10 | show | shared-component-framework | Share one definition/governance layer between the science pipeline and recipes (not the execution engine): `Muon::Component` in `core/` (`ComponentRegistry<Interface>`, `MuonPluginInfo` ABI handshake, `jsoncons` JSON-Schema typed params, diagnostics), shared `ComponentDescriptor`/`ParamSchema`/`Diagnostic` protos, one `ConfigService` artifact lifecycle, DAG Studio editing both; pipeline stays oneTBB, recipes stay HFSM2 + `IStep` | Accept; migrate `StageRegistry` with unchanged pipeline tests | Current `StageRegistry` (no ABI handshake, stringly `StageParamMap`) and `PipelineCompiler`/`PublishApprovedProfile` duplicate what recipes, policies and HAL drivers need; no off-the-shelf lib covers both dataflow and control flow | Four divergent registries/loaders and untyped params across pipeline, recipes, policies, drivers | Owner review; M3 `core` pipeline tests unchanged after migration | `ADR-023` §5 | open |
+
 ## Delegation
 
 None: the owner settles every `ask` and `show` request across milestone gates (`Q11`).
@@ -60,6 +63,7 @@ None: the owner settles every `ask` and `show` request across milestone gates (`
 
 | Date | What changed | Affected artifacts | Approvals reopened |
 |---|---|---|---|
+| 2026-12-14 | Added IC-10 shared component framework (`Muon::Component`) and `core` to affected repositories | proposal, tasks, `ADR-023` §5 | M1 owner gate (`IC-10`) |
 | 2026-12-13 | Created iteration proposal/tasks (`M0` completed live on `shentie-device-3`; `M1` governance, ADRs `023–025`, `ADR-019` amendment, golden trace, OpenSpec changes, and 5-layer Stage-2/3 evaluations ready for owner confirmation) | `platform/work/index.yml`, `platform/iterations/2026-12-instrument-control-iteration-1/*`, `ADR-017/018/019/022/023/024/025`, `instrument/`, `ui/` | M1 owner gate (`IC-1..IC-9`) |
 
 ## Risks and verification limits

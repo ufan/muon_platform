@@ -40,6 +40,14 @@ Related: [ADR-024](ADR-024_client_state_architecture_mvi.md), [ADR-025](ADR-025_
    - **Contracts Governance (`Layer D`):** **`P1` = `buf` (offline `lint`/`breaking`) + `@bufbuild/protobuf` v2 (`protobuf-es`)** > **`P2` = `buf` + `ts-proto`** > `P3` (`protobufjs`, disqualified).
    - **Python SDK Bindings (`Layer E`):** **`P1` = `nanobind 3.1.0` (`STABLE_ABI` `abi3`, `scikit-build-core`)** (`137 KB` x86_64 / `121 KB` aarch64 `.abi3.so`, `0.665 s` rebuild, `.pyi` stubgen, GIL-release wrappers around all locking `IClientSession` calls + destructor to prevent worker wakeup AB-BA deadlocks) > **`P2` = `pybind11 3.1.0`** > `P3` (`cffi` API > `ctypes`).
 
+5. **Shared Component Framework (Definition & Governance Layer, Not Execution Engine):**
+   - The science pipeline (`oneTBB flow::graph` dataflow, µs–ms batches, side-effect-free) and recipes (`HFSM2 + IStep` control flow, seconds–days steps, side-effecting, pausable/abortable/journaled) keep **separate execution engines**; neither runs on the other's engine.
+   - They share one **definition and governance layer** hosted in `core/` as a small dependency-light library **`Muon::Component`** (zero Backbone/ZMQ/Protobuf runtime, preserving `ADR-019`): a templated `ComponentRegistry<Interface>` (static factories + `dlopen` plugins) with a versioned **`MuonPluginInfo{abi, core_version, kind}`** handshake, per-component **typed parameter schemas** (JSON Schema fragments validated with `jsoncons::jsonschema`, `ADR-017` Layer 1B `P1`), and structured validation diagnostics.
+   - Consumers: pipeline stages (`StageRegistry` migrated onto `ComponentRegistry` with unchanged behaviour), recipe step types, policy plug-ins, and slow-control HAL drivers (M6.7) — one loader and ABI handshake instead of four.
+   - `contracts/` publishes shared `ComponentDescriptor`, `ParamSchema`, and `Diagnostic` messages returned by `PipelineService.ValidateTopology` and `InstrumentControlService.ValidateRecipe`; the same parameter schema drives T2 validation, generated UI forms, and `muonctl` help.
+   - Pipeline profiles, recipes, and deployment profiles share one `ConfigService` artifact lifecycle (draft → dry-run validate → approve → revision → idle-only hot-swap, with provenance), and the workbench DAG Studio edits both (dataflow layout for pipelines, sequence/branch layout for recipes).
+   - Coupling stays one-way (`ADR-015`): recipe steps reference pipeline artifacts (`acquire{pipeline_profile}`, `qc_gate`/`canary_check` reading `pipeline/metrics`); the pipeline never references recipes.
+
 ## Why
 
 - Separating Authority, Lifecycle, Safety, and Context eliminates overloaded states (`ManualHold` hiding safety/authority transitions and TBM-specific states polluting P2 lab / P3 QC instruments).
@@ -48,4 +56,5 @@ Related: [ADR-024](ADR-024_client_state_architecture_mvi.md), [ADR-025](ADR-025_
 ## Consequences
 
 - `contracts/` breaks cleanly into `v2` in M2 (`instrument_control.proto`, Action Catalog options, `CapabilityDescriptor`, `buf lint`/`breaking`).
+- `core/` gains `Muon::Component` (registry template, `MuonPluginInfo`, `jsoncons` parameter-schema validation) in M3, with `StageRegistry` migrated onto it under unchanged pipeline tests.
 - `instrument/` extracts `Muon::InstrumentCore` in M3 and upgrades `InstrumentRuntime`, `Muon::InstrumentSdk::Fx3`, `nanobind` Python wheels, and plugin HAL registries in M6.
