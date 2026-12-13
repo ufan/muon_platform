@@ -1,6 +1,6 @@
 # ADR-017 Calibration, Online DQM, Conditions Store and Instrument Coordination
 
-Status: Accepted (confirmed by owner 2026-12-05); partially superseded by [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) (§1d desktop lab entry point via `instrument/`, §2a 3-DB split & `frozen`-by-default FPGA thresholds + `HitCalibrator`, §3c purifying `muon_dqm` by moving external context/ring fusion to `muon_regimed`)
+Status: Accepted (confirmed by owner 2026-12-05); partially superseded by [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) (§1d desktop lab entry point via `instrument/`, §2a 3-DB split & `frozen`-by-default FPGA thresholds + `HitCalibrator`, §3c purifying `muon_dqm` by moving external context/ring fusion to `muon_regimed`); proposed partial supersession by [ADR-023](ADR-023_instrument_control_model_and_recipes.md) (§1 4th bullet: desktop lab flows always route through `Muon::InstrumentCore` with a minimal `daq_only` profile rather than coordinator-less direct daemon driving, and `muon_instrumentd` merges into `muon_stationd --role=coordinator`)
 Related: [ADR-001](ADR-001_reconstruction_runtime.md), [ADR-003](ADR-003_hardware_domains_services_and_controllers.md), [ADR-015](ADR-015_repository_and_instrument_layering.md), [ADR-016](ADR-016_edge_buildroot_and_multi_backend_analytics.md), [repository model](../architecture/repository_model.md)
 
 ## Decision
