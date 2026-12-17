@@ -25,7 +25,7 @@ state_endpoints = [
 ]
 
 [backbone.rpc_endpoints]
-station = "ipc://@RUNTIME_DIR@/station_rpc.sock"
+instrument = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 # Shared with station RPC endpoint by default (e.g., ipc:///tmp/muon_station_rpc.ipc on non-systemd bench configs).
 config = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 pipeline = "ipc://@RUNTIME_DIR@/pipe_rpc.sock"

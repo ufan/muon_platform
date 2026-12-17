@@ -138,7 +138,7 @@ VALID_GATEWAY_UI_APPS = {
 
 
 def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
-    allowed_top = {"schema_version", "station_id", "http", "backbone", "rpc_routes", "ui", "logging"}
+    allowed_top = {"schema_version", "station_id", "http", "security", "backbone", "rpc_routes", "ui", "logging"}
     for k in gw:
         if k not in allowed_top:
             _add(report, "ERROR", "GATEWAY_UNKNOWN_SECTION", f"unknown top-level key '{k}' in gateway.toml", "gateway.toml")

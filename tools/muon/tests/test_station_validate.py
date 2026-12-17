@@ -104,7 +104,7 @@ state_endpoints = [
   "ipc:///run/muon/daq_state.sock",
 ]
 [backbone.rpc_endpoints]
-station = "ipc:///run/muon/station_rpc.sock"
+instrument = "ipc:///run/muon/station_rpc.sock"
 pipeline = "ipc:///run/muon/pipe_rpc.sock"
 daq = "ipc:///run/muon/daq_rpc.sock"
 """,
@@ -123,15 +123,11 @@ dut_layers = []
 
 
 def test_validate_real_workspace_station_bundles() -> None:
-    shentie_dir = WORKSPACE_ROOT / "instrument" / "config" / "shentie_device_3"
-    if shentie_dir.is_dir():
-        rep = station_validate.validate_station_bundle(shentie_dir)
-        assert rep.ok(strict=True), station_validate.format_report_text(rep)
-
-    m150_dir = WORKSPACE_ROOT / "instrument" / "config" / "muon_150test"
-    if m150_dir.is_dir():
-        rep = station_validate.validate_station_bundle(m150_dir)
-        assert rep.ok(strict=True), station_validate.format_report_text(rep)
+    for name in ("shentie_device_3", "shentie_device_4", "muon_150test"):
+        bundle_dir = WORKSPACE_ROOT / "instrument" / "config" / name
+        if bundle_dir.is_dir():
+            rep = station_validate.validate_station_bundle(bundle_dir)
+            assert rep.ok(strict=True), station_validate.format_report_text(rep)
 
 
 def test_validate_rendered_systemd_bundle(tmp_path: pathlib.Path) -> None:
