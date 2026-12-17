@@ -4,6 +4,7 @@ vcs2l does the cloning; everything else is plain git so that a checkout is never
 behind the developer's back: existing repositories are only fast-forwarded when clean.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -228,20 +229,23 @@ def verify_workspace(ws, repo_keys=(), verify_all=False, log=print):
 
 
 # ---------------------------------------------------------------- branch
-def branch(repos, name, log=print):
-    worktrees.validate_branch_available(repos, name)
-    for r in repos:
-        if r.is_legacy:
-            log(f"{r.path}: legacy, skipped")
-            continue
-        if not r.cloned:
-            log(f"{r.path}: not cloned, skipped")
-            continue
-        exists = bool(git(r.abspath, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}"))
-        cmd = ["switch", name] if exists else ["switch", "-c", name]
-        if subprocess.run(["git", "-C", r.abspath, *cmd]).returncode != 0:
-            raise RuntimeError(f"{r.path}: 'git {' '.join(cmd)}' failed")
-        log(f"{r.path}: on {name}")
+def branch(repos, name, log=print, ws=None):
+    lock_dir = getattr(ws, "trunk_topdir", None) or getattr(ws, "topdir", None)
+    ctx = worktrees._wt_lock(lock_dir) if lock_dir else contextlib.nullcontext()
+    with ctx:
+        worktrees.validate_branch_available(repos, name)
+        for r in repos:
+            if r.is_legacy:
+                log(f"{r.path}: legacy, skipped")
+                continue
+            if not r.cloned:
+                log(f"{r.path}: not cloned, skipped")
+                continue
+            exists = bool(git(r.abspath, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}"))
+            cmd = ["switch", name] if exists else ["switch", "-c", name]
+            if subprocess.run(["git", "-C", r.abspath, *cmd]).returncode != 0:
+                raise RuntimeError(f"{r.path}: 'git {' '.join(cmd)}' failed")
+            log(f"{r.path}: on {name}")
 
 
 # ---------------------------------------------------------------- freeze

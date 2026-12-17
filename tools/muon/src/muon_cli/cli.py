@@ -217,7 +217,7 @@ def main(argv=None):
             if ws.is_lane:
                 worktrees.switch_lane_branch(ws, repos, args.name)
             else:
-                ops.branch(repos, args.name)
+                ops.branch(repos, args.name, ws=ws)
             return 0
         if args.cmd == "freeze":
             text = ops.freeze(ws, ws.select(include_legacy=args.legacy))
@@ -298,6 +298,7 @@ def main(argv=None):
                 lp = worktrees.lane_dir(tws.topdir, args.name)
                 if not os.path.isdir(lp):
                     raise WorkspaceError(f"lane '{args.name}' does not exist")
+                worktrees.load_lane(lp)
                 leased = worktrees.acquire_leases(tws.topdir, args.name, args.resources, note=args.note)
                 print(f"leased {', '.join(leased)} -> lane '{args.name}'")
                 return 0

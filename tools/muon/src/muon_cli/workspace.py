@@ -139,6 +139,17 @@ def _lane_slot_above(start):
     return None
 
 
+def _parse_lane_metadata(lf):
+    try:
+        with open(lf, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+    except (OSError, yaml.YAMLError) as exc:
+        raise WorkspaceError(f"invalid lane metadata {lf}: {exc}") from exc
+    if not isinstance(doc, dict) or not doc.get("trunk") or not isinstance(doc.get("repos"), dict):
+        raise WorkspaceError(f"corrupt or incomplete lane metadata {lf} (missing 'trunk' or 'repos')")
+    return doc
+
+
 def find_topdir(start=None):
     start = os.path.abspath(start or _logical_cwd())
     env = os.environ.get("MUON_WORKSPACE")
@@ -150,9 +161,16 @@ def find_topdir(start=None):
                 try:
                     with open(os.path.join(lane, LANE_FILE), encoding="utf-8") as fh:
                         ldata = yaml.safe_load(fh) or {}
-                    if ldata.get("trunk") and os.path.realpath(ldata["trunk"]) == os.path.realpath(env_top):
+                    env_trunks = {os.path.realpath(env_top)}
+                    env_lf = os.path.join(env_top, LANE_FILE)
+                    if os.path.isfile(env_lf):
+                        with open(env_lf, encoding="utf-8") as efh:
+                            edata = yaml.safe_load(efh) or {}
+                        if isinstance(edata, dict) and edata.get("trunk"):
+                            env_trunks.add(os.path.realpath(edata["trunk"]))
+                    if isinstance(ldata, dict) and ldata.get("trunk") and os.path.realpath(ldata["trunk"]) in env_trunks:
                         return lane
-                except OSError:
+                except (OSError, yaml.YAMLError):
                     pass
         return env_top
     lane = _find_lane_above(start)
@@ -180,7 +198,7 @@ class Workspace:
     def __init__(self, start=None, topdir=None):
         explicit_ws = (topdir is not None) or (os.environ.get("MUON_EXPLICIT_WS") == "1")
         self.start = os.path.abspath(start or topdir or _logical_cwd())
-        self.topdir = topdir or find_topdir(self.start)
+        self.topdir = os.path.abspath(topdir) if topdir else find_topdir(self.start)
         if not self.topdir:
             raise WorkspaceError("not inside a muon workspace (no platform/repos/workspace.repos above "
                                  "this directory); create one with `muon ws init <dir>`")
@@ -189,16 +207,23 @@ class Workspace:
         self.lane = None
         lf = os.path.join(self.topdir, LANE_FILE)
         if os.path.isfile(lf):
-            with open(lf, encoding="utf-8") as fh:
-                self.lane = yaml.safe_load(fh) or {}
+            self.lane = _parse_lane_metadata(lf)
+        top_slot = _lane_slot_above(self.topdir)
+        if top_slot and not self.is_lane:
+            real_trunk = os.path.dirname(os.path.dirname(top_slot))
+            raise WorkspaceError(
+                f"broken lane directory '{top_slot}' is missing {LANE_FILE}; "
+                f"cd to {real_trunk} or pass `muon -C {real_trunk}`"
+            )
         self.trunk_topdir = (
             os.path.abspath(self.lane["trunk"]) if (self.lane and self.lane.get("trunk")) else self.topdir
         )
         start_slot = _lane_slot_above(self.start)
         if start_slot and not self.is_lane and not explicit_ws:
+            real_trunk = os.path.dirname(os.path.dirname(start_slot))
             raise WorkspaceError(
                 f"broken lane directory '{start_slot}' is missing {LANE_FILE}; "
-                f"cd to {self.trunk_topdir} or pass `muon -C {self.trunk_topdir}`"
+                f"cd to {real_trunk} or pass `muon -C {real_trunk}`"
             )
         self.checkout = None
         self.common_dir = None
@@ -254,7 +279,7 @@ class Workspace:
         return self.lane is not None
 
     def repo_lane_mode(self, r):
-        if not self.lane:
+        if not self.is_lane:
             return None
         rec = ((self.lane.get("repos") or {}).get(r.path)) or {}
         if rec.get("mode"):
@@ -262,7 +287,7 @@ class Workspace:
         return "rw" if r.path in (self.lane.get("writable_repos") or []) else "ro"
 
     def writable_repos(self):
-        if not self.lane:
+        if not self.is_lane:
             return [r for r in self.repos if not r.is_legacy]
         return [r for r in self.repos if self.repo_lane_mode(r) == "rw"]
 
@@ -271,7 +296,7 @@ class Workspace:
         if self.worktree and (repos is None or any(r is not self.worktree for r in repos)):
             raise WorkspaceError("this component worktree does not isolate the other workspace repositories; "
                                  "use a complete isolated workspace for workspace-wide mutations")
-        if self.lane:
+        if self.is_lane:
             lname = self.lane.get("name", os.path.basename(self.topdir))
             if repos is None:
                 raise WorkspaceError(

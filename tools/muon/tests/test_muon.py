@@ -1169,7 +1169,7 @@ def test_lane_agents_scope_doctor_isolation_branch_sync_ro_and_rw_testdata(multi
     monkeypatch.chdir(top)
     ui_remote = make_remote(tmp_path, "ui", {
         "AGENTS.md": "# ui\n", "CLAUDE.md": "@AGENTS.md\n", "GEMINI.md": "@AGENTS.md\n",
-        ".muon/repo.yml": "maturity: incubating\nverify: true\n",
+        ".muon/repo.yml": 'maturity: incubating\nverify: "true"\n',
     })
     manifest = top / "platform" / "repos" / "workspace.repos"
     mdata = yaml.safe_load(manifest.read_text())
@@ -1200,6 +1200,89 @@ def test_lane_agents_scope_doctor_isolation_branch_sync_ro_and_rw_testdata(multi
     assert cli.main(["wt", "rm", "lane-sib"]) == 0
     assert (golden / "run001.dat").read_text() == "golden-bytes"
     assert cli.main(["wt", "rm", "lane-plat"]) == 0
+
+
+def test_wt_adversarial_broken_lane_yml_unaccounted_files_detached_head_and_symbolic_refs(
+    multi_remotes, monkeypatch, capsys
+):
+    from muon_cli import worktrees
+    from muon_cli.workspace import WorkspaceError
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    monkeypatch.chdir(top)
+    # 1. Extended symbolic HEAD / @ / reflog / pseudo-ref rejection
+    for sym in ("@{0}", "@{u}", "@{-1}", "HEAD@{0}", "origin/HEAD~1", "FETCH_HEAD", "ORIG_HEAD"):
+        assert cli.main(["wt", "create", "bad-sym2", "core", "--base", sym]) == 2
+        assert "symbolic ref" in capsys.readouterr().err
+
+    assert cli.main(["wt", "create", "adv-lane", "core", "--branch", "feat/adv"]) == 0
+    lane = top / ".worktrees" / "adv-lane"
+    lane_yml = lane / ".muon" / "lane.yml"
+    saved_yml = lane_yml.read_text()
+
+    # 2. Missing, empty (0-byte), scalar, or corrupt lane.yml must fail closed even with explicit topdir (-C)
+    lane_yml.unlink()
+    with pytest.raises(WorkspaceError, match="broken lane directory") as exc_info:
+        Workspace(topdir=str(lane))
+    assert str(top) in str(exc_info.value) and str(lane) != str(top)
+    assert cli.main(["wt", "lease", "adv-lane", "custom:rig-x"]) == 2
+    assert "custom:rig-x" not in worktrees.load_leases(str(top))
+
+    for bad_payload in ("", "scalar_not_dict\n", "::invalid_yaml:: [\n"):
+        lane_yml.write_text(bad_payload)
+        monkeypatch.chdir(lane)
+        with pytest.raises(WorkspaceError):
+            Workspace()
+        assert cli.main(["verify"]) == 2
+    lane_yml.write_text(saved_yml)
+    capsys.readouterr()
+
+    # 3. Unaccounted user files / directories at <lane>/ root block `wt rm` without `--force`
+    monkeypatch.chdir(top)
+    handoff = lane / "handoff_notes.md"
+    handoff.write_text("do not delete silently\n")
+    assert cli.main(["wt", "rm", "adv-lane"]) == 2
+    assert "handoff_notes.md" in capsys.readouterr().err
+    assert handoff.read_text() == "do not delete silently\n"
+    handoff.unlink()
+
+    # 4. Unmerged commit on lane branch is STILL protected by `wt rm` if worktree HEAD is detached at base_sha
+    lane_core = lane / "core"
+    base_sha = subprocess.check_output(["git", "-C", str(lane_core), "rev-parse", "HEAD"], text=True).strip()
+    (lane_core / "feature.cc").write_text("int f = 9;\n")
+    git("config", "user.email", "t@example.com", cwd=lane_core)
+    git("config", "user.name", "t", cwd=lane_core)
+    git("add", "feature.cc", cwd=lane_core)
+    git("commit", "-qm", "unmerged feature", cwd=lane_core)
+    git("checkout", "-q", "--detach", base_sha, cwd=lane_core)
+
+    assert cli.main(["wt", "rm", "adv-lane"]) == 2
+    assert "unmerged commit" in capsys.readouterr().err
+    git("checkout", "-q", "feat/adv", cwd=lane_core)
+
+    # 5. Self-branch `--repo-base core=feat/adv --reuse-branch` never compares branch against itself (0 ahead)
+    assert cli.main(["wt", "rm", "--force", "adv-lane"]) == 0
+    assert cli.main([
+        "wt", "create", "reuse-self", "core",
+        "--branch", "feat/adv", "--reuse-branch",
+        "--base", "main", "--repo-base", "core=feat/adv",
+    ]) == 0
+    lane_reuse_core = top / ".worktrees" / "reuse-self" / "core"
+    (lane_reuse_core / "more.cc").write_text("int m = 2;\n")
+    git("config", "user.email", "t@example.com", cwd=lane_reuse_core)
+    git("config", "user.name", "t", cwd=lane_reuse_core)
+    git("add", "more.cc", cwd=lane_reuse_core)
+    git("commit", "-qm", "new commit on reused branch", cwd=lane_reuse_core)
+    assert cli.main(["wt", "rm", "reuse-self"]) == 2
+    assert "unmerged commit" in capsys.readouterr().err
+    assert cli.main(["wt", "rm", "--force", "reuse-self"]) == 0
+
 
 
 

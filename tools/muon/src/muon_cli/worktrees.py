@@ -39,7 +39,9 @@ BASE_HTTP_PORT = 18080
 
 LANE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 RESOURCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
-SYMBOLIC_HEAD_RE = re.compile(r"^(HEAD|@)($|[~^:@/])")
+SYMBOLIC_HEAD_RE = re.compile(
+    r"(?:^|/)(?:HEAD|@|(?:FETCH|ORIG|MERGE|CHERRY_PICK|REVERT|REBASE|BISECT)_HEAD|AUTO_MERGE)(?:$|[~^@{:])"
+)
 
 _HELD_WT_LOCKS = {}  # {real_lock_path: [fd, depth]}
 
@@ -485,7 +487,7 @@ def format_env_exports(lpath, data):
     for k, v in env_vars_for_lane(lpath, data).items():
         lines.append(f"export {k}={shlex.quote(str(v))}")
     lines.append('mkdir -p -m 700 "$MUON_IPC_DIR"')
-    lines.append('mkdir -p "$MUON_DB_DIR" "$MUON_WORK_DIR" "$MUON_DAQ_OUTPUT_DIR"')
+    lines.append('mkdir -p "$MUON_SCRATCH_DIR/logs" "$MUON_DB_DIR" "$MUON_WORK_DIR" "$MUON_DAQ_OUTPUT_DIR"')
     return "\n".join(lines) + "\n"
 
 
@@ -668,7 +670,7 @@ def _product_repos(trunk_ws):
 
 def _is_symbolic_head_ref(ref):
     s = (ref or "").strip()
-    return bool(SYMBOLIC_HEAD_RE.match(s) or s.endswith("/HEAD"))
+    return bool(SYMBOLIC_HEAD_RE.search(s))
 
 
 def _reject_symbolic_head(ref, flag="--base"):
@@ -906,6 +908,7 @@ def create(ws, name, repo_keys=(), branch=None, base=None, repo_bases=(), hw_res
         td = tws.get("testdata")
         scratch_base = os.path.join(td.abspath, "scratch") if td and td.cloned else os.path.join(tws.topdir, ".scratch")
         scratch_dir = os.path.join(scratch_base, "lanes", name)
+        scratch_existed = os.path.exists(scratch_dir)
 
         created_worktrees = []   # [(trunk_repo_abspath, wt_path)]
         created_branches = []    # [(trunk_repo_abspath, branch_name, expected_sha)]
@@ -1003,6 +1006,8 @@ def create(ws, name, repo_keys=(), branch=None, base=None, repo_bases=(), hw_res
                                    capture_output=True, text=True)
             if not ipc_existed:
                 _cleanup_ipc_dir(ipc_dir)
+            if not scratch_existed and os.path.isdir(scratch_dir):
+                shutil.rmtree(scratch_dir, ignore_errors=True)
             if created_lpath and os.path.isdir(lpath):
                 _safe_remove_lane_tree(lpath)
             raise
@@ -1048,12 +1053,11 @@ def add_repo(ws, lane_name, repo_key, use_trunk=False, reuse_branch=False, log=p
             if use_trunk:
                 if _git(dst, "status", "--porcelain"):
                     raise WorkspaceError(f"{r.path}: clean uncommitted changes before `add-repo --trunk`")
-                base_ref = _git(r.abspath, "branch", "--show-current") or r.version or "main"
                 base_sha = _git(r.abspath, "rev-parse", "HEAD", check=True)
+                base_ref = _git(r.abspath, "branch", "--show-current") or base_sha
             else:
-                base_ref = rec.get("base_ref") or r.version or "main"
+                base_ref = rec.get("base_ref") or pinned
                 base_sha = pinned
-            _remove_ro_hook(dst)
             if exists:
                 if _git(dst, "status", "--porcelain"):
                     raise WorkspaceError(f"{r.path}: clean uncommitted changes before attaching existing branch '{branch_name}'")
@@ -1066,23 +1070,31 @@ def add_repo(ws, lane_name, repo_key, use_trunk=False, reuse_branch=False, log=p
             else:
                 # Preserves any working-tree edits made in dst at pinned_sha!
                 _git(dst, "checkout", "-b", branch_name, check=True)
+            _remove_ro_hook(dst)
             _ensure_agent_excludes(dst, is_platform=(r.path == "platform"))
         else:
             # Symlinked support repo (e.g. testdata, study) or missing directory
+            prev_link = None
             if os.path.islink(dst):
+                prev_link = os.readlink(dst)
                 os.unlink(dst)
             elif os.path.exists(dst):
                 raise WorkspaceError(f"{r.path}: unexpected non-symlink path at {dst}")
-            base_ref = _git(r.abspath, "branch", "--show-current") or r.version or "main"
             base_sha = _git(r.abspath, "rev-parse", "HEAD", check=True)
+            base_ref = _git(r.abspath, "branch", "--show-current") or base_sha
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if exists:
-                _git(r.abspath, "worktree", "add", dst, branch_name, check=True)
-                mb = _git(r.abspath, "merge-base", base_sha, branch_name)
-                if mb:
-                    base_sha = mb
-            else:
-                _git(r.abspath, "worktree", "add", "-b", branch_name, dst, base_sha, check=True)
+            try:
+                if exists:
+                    _git(r.abspath, "worktree", "add", dst, branch_name, check=True)
+                    mb = _git(r.abspath, "merge-base", base_sha, branch_name)
+                    if mb:
+                        base_sha = mb
+                else:
+                    _git(r.abspath, "worktree", "add", "-b", branch_name, dst, base_sha, check=True)
+            except Exception:
+                if prev_link is not None and not os.path.lexists(dst):
+                    os.symlink(prev_link, dst)
+                raise
             _ensure_agent_excludes(dst, is_platform=(r.path == "platform"))
 
         data.setdefault("writable_repos", []).append(r.path)
@@ -1209,10 +1221,24 @@ def check_ro_integrity(lpath, data):
     return issues
 
 
-def _resolve_trunk_target_sha(trunk_ws, rpath, base_ref, base_sha):
-    """Resolve `base_ref` in trunk to a concrete 40-hex commit SHA (never symbolic HEAD/@), falling back to `base_sha`."""
+def _active_git_sequencer(repo_dir):
+    for marker in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"):
+        gp = _git(repo_dir, "rev-parse", "--git-path", marker)
+        if not gp:
+            continue
+        full = gp if os.path.isabs(gp) else os.path.join(repo_dir, gp)
+        if os.path.lexists(full):
+            return marker
+    return None
+
+
+def _resolve_trunk_target_sha(trunk_ws, rpath, base_ref, base_sha, exclude_branches=()):
+    """Resolve `base_ref` in trunk to a concrete 40-hex commit SHA (never symbolic HEAD/@ or the lane's own branch),
+    falling back to `base_sha`."""
     trunk_repo = trunk_ws.get(rpath) if trunk_ws else None
-    if trunk_repo and trunk_repo.cloned and base_ref and not _is_symbolic_head_ref(base_ref):
+    if (trunk_repo and trunk_repo.cloned and base_ref
+            and not _is_symbolic_head_ref(base_ref)
+            and base_ref not in exclude_branches):
         for cand in (f"refs/heads/{base_ref}", f"refs/tags/{base_ref}", f"refs/remotes/{base_ref}", f"{base_ref}^{{commit}}"):
             sha = _git(trunk_repo.abspath, "rev-parse", "--verify", "--quiet", cand)
             if sha:
@@ -1222,7 +1248,7 @@ def _resolve_trunk_target_sha(trunk_ws, rpath, base_ref, base_sha):
     return None
 
 
-def _rw_repo_summary(trunk_ws, lpath, rpath, rec):
+def _rw_repo_summary(trunk_ws, lpath, rpath, rec, lane_branch=None):
     dst = os.path.normpath(os.path.join(lpath, rpath))
     if not os.path.isdir(dst) or os.path.islink(dst):
         return {
@@ -1245,23 +1271,43 @@ def _rw_repo_summary(trunk_ws, lpath, rpath, rec):
             "state": "git-error",
         }
     dirty = len(st_out.splitlines())
+    cur_branch = _git(dst, "branch", "--show-current")
+    sequencer = _active_git_sequencer(dst)
+    branch_sha = (
+        _git(dst, "rev-parse", "--verify", "--quiet", f"refs/heads/{lane_branch}")
+        if lane_branch else ""
+    )
     base_sha = rec.get("base_sha", "")
     base_ref = rec.get("base_ref", "")
-    target_sha = _resolve_trunk_target_sha(trunk_ws, rpath, base_ref, base_sha)
-    label_ref = base_ref if (base_ref and not _is_symbolic_head_ref(base_ref) and len(base_ref) != 40) else (base_sha[:8] if base_sha else "?")
+    exclude = {b for b in (lane_branch, cur_branch) if b}
+    target_sha = _resolve_trunk_target_sha(trunk_ws, rpath, base_ref, base_sha, exclude_branches=exclude)
+    label_ref = (
+        base_ref
+        if (base_ref and not _is_symbolic_head_ref(base_ref) and base_ref not in exclude and len(base_ref) != 40)
+        else (base_sha[:8] if base_sha else "?")
+    )
 
     ahead = 0
     merged = False
     git_error = None
-    if base_sha and head == base_sha:
+    at_base = bool(base_sha and head == base_sha and (not branch_sha or branch_sha == base_sha) and not sequencer)
+    if at_base:
         state = "at base"
     elif target_sha:
-        rc_cnt, cnt, err_cnt = _git_res(dst, "rev-list", "--count", f"{target_sha}..HEAD")
-        if rc_cnt != 0 or not cnt.isdigit():
-            git_error = err_cnt or f"git rev-list {target_sha}..HEAD failed"
+        tips = [head]
+        if branch_sha and branch_sha != head:
+            tips.append(branch_sha)
+        counts = []
+        for tip in tips:
+            rc_cnt, cnt, err_cnt = _git_res(dst, "rev-list", "--count", f"{target_sha}..{tip}")
+            if rc_cnt != 0 or not cnt.isdigit():
+                git_error = err_cnt or f"git rev-list {target_sha}..{tip} failed"
+                break
+            counts.append(int(cnt))
+        if git_error:
             state = "git-error"
         else:
-            ahead = int(cnt)
+            ahead = max(counts) if counts else 0
             if ahead == 0:
                 merged = True
                 state = f"merged->{label_ref}"
@@ -1270,14 +1316,23 @@ def _rw_repo_summary(trunk_ws, lpath, rpath, rec):
     else:
         git_error = "missing base_ref/base_sha in lane.yml"
         state = "unknown"
+
+    branch_mismatch = None
+    if lane_branch and cur_branch != lane_branch:
+        branch_mismatch = cur_branch or "detached"
+        state = f"{state} [{'detached' if not cur_branch else f'on {cur_branch}'}]"
+    if sequencer:
+        state = f"{state} [{sequencer}]"
     return {
         "repo": rpath,
         "missing": False,
         "git_error": git_error,
+        "sequencer": sequencer,
+        "branch_mismatch": branch_mismatch,
         "dirty": dirty,
         "ahead": ahead,
         "merged": merged,
-        "at_base": bool(base_sha and head == base_sha),
+        "at_base": at_base,
         "state": state,
     }
 
@@ -1301,7 +1356,10 @@ def summarize_lanes(ws):
             })
             continue
         rw = list(data.get("writable_repos") or [])
-        rw_stats = [_rw_repo_summary(tws, lpath, rp, (data.get("repos") or {}).get(rp) or {}) for rp in rw]
+        rw_stats = [
+            _rw_repo_summary(tws, lpath, rp, (data.get("repos") or {}).get(rp) or {}, lane_branch=data.get("branch"))
+            for rp in rw
+        ]
         ro_issues = check_ro_integrity(lpath, data)
         rw_broken = any(s.get("missing") or s.get("git_error") for s in rw_stats)
         total_dirty = sum(s["dirty"] for s in rw_stats)
@@ -1403,19 +1461,56 @@ def _safe_remove_lane_tree(lpath):
 
 
 def _find_unaccounted_worktrees(tws, lpath, repos_map):
-    """Return paths of any real git worktrees/directories inside `lpath` not recorded in `lane.yml`."""
-    unaccounted = []
+    """Return paths of any unaccounted worktrees, directories, or user files inside `lpath` outside `lane.yml`
+    and tool-generated lane/agent files."""
+    accounted_repos = {os.path.normpath(rp) for rp in (repos_map or {})}
+    repo_containers = set()
+    for rp in accounted_repos:
+        parent = os.path.dirname(rp)
+        while parent and parent != ".":
+            repo_containers.add(parent)
+            parent = os.path.dirname(parent)
+
+    managed_root_files = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "opencode.json"}
+    managed_claude_files = {"settings.local.json", ".muon-adapter.json"}
+    managed_agent_dirs = {".agents", os.path.join(".agents", "skills"), ".claude", os.path.join(".claude", "skills")}
+    skill_dirs = {os.path.join(".agents", "skills"), os.path.join(".claude", "skills")}
+
+    unaccounted = set()
     for r in tws.repos:
-        dst = os.path.normpath(os.path.join(lpath, r.path))
-        if os.path.exists(dst) and not os.path.islink(dst) and r.path not in repos_map:
-            unaccounted.append(r.path)
+        nrp = os.path.normpath(r.path)
+        dst = os.path.join(lpath, nrp)
+        if os.path.exists(dst) and not os.path.islink(dst) and nrp not in accounted_repos:
+            unaccounted.add(nrp)
+
     for root, dirs, files in os.walk(lpath, topdown=True, followlinks=False):
-        dirs[:] = [d for d in dirs if d != ".muon" and not os.path.islink(os.path.join(root, d))]
-        if ".git" in files or ".git" in dirs:
-            rel = os.path.relpath(root, lpath)
-            if rel != "." and rel not in repos_map and rel not in unaccounted:
-                unaccounted.append(rel)
-            dirs[:] = []
+        rel_root = os.path.normpath(os.path.relpath(root, lpath))
+        for d in list(dirs):
+            p = os.path.join(root, d)
+            rel = d if rel_root == "." else os.path.normpath(os.path.join(rel_root, d))
+            if rel in accounted_repos:
+                dirs.remove(d)
+            elif rel_root == "." and d in (".muon", ".legacy-build") and not os.path.islink(p):
+                dirs.remove(d)
+            elif rel_root in skill_dirs and d.startswith(agents.SKILL_PREFIX) and os.path.islink(p):
+                dirs.remove(d)
+            elif (rel in repo_containers or rel in managed_agent_dirs) and not os.path.islink(p):
+                continue
+            else:
+                unaccounted.add(rel)
+                dirs.remove(d)
+        for f in files:
+            p = os.path.join(root, f)
+            rel = f if rel_root == "." else os.path.normpath(os.path.join(rel_root, f))
+            if rel in accounted_repos and os.path.islink(p):
+                continue
+            if rel_root == "." and f in managed_root_files and not os.path.islink(p):
+                continue
+            if rel_root == ".claude" and f in managed_claude_files and not os.path.islink(p):
+                continue
+            if rel_root in skill_dirs and f.startswith(agents.SKILL_PREFIX) and os.path.islink(p):
+                continue
+            unaccounted.add(rel)
     return sorted(unaccounted)
 
 
@@ -1462,15 +1557,15 @@ def remove(ws, name, force=False, log=print):
                     f"active daemon socket(s) listening in {data.get('ipc_dir')}: {', '.join(active_socks)} "
                     "(stop lane daemons first or pass `--force`)"
                 )
-            for urepo in _find_unaccounted_worktrees(tws, lpath, repos_map):
-                blockers.append(f"{urepo}: worktree directory on disk is not recorded in {LANE_FILE}")
+            for upath in _find_unaccounted_worktrees(tws, lpath, repos_map):
+                blockers.append(f"{upath}: unaccounted file or directory on disk is not recorded in {LANE_FILE}")
 
             rw_set = list(dict.fromkeys(
                 list(data.get("writable_repos") or [])
                 + [rp for rp, rc in repos_map.items() if (rc or {}).get("mode") == "rw"]
             ))
             for rp in rw_set:
-                st = _rw_repo_summary(tws, lpath, rp, repos_map.get(rp) or {})
+                st = _rw_repo_summary(tws, lpath, rp, repos_map.get(rp) or {}, lane_branch=data.get("branch"))
                 if st.get("missing"):
                     blockers.append(f"{rp}: [rw] worktree missing or invalid ({st.get('git_error', 'missing')})")
                 elif st.get("git_error"):
@@ -1478,11 +1573,13 @@ def remove(ws, name, force=False, log=print):
                         f"{rp}: git inspection failed ({st['git_error']}); run `git worktree repair` or pass `--force`"
                     )
                 else:
+                    if st.get("sequencer"):
+                        blockers.append(f"{rp}: in-progress git operation ({st['sequencer']}) in worktree")
                     if st["dirty"]:
                         blockers.append(f"{rp}: {st['dirty']} uncommitted change(s)")
                     if st.get("ahead", 0) > 0:
                         blockers.append(f"{rp}: {st['ahead']} unmerged commit(s) on '{data.get('branch')}'")
-                    if st.get("state") == "unknown":
+                    if st.get("state", "").startswith("unknown"):
                         blockers.append(f"{rp}: cannot verify merge status against base")
 
             for issue in check_ro_integrity(lpath, data):
@@ -1502,21 +1599,27 @@ def remove(ws, name, force=False, log=print):
         _unlink_lane_external_symlinks(tws, lpath, repos_map=repos_map)
 
         # Remove git worktrees cleanly (branches are NEVER deleted per AGENTS.md).
-        for r in tws.repos:
-            dst = os.path.normpath(os.path.join(lpath, r.path))
-            if os.path.isdir(dst) and r.cloned:
+        known_wt_repos = {r.path: r.abspath for r in tws.repos if r.cloned}
+        if isinstance(repos_map, dict):
+            for rp in repos_map:
+                cand_trunk = os.path.normpath(os.path.join(tws.topdir, rp))
+                if rp not in known_wt_repos and os.path.exists(os.path.join(cand_trunk, ".git")):
+                    known_wt_repos[rp] = cand_trunk
+        for rpath, trunk_repo_abspath in sorted(known_wt_repos.items()):
+            dst = os.path.normpath(os.path.join(lpath, rpath))
+            if os.path.isdir(dst) and not os.path.islink(dst):
                 if force:
-                    _git(r.abspath, "worktree", "remove", "--force", dst)
-                elif not _git_ok(r.abspath, "worktree", "remove", dst):
+                    _git(trunk_repo_abspath, "worktree", "remove", "--force", dst)
+                elif not _git_ok(trunk_repo_abspath, "worktree", "remove", dst):
                     # Re-verify git status is 0-exit and completely clean (meaning only git-ignored artifacts like build/ or .venv/ remain).
                     rc_st, st_out, err_st = _git_res(dst, "status", "--porcelain")
                     if rc_st != 0 or st_out != "":
                         raise WorkspaceError(
-                            f"{r.path}: refusing to force-remove worktree ({err_st or 'uncommitted changes detected'}); pass `--force`"
+                            f"{rpath}: refusing to force-remove worktree ({err_st or 'uncommitted changes detected'}); pass `--force`"
                         )
-                    if not _git_ok(r.abspath, "worktree", "remove", "--force", dst):
-                        raise WorkspaceError(f"{r.path}: `git worktree remove` failed; pass `--force`")
-                _git(r.abspath, "worktree", "prune")
+                    if not _git_ok(trunk_repo_abspath, "worktree", "remove", "--force", dst):
+                        raise WorkspaceError(f"{rpath}: `git worktree remove` failed; pass `--force`")
+                _git(trunk_repo_abspath, "worktree", "prune")
 
         _safe_remove_lane_tree(lpath)
         _cleanup_ipc_dir(data.get("ipc_dir") or _compute_ipc_dir(tws.topdir, name))
