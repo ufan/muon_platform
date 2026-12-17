@@ -165,3 +165,62 @@ def test_launcher_discovers_lane_worktree_from_root_and_nested_repo_and_honors_e
     assert env["MUON_EXPLICIT_WS"] == "1"
     assert cmd[5] == str(trunk / "platform" / "tools" / "muon")
 
+
+def test_launcher_nested_invocation_with_inherited_muon_workspace_discovers_lane(tmp_path, monkeypatch):
+    trunk = make_ws(tmp_path / "trunk")
+    commit_repo(trunk / "platform")
+    core = trunk / "core"
+    core.mkdir()
+    (core / "tracked").touch()
+    commit_repo(core)
+
+    lane = trunk / ".worktrees" / "nested-lane"
+    lane.mkdir(parents=True)
+    git(trunk / "platform", "worktree", "add", "--detach", str(lane / "platform"))
+    git(core, "worktree", "add", "-b", "lane/nested-lane", str(lane / "core"))
+    (lane / ".muon").mkdir(parents=True, exist_ok=True)
+    (lane / ".muon" / "lane.yml").write_text(f"name: nested-lane\ntrunk: {trunk}\n")
+
+    # Inherited MUON_IMPL=1 + MUON_WORKSPACE=<trunk> (without MUON_EXPLICIT_WS) must NOT trap nested
+    # `cd .worktrees/<lane> && muon verify` calls on trunk (P0-5).
+    monkeypatch.setenv("MUON_IMPL", "1")
+    monkeypatch.setenv("MUON_WORKSPACE", str(trunk))
+    monkeypatch.delenv("MUON_EXPLICIT_WS", raising=False)
+    monkeypatch.chdir(lane / "core")
+    run = Recorder()
+    assert launcher.main(["verify"], run=run) == 0
+    cmd, env = run.calls[0]
+    assert env["MUON_WORKSPACE"] == str(lane)
+    assert "MUON_EXPLICIT_WS" not in env
+    assert cmd[5] == str(lane / "platform" / "tools" / "muon")
+
+    # User-exported MUON_WORKSPACE in an outer shell (MUON_IMPL unset) remains an explicit pin.
+    monkeypatch.delenv("MUON_IMPL", raising=False)
+    monkeypatch.setenv("MUON_WORKSPACE", str(trunk))
+    run = Recorder()
+    assert launcher.main(["status"], run=run) == 0
+    _, env = run.calls[0]
+    assert env["MUON_WORKSPACE"] == str(trunk)
+    assert env["MUON_EXPLICIT_WS"] == "1"
+
+
+def test_launcher_preserves_lane_discovery_inside_symlinked_subdirs_via_pwd(tmp_path, monkeypatch):
+    import os
+    trunk = make_ws(tmp_path / "trunk")
+    (trunk / "testdata").mkdir()
+    lane = trunk / ".worktrees" / "sym-lane"
+    make_ws(lane)
+    (lane / ".muon").mkdir(parents=True, exist_ok=True)
+    (lane / ".muon" / "lane.yml").write_text(f"name: sym-lane\ntrunk: {trunk}\n")
+    os.symlink(str(trunk / "testdata"), str(lane / "testdata"))
+
+    monkeypatch.delenv("MUON_EXPLICIT_WS", raising=False)
+    monkeypatch.chdir(lane / "testdata")
+    monkeypatch.setenv("PWD", str(lane / "testdata"))
+    run = Recorder()
+    assert launcher.main(["status"], run=run) == 0
+    _, env = run.calls[0]
+    assert env["MUON_WORKSPACE"] == str(lane)
+    assert "MUON_EXPLICIT_WS" not in env
+
+

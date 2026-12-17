@@ -54,6 +54,33 @@ def repo_map(ws):
     return "\n".join(lines)
 
 
+def lane_scope_block(ws):
+    ld = ws.lane or {}
+    name = ld.get("name") or os.path.basename(ws.topdir)
+    branch = ld.get("branch") or "(detached)"
+    trunk = getattr(ws, "trunk_topdir", None) or ld.get("trunk") or "-"
+    rw = [r.path for r in ws.repos if ws.repo_lane_mode(r) == "rw"]
+    ro = [r.path for r in ws.repos if ws.repo_lane_mode(r) == "ro"]
+    links = [r.path for r in ws.repos if not r.is_legacy and ws.repo_lane_mode(r) == "symlink"]
+    hw = ld.get("hw_leases") or []
+    port = ld.get("http_port", "-")
+    ipc = ld.get("ipc_dir", "-")
+    scratch = ld.get("scratch_dir", "-")
+    rw_txt = ", ".join(f"`{p}`" for p in rw) if rw else "(none — read-only soak/verification lane)"
+    ro_txt = ", ".join(f"`{p}`" for p in ro) if ro else "(none)"
+    link_txt = f" (symlinked support: {', '.join(f'`{p}`' for p in links)})" if links else ""
+    hw_txt = ", ".join(f"`{h}`" for h in hw) if hw else "none"
+    return "\n".join([
+        "## Active lane scope (generated from .muon/lane.yml)",
+        "",
+        f"- **Lane**: `{name}` | **Task branch**: `{branch}` | **Trunk**: `{trunk}`",
+        f"- **Writable `[rw]` repositories**: {rw_txt}",
+        f"- **Read-only `[ro]` repositories**: {ro_txt}{link_txt} — **NEVER** edit, format, or commit inside `[ro]` worktrees; promote first via `muon wt add-repo {name} <repo>`.",
+        f"- **Runtime isolation**: source `.muon/lane.env` (`eval \"$(muon wt env {name})\"`) and `.muon/gateway.toml` (`http=127.0.0.1:{port}`, `ipc={ipc}`, `scratch={scratch}`).",
+        f"- **Bench hardware leases**: {hw_txt} (acquire exclusive locks via `muon wt lease {name} <resource>` before touching shared hardware; load credentials via `source platform/templates/bench/load_bench_env.sh`).",
+    ])
+
+
 # ---------------------------------------------------------------- plan
 class Plan:
     """Desired state, applied or checked as a whole."""
@@ -105,10 +132,11 @@ def build_plan(ws):
     if hub:
         with open(os.path.join(hub, "AGENTS.md"), encoding="utf-8") as f:
             rules = f.read().rstrip() + "\n"
-        plan.file(os.path.join(ws.topdir, "AGENTS.md"), "\n".join([
-            GENERATED_MARKER, "", rules,
-            "## Repository map (generated from platform/repos)", "",
-            repo_map(ws), ""]), protect_handwritten=True)
+        sections = [GENERATED_MARKER, "", rules]
+        if getattr(ws, "is_lane", False):
+            sections += [lane_scope_block(ws), ""]
+        sections += ["## Repository map (generated from platform/repos)", "", repo_map(ws), ""]
+        plan.file(os.path.join(ws.topdir, "AGENTS.md"), "\n".join(sections), protect_handwritten=True)
     else:
         plan.issues.append("platform rules/skills missing: root instructions and skill links not generated")
     plan.file(os.path.join(ws.topdir, "CLAUDE.md"), SHIM)
@@ -169,6 +197,36 @@ CLAUDE_RECORD = ".muon-adapter.json"     # entries muon wrote last time, next to
 
 def _claude_record_path(path):
     return os.path.join(os.path.dirname(path), CLAUDE_RECORD)
+
+
+def _realpath_existing_prefix(p):
+    parts = []
+    cur = p
+    while cur and cur != os.path.dirname(cur) and not os.path.exists(cur):
+        parts.append(os.path.basename(cur))
+        cur = os.path.dirname(cur)
+    base = os.path.realpath(cur) if cur else cur
+    return os.path.join(base, *reversed(parts)) if parts else base
+
+
+def _canonicalize_rule_token(tok):
+    if isinstance(tok, str):
+        if tok.startswith("Edit(/") and tok.endswith("/**)"):
+            inner = "/" + tok[len("Edit(/"):-len("/**)")]
+            return f"Edit(/{_realpath_existing_prefix(inner).lstrip('/')}/**)"
+        if tok.endswith("/**") and os.path.isabs(tok[:-3]):
+            return f"{_realpath_existing_prefix(tok[:-3])}/**"
+        if os.path.isabs(tok):
+            return _realpath_existing_prefix(tok)
+    return tok
+
+
+def _canonicalize_json_paths(obj):
+    if isinstance(obj, dict):
+        return {_canonicalize_rule_token(k): _canonicalize_json_paths(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_canonicalize_json_paths(v) for v in obj]
+    return _canonicalize_rule_token(obj)
 
 
 def _claude_merge(path, dirs, denied):
@@ -259,8 +317,10 @@ def run(plan, check=False, force=False, log=print):
             if new is None:
                 continue
             old = open(path, encoding="utf-8").read() if os.path.isfile(path) else None
-            if old is not None and json.loads(old) == json.loads(new):
-                continue
+            if old is not None:
+                old_obj, new_obj = json.loads(old), json.loads(new)
+                if old_obj == new_obj or (check and _canonicalize_json_paths(old_obj) == _canonicalize_json_paths(new_obj)):
+                    continue
             stale.append(path)
             if check:
                 continue
@@ -276,11 +336,14 @@ def run(plan, check=False, force=False, log=print):
             if os.path.isfile(path) and not os.path.isfile(marker):
                 try:
                     with open(path, encoding="utf-8") as f:
-                        custom = json.load(f)
+                        custom = _canonicalize_json_paths(json.load(f))
                     perms = custom.get("permission", {})
-                    present = (all(p in custom.get("instructions", []) for p in instructions)
-                               and all(perms.get("external_directory", {}).get(f"{p}/**") == "allow" for p in external)
-                               and all(perms.get("edit", {}).get(f"{p}/**") == "deny" for p in deny_edit))
+                    c_inst = [_canonicalize_rule_token(p) for p in instructions]
+                    c_ext = [_canonicalize_rule_token(f"{p}/**") for p in external]
+                    c_deny = [_canonicalize_rule_token(f"{p}/**") for p in deny_edit]
+                    present = (all(p in custom.get("instructions", []) for p in c_inst)
+                               and all(perms.get("external_directory", {}).get(k) == "allow" for k in c_ext)
+                               and all(perms.get("edit", {}).get(k) == "deny" for k in c_deny))
                 except (ValueError, AttributeError, TypeError):
                     present = False
                 if not present:
@@ -301,6 +364,12 @@ def run(plan, check=False, force=False, log=print):
             old = open(path, encoding="utf-8").read() if os.path.isfile(path) else None
             if old == new:
                 continue
+            if check and old is not None:
+                try:
+                    if _canonicalize_json_paths(json.loads(old)) == _canonicalize_json_paths(json.loads(new)):
+                        continue
+                except ValueError:
+                    pass
             stale.append(path)
             if check:
                 continue

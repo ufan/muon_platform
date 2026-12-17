@@ -101,7 +101,9 @@ def build_parser():
     wtc.add_argument("name", help="lane identifier (lowercase letters, digits, '.', '_', '-')")
     wtc.add_argument("repos", nargs="*", help="writable [rw] repositories (0 repos creates a read-only lane)")
     wtc.add_argument("--branch", help="task branch for [rw] repos (default: lane/<name>)")
-    wtc.add_argument("--base", help="explicit base ref/SHA instead of uniform trunk HEAD")
+    wtc.add_argument("--base", help="explicit default base branch/tag/SHA across repos (forbids symbolic HEAD/@)")
+    wtc.add_argument("--repo-base", action="append", default=[], metavar="REPO=REF",
+                     help="per-repo base branch/tag/SHA override (repeatable, e.g. --repo-base core=feat/x)")
     wtc.add_argument("--hw", action="append", default=[], metavar="RESOURCE",
                      help="acquire exclusive bench hardware lease (repeatable; validated against bench.yml)")
     wtc.add_argument("--reuse-branch", action="store_true",
@@ -117,7 +119,9 @@ def build_parser():
 
     wtsync = wts.add_parser("sync-ro", help="advance all [ro] worktrees in a lane to current trunk HEAD")
     wtsync.add_argument("name", help="lane name")
-    wtsync.add_argument("--base", help="explicit target ref/SHA instead of uniform trunk HEAD")
+    wtsync.add_argument("--base", help="explicit default target branch/tag/SHA across [ro] repos (forbids HEAD/@)")
+    wtsync.add_argument("--repo-base", action="append", default=[], metavar="REPO=REF",
+                        help="per-repo target branch/tag/SHA override for [ro] repos (repeatable)")
 
     wts.add_parser("list", help="list active lanes, [rw] repos, merge/dirty status, ports, and hardware leases")
 
@@ -210,7 +214,10 @@ def main(argv=None):
         if args.cmd == "branch":
             repos = ws.select(args.repos)
             ws.require_isolated(repos)
-            ops.branch(repos, args.name)
+            if ws.is_lane:
+                worktrees.switch_lane_branch(ws, repos, args.name)
+            else:
+                ops.branch(repos, args.name)
             return 0
         if args.cmd == "freeze":
             text = ops.freeze(ws, ws.select(include_legacy=args.legacy))
@@ -235,7 +242,7 @@ def main(argv=None):
                 for k, v in agents.ADAPTERS.items():
                     print(f"  {k:12} {v}")
                 return 0
-            if not args.check:
+            if not args.check and not ws.is_lane:
                 ws.require_isolated()
             stale = agents.run(agents.build_plan(ws), check=args.check, force=args.force)
             if args.check and stale:
@@ -263,7 +270,8 @@ def main(argv=None):
             if args.wt_cmd == "create":
                 worktrees.create(
                     ws, args.name, repo_keys=args.repos, branch=args.branch,
-                    base=args.base, hw_resources=args.hw, reuse_branch=args.reuse_branch,
+                    base=args.base, repo_bases=args.repo_base, hw_resources=args.hw,
+                    reuse_branch=args.reuse_branch,
                 )
                 return 0
             if args.wt_cmd == "add-repo":
@@ -272,7 +280,7 @@ def main(argv=None):
                 )
                 return 0
             if args.wt_cmd == "sync-ro":
-                worktrees.sync_ro(ws, args.name, base=args.base)
+                worktrees.sync_ro(ws, args.name, base=args.base, repo_bases=args.repo_base)
                 return 0
             if args.wt_cmd == "list":
                 print(worktrees.format_lanes_table(worktrees.summarize_lanes(ws)))

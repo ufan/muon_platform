@@ -25,14 +25,14 @@ Lanes are generic—never hardcoded by task type. Parameterize any new parallel 
 writable repositories, branch name, and optional bench hardware lease:
 
 ```bash
-# UI/UX lane (writable ui/ and/or gateway/, isolated port 18080+ & /tmp/muon-ui-polish)
+# UI/UX lane (writable ui/ and/or gateway/, isolated port 18080+ & /tmp/muon-<uid>-<hash>-ui-polish)
 muon wt create ui-polish ui gateway --branch feat/ui-polish
 
 # Science algorithm lane (writable core/)
 muon wt create sci-tuning core --branch feat/sci-tuning
 
-# Multi-repo feature lane (e.g. TPC/WASA readout across daq/ + core/)
-muon wt create tpc-wasa daq core --branch feat/tpc-wasa
+# Multi-repo feature lane with an explicit default base and a per-repo topic/SHA override
+muon wt create tpc-wasa daq core --branch feat/tpc-wasa --base main --repo-base daq=feat/fx3-wip
 
 # Read-only 24 h hardware soak lane holding an exclusive bench lease
 muon wt create soak-24h --hw shentie-device-3
@@ -69,22 +69,35 @@ muon wt rm ui-polish
 ## 3. Isolation mechanics & guardrails
 
 1. **Base revision ("Guarded Trunk HEAD")**: Without `--base <ref>`, `muon wt create` requires all
-   cloned product repos in trunk to sit on one uniform named branch (e.g. `main`, or an active
-   multi-repo integration branch), warns if trunk has uncommitted changes, and records `base_ref` +
-   `base_sha` in `<lane>/.muon/lane.yml`. Lanes cannot check out `main` or trunk's active branch,
-   so trunk is never locked out.
-2. **Read-only (`[ro]`) integrity**: Non-writable product repos are detached-HEAD `git worktree`s
-   guarded by a per-worktree refusing `pre-commit` hook (`core.hooksPath`), Claude/OpenCode edit-deny
-   rules, and fail-fast checks in `muon verify` and `muon doctor`. Trunk edits never leak into an
-   active lane, and accidental agent edits inside a lane never touch trunk.
-3. **Scoped verification**: Inside a lane, bare `muon verify` checks `[ro]` integrity and runs
-   verification only on `[rw]` repositories (`muon verify --all` or `muon verify <repo>` runs any repo).
-4. **Runtime isolation (`.muon/lane.env` & `.muon/gateway.toml`)**:
+   cloned product repos in trunk (not overridden via `--repo-base <repo>=<ref>`) to sit on one
+   uniform named branch (e.g. `main`, or an active multi-repo integration branch), warns if trunk
+   has uncommitted changes, and records `base_ref` + `base_sha` in `<lane>/.muon/lane.yml`. Explicit
+   `--base <ref>` is resolved strictly across product repos (no silent fallback on typos; combine
+   with repeatable `--repo-base <repo>=<ref>` for single-repo branches or SHAs, and symbolic
+   `HEAD`/`@` refs are rejected). Lanes cannot check out `main` or trunk's active branch, so trunk
+   is never locked out.
+2. **Read-only (`[ro]`) integrity (Option A)**: Non-writable product repos keep `0644` tracked files
+   in detached-HEAD `git worktree`s guarded by generated `## Active lane scope` instructions in
+   `<lane>/AGENTS.md`, Claude/OpenCode edit-deny rules, a per-worktree refusing `pre-commit` hook
+   (`core.hooksPath`), and pre/post `check_ro_integrity()` checks in `muon verify` and `muon doctor`.
+   Trunk edits never leak into an active lane, and accidental agent edits inside a lane never touch trunk.
+3. **Scoped, scrubbed verification**: Inside a lane, bare `muon verify` checks `[ro]` integrity
+   before and after running verification only on `[rw]` repositories (`muon verify --all` or
+   `muon verify <repo>` runs any repo), scrubs ambient `MUON_*` daemon/launcher variables so sourced
+   `lane.env` never perturbs CTest, and exports `MUON_DATA_ROOT` when configured or present.
+4. **Runtime & bench isolation (`.muon/lane.env`, `.muon/gateway.toml`, `.muon/bench`)**:
    - Trunk keeps the default `:8080` and `/tmp/muon_daq_*.ipc` endpoints.
-   - Each lane auto-allocates a free port (`18080+`), `MUON_IPC_DIR=/tmp/muon-<lane>`,
-     `MUON_SCRATCH_DIR=<trunk>/testdata/scratch/lanes/<lane>`, all `MUON_*_RPC` / `MUON_*_STATE` /
-     `MUON_DAQ_SLAB` URIs in `.muon/lane.env`, and a ready-to-run `.muon/gateway.toml`
-     (`muon_gatewayd --config .muon/gateway.toml`).
+   - Each lane auto-allocates a free port (`18080+`), user/workspace-scoped
+     `MUON_IPC_DIR=/tmp/muon-<uid>-<ws_hash>-<lane>` (`0700`, cleaned on `muon wt rm` after probing
+     for active listening sockets), `MUON_SCRATCH_DIR=<trunk>/testdata/scratch/lanes/<lane>` (with
+     isolated `MUON_DB_DIR`, `MUON_WORK_DIR`, `MUON_DAQ_OUTPUT_DIR`), `MUON_GATEWAY_URL`,
+     `MUON_REPLAY_SLAB`, `MUON_TELEM_TAP_HISTORY_RPC`, `MUON_WORKBENCH_REPLAY_{RPC,STATE}`, and a
+     ready-to-run `.muon/gateway.toml` (auto-discovering `contracts` descriptors unless built
+     lane-locally, and serving `ui/build/dev/web_dist`).
+   - When `<trunk>/.muon/bench` exists, `<lane>/.muon/bench` symlinks to it so
+     `source platform/templates/bench/load_bench_env.sh` works inside lanes without copying secrets.
+   - All mutating `muon wt` operations serialize via `<trunk>/.muon/wt.lock` (`flock`) and atomic
+     temp-file `os.replace` updates, making parallel `/swarm` lane creation race-free.
 
 ---
 

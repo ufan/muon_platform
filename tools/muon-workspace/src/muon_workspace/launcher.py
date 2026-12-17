@@ -37,6 +37,18 @@ Inside a workspace every command runs that workspace's own muon (platform/tools/
 """
 
 
+def _logical_cwd():
+    cwd = os.getcwd()
+    pwd = os.environ.get("PWD")
+    if pwd and os.path.isabs(pwd):
+        try:
+            if os.path.samefile(pwd, cwd):
+                return os.path.normpath(pwd)
+        except OSError:
+            pass
+    return cwd
+
+
 def _find_above(start):
     d = os.path.abspath(start)
     while True:
@@ -116,7 +128,7 @@ def impl_command(project, argv):
 def delegate(ws, argv, run=subprocess.call, explicit_ws=False):
     project = os.path.join(ws, IMPL_DIR)
     if not explicit_ws:
-        worktree = _worktree_info(os.getcwd())
+        worktree = _worktree_info(_logical_cwd())
         if worktree and worktree[1] == _common_dir(os.path.join(ws, "platform")):
             project = os.path.join(worktree[0], "tools", "muon")
     if not os.path.isfile(os.path.join(project, "pyproject.toml")):
@@ -128,9 +140,11 @@ def delegate(ws, argv, run=subprocess.call, explicit_ws=False):
               f"upgrade with: {UPGRADE_HINT}", file=sys.stderr)
     extra = {IMPL_ENV: "1", WS_ENV: ws,
              LAUNCHER_ENV: f"{__version__} {os.path.dirname(os.path.abspath(__file__))}"}
-    if explicit_ws:
-        extra[EXPLICIT_ENV] = "1"
     env = dict(os.environ, **extra)
+    if explicit_ws:
+        env[EXPLICIT_ENV] = "1"
+    else:
+        env.pop(EXPLICIT_ENV, None)
     sys.stdout.flush()                                     # keep our own lines before the implementation's
     return run(impl_command(project, argv), env=env)
 
@@ -172,9 +186,10 @@ def main(argv=None, run=subprocess.call):
     explicit, argv = _split_workspace_option(argv)
     if argv[:2] == ["ws", "init"]:
         return bootstrap_init(argv[2:], run=run)
-    explicit_flag = bool(explicit or os.environ.get(WS_ENV))
-    ws = explicit or (os.path.abspath(os.environ[WS_ENV]) if os.environ.get(WS_ENV) else None) \
-        or find_topdir(os.getcwd())
+    inherited_impl_ws = os.environ.get(IMPL_ENV) == "1" and os.environ.get(EXPLICIT_ENV) != "1"
+    env_ws = os.path.abspath(os.environ[WS_ENV]) if os.environ.get(WS_ENV) else None
+    explicit_flag = bool(explicit or (env_ws and not inherited_impl_ws))
+    ws = explicit or (env_ws if not inherited_impl_ws else None) or find_topdir(_logical_cwd()) or env_ws
     if argv[:1] in (["--version"], ["which"]):
         print(f"launcher        muon {__version__:8} {os.path.dirname(os.path.abspath(__file__))}")
         if not ws:

@@ -738,3 +738,468 @@ def test_wt_bench_leases_validation_sublocks_and_conflicts(multi_remotes, monkey
     assert cli.main(["wt", "rm", "vm-app"]) == 0
 
 
+def test_wt_parallel_swarm_create_flock_ports_and_leases(multi_remotes, monkeypatch):
+    import sys
+    from muon_cli import worktrees
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    src_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MUON_")}
+    env["PYTHONPATH"] = src_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-m", "muon_cli", "wt", "create", f"swarm-w{i}", "gateway", "--hw", f"custom:rig{i}"],
+            cwd=str(top),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for i in range(1, 5)
+    ]
+    outputs = [(p.communicate(), p.returncode) for p in procs]
+    for (out, err), rc in outputs:
+        assert rc == 0, f"concurrent wt create failed: stdout={out!r} stderr={err!r}"
+
+    ports = set()
+    for i in range(1, 5):
+        ldata = worktrees.load_lane(str(top / ".worktrees" / f"swarm-w{i}"))
+        ports.add(int(ldata["http_port"]))
+        assert ldata["hw_leases"] == [f"custom:rig{i}"]
+    assert len(ports) == 4
+
+    leases = worktrees.load_leases(str(top))
+    assert set(leases.keys()) == {"custom:rig1", "custom:rig2", "custom:rig3", "custom:rig4"}
+    for info in leases.values():
+        assert "user" in info and "host" in info and "pid" not in info
+
+    monkeypatch.chdir(top)
+    for i in range(1, 5):
+        assert cli.main(["wt", "rm", f"swarm-w{i}"]) == 0
+
+
+def test_workspace_no_cross_checkout_hijacking_between_trunk_lanes_and_broken_lanes(multi_remotes, monkeypatch):
+    from muon_cli.workspace import WorkspaceError
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    monkeypatch.chdir(top)
+    assert cli.main(["wt", "create", "lane-a", "gateway", "--branch", "feat/lane-a"]) == 0
+    assert cli.main(["wt", "create", "lane-broken", "core", "--branch", "feat/broken"]) == 0
+    lane_a = top / ".worktrees" / "lane-a"
+    lane_broken = top / ".worktrees" / "lane-broken"
+
+    # P0-2a: CWD inside <trunk>/gateway targeting `-C .worktrees/lane-a` must NOT hijack lane-a/gateway to trunk!
+    monkeypatch.chdir(top / "gateway")
+    monkeypatch.setenv("MUON_WORKSPACE", str(lane_a))
+    monkeypatch.setenv("MUON_EXPLICIT_WS", "1")
+    ws_lane = Workspace()
+    assert os.path.realpath(ws_lane.get("gateway").abspath) == os.path.realpath(lane_a / "gateway")
+    assert cli.main(["branch", "feat/lane-a-v2", "gateway"]) == 0
+    trunk_gw_branch = subprocess.check_output(
+        ["git", "-C", str(top / "gateway"), "branch", "--show-current"], text=True
+    ).strip()
+    lane_gw_branch = subprocess.check_output(
+        ["git", "-C", str(lane_a / "gateway"), "branch", "--show-current"], text=True
+    ).strip()
+    assert trunk_gw_branch == "main" and lane_gw_branch == "feat/lane-a-v2"
+
+    # P0-2b: Broken lane missing lane.yml refuses implicit trunk fallback, and `-C <trunk>` never hijacks trunk!
+    (lane_broken / ".muon" / "lane.yml").unlink()
+    monkeypatch.delenv("MUON_WORKSPACE", raising=False)
+    monkeypatch.delenv("MUON_EXPLICIT_WS", raising=False)
+    monkeypatch.chdir(lane_broken / "core")
+    with pytest.raises(WorkspaceError, match="broken lane directory"):
+        Workspace()
+
+    monkeypatch.setenv("MUON_WORKSPACE", str(top))
+    monkeypatch.setenv("MUON_EXPLICIT_WS", "1")
+    ws_trunk = Workspace()
+    assert os.path.realpath(ws_trunk.get("core").abspath) == os.path.realpath(top / "core")
+    monkeypatch.delenv("MUON_WORKSPACE", raising=False)
+    monkeypatch.delenv("MUON_EXPLICIT_WS", raising=False)
+
+    monkeypatch.chdir(top)
+    assert cli.main(["wt", "rm", "lane-broken"]) == 2
+    assert cli.main(["wt", "rm", "--force", "lane-broken"]) == 0
+    assert cli.main(["wt", "rm", "lane-a"]) == 0
+
+
+def test_wt_rm_fails_closed_on_broken_git_missing_lane_yml_active_socket_and_unaccounted_dir(
+    multi_remotes, monkeypatch, capsys
+):
+    import socket as sock_mod
+    from muon_cli import worktrees
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    monkeypatch.chdir(top)
+    assert cli.main(["wt", "create", "safe-rm", "gateway"]) == 0
+    lane = top / ".worktrees" / "safe-rm"
+    ipc_dir = worktrees.load_lane(str(lane))["ipc_dir"]
+    assert os.path.isdir(ipc_dir)
+
+    # 1. Broken gitdir pointer + uncommitted source edit -> fail closed without --force!
+    precious = lane / "gateway" / "precious.cc"
+    precious.write_text("int keep_me = 42;\n")
+    gitfile = lane / "gateway" / ".git"
+    orig_gitfile = gitfile.read_text()
+    gitfile.write_text("gitdir: /nonexistent/moved/workspace/.git/worktrees/gateway\n")
+    assert cli.main(["wt", "rm", "safe-rm"]) == 2
+    assert "git inspection failed" in capsys.readouterr().err
+    assert precious.read_text() == "int keep_me = 42;\n"
+    gitfile.write_text(orig_gitfile)
+    precious.unlink()
+
+    # 2. Missing lane.yml -> fail closed without --force!
+    lane_yml = lane / ".muon" / "lane.yml"
+    saved_yml = lane_yml.read_text()
+    precious.write_text("int still_here = 7;\n")
+    lane_yml.unlink()
+    assert cli.main(["wt", "rm", "safe-rm"]) == 2
+    assert "broken lane" in capsys.readouterr().err
+    assert precious.read_text() == "int still_here = 7;\n"
+    lane_yml.write_text(saved_yml)
+    precious.unlink()
+
+    # 3. Unaccounted worktree directory on disk -> fail closed without --force!
+    rogue = lane / "rogue_repo" / ".git"
+    rogue.mkdir(parents=True)
+    assert cli.main(["wt", "rm", "safe-rm"]) == 2
+    assert "not recorded" in capsys.readouterr().err
+    import shutil
+    shutil.rmtree(lane / "rogue_repo")
+
+    # 4. Active listening UNIX domain socket in ipc_dir -> fail closed without --force!
+    sock_path = os.path.join(ipc_dir, "daq_rpc.sock")
+    srv = sock_mod.socket(sock_mod.AF_UNIX, sock_mod.SOCK_STREAM)
+    try:
+        srv.bind(sock_path)
+        srv.listen(1)
+        assert cli.main(["wt", "rm", "safe-rm"]) == 2
+        assert "active daemon socket" in capsys.readouterr().err
+    finally:
+        srv.close()
+
+    # Stale (closed) socket file is NOT a blocker, and wt rm cleans up ipc_dir!
+    assert os.path.exists(sock_path)
+    assert cli.main(["wt", "rm", "safe-rm"]) == 0
+    assert not lane.exists()
+    assert not os.path.exists(ipc_dir)
+
+
+def test_wt_base_strict_repo_base_overrides_sha_and_symbolic_head_rejection(multi_remotes, monkeypatch, capsys):
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    monkeypatch.chdir(top)
+    # Symbolic HEAD / @ refs are rejected so wt rm unmerged-commit protection can never be disabled
+    for sym in ("HEAD", "@", "HEAD~1", "origin/HEAD"):
+        assert cli.main(["wt", "create", "bad-sym", "core", "--base", sym]) == 2
+        assert "symbolic ref" in capsys.readouterr().err
+    assert cli.main(["wt", "create", "bad-rb", "core", "--repo-base", "core=HEAD"]) == 2
+    assert "symbolic ref" in capsys.readouterr().err
+
+    # Create a single-repo topic branch & commit in core, then return trunk core to main
+    git("checkout", "-qb", "feat/core-topic", cwd=top / "core")
+    (top / "core" / "topic.hh").write_text("// topic\n")
+    git("add", "topic.hh", cwd=top / "core")
+    git("commit", "-qm", "topic base", cwd=top / "core")
+    topic_sha = subprocess.check_output(["git", "-C", str(top / "core"), "rev-parse", "HEAD"], text=True).strip()
+    git("checkout", "-q", "main", cwd=top / "core")
+
+    # Strict --base fails when branch exists only in core (never silently falls back on typos)
+    assert cli.main(["wt", "create", "typo-fail", "core", "--base", "feat/core-topic"]) == 2
+    capsys.readouterr()
+
+    # --base main --repo-base core=<short_sha> succeeds and still protects unmerged commits on wt rm!
+    assert cli.main([
+        "wt", "create", "sha-lane", "core",
+        "--branch", "feat/from-sha",
+        "--base", "main",
+        "--repo-base", f"core={topic_sha[:10]}",
+    ]) == 0
+    lane_core = top / ".worktrees" / "sha-lane" / "core"
+    assert (lane_core / "topic.hh").exists()
+    (lane_core / "unmerged.cc").write_text("int x = 1;\n")
+    git("config", "user.email", "t@example.com", cwd=lane_core)
+    git("config", "user.name", "t", cwd=lane_core)
+    git("add", "unmerged.cc", cwd=lane_core)
+    git("commit", "-qm", "unmerged work", cwd=lane_core)
+    assert cli.main(["wt", "rm", "sha-lane"]) == 2
+    assert "unmerged commit" in capsys.readouterr().err
+    assert cli.main(["wt", "rm", "--force", "sha-lane"]) == 0
+
+
+def test_wt_bench_symlink_runtime_env_gateway_toml_and_partial_create_rollback(multi_remotes, monkeypatch):
+    import shutil
+    from muon_cli import station_validate, worktrees
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    (top / "testdata" / "golden").mkdir(parents=True, exist_ok=True)
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    # Set up synthetic .muon/bench (0700) + dummy test-only credentials.env (0600) + load_bench_env.sh
+    bench_dir = top / ".muon" / "bench"
+    bench_dir.mkdir(parents=True, exist_ok=True)
+    bench_dir.chmod(0o700)
+    (bench_dir / "bench.yml").write_text("schema_version: 1\nhosts: {}\n")
+    (bench_dir / "bench.yml").chmod(0o600)
+    cred = bench_dir / "credentials.env"
+    cred.write_text("DUMMY_BENCH_CANARY=from_trunk_bench\n")
+    cred.chmod(0o600)
+    real_bench_loader = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "..", "templates", "bench", "load_bench_env.sh")
+    )
+    (top / "platform" / "templates" / "bench").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(real_bench_loader, top / "platform" / "templates" / "bench" / "load_bench_env.sh")
+    git("add", "-A", cwd=top / "platform")
+    git("commit", "-qm", "add bench loader", cwd=top / "platform")
+
+    monkeypatch.chdir(top)
+    # P1-11: Force failure mid-`wt create` after first [rw] repo branch is created; verify 0-commit branch rolls back!
+    real_install = worktrees._install_ro_hook
+
+    def boom_on_ro(*args, **kwargs):
+        raise RuntimeError("injected ro hook failure")
+
+    monkeypatch.setattr(worktrees, "_install_ro_hook", boom_on_ro)
+    assert cli.main(["wt", "create", "rollback-lane", "gateway", "--branch", "feat/rollback-clean"]) == 2
+    assert not (top / ".worktrees" / "rollback-lane").exists()
+    assert subprocess.run(
+        ["git", "-C", str(top / "gateway"), "rev-parse", "--verify", "--quiet", "refs/heads/feat/rollback-clean"],
+        capture_output=True,
+    ).returncode != 0
+    monkeypatch.setattr(worktrees, "_install_ro_hook", real_install)
+
+    # Retry with exact same branch name now succeeds cleanly!
+    assert cli.main(["wt", "create", "rollback-lane", "gateway", "--branch", "feat/rollback-clean"]) == 0
+    lane = top / ".worktrees" / "rollback-lane"
+
+    # P1-1: .muon/bench symlink allows load_bench_env.sh inside lane without copying credentials.env
+    assert os.path.islink(lane / ".muon" / "bench")
+    loaded = subprocess.run(
+        ["bash", "-c", "source platform/templates/bench/load_bench_env.sh && printf '%s' \"$DUMMY_BENCH_CANARY\""],
+        cwd=str(lane),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert loaded.stdout == "from_trunk_bench"
+
+    # P1-2: unbuilt descriptor_file is omitted so muon_gatewayd auto-discovers compiled-in descriptors
+    gw_doc = station_validate.tomllib.loads((lane / ".muon" / "gateway.toml").read_text())
+    assert "descriptor_file" not in gw_doc["backbone"]
+    rep = station_validate.ValidationReport(config_dir=str(lane / ".muon"))
+    station_validate._validate_gateway(gw_doc, rep)
+    assert rep.ok(strict=True)
+
+    # P1-3: lane.env has complete runtime variables and zero phantom/colliding variables
+    ldata = worktrees.load_lane(str(lane))
+    ev = worktrees.env_vars_for_lane(str(lane), ldata)
+    for required in (
+        "MUON_GATEWAY_URL",
+        "MUON_REPLAY_SLAB",
+        "MUON_TELEM_TAP_HISTORY_RPC",
+        "MUON_WORKBENCH_REPLAY_RPC",
+        "MUON_WORKBENCH_REPLAY_STATE",
+        "MUON_DB_DIR",
+        "MUON_WORK_DIR",
+        "MUON_DAQ_OUTPUT_DIR",
+        "MUON_DATA_ROOT",
+    ):
+        assert required in ev
+    for forbidden in ("MUON_INSTRUMENT_RPC", "MUON_TELEM_HISTORY_RPC", "MUON_HISTORY_RPC"):
+        assert forbidden not in ev
+    assert 'mkdir -p -m 700 "$MUON_IPC_DIR"' in (lane / ".muon" / "lane.env").read_text()
+
+    assert cli.main(["wt", "rm", "rollback-lane"]) == 0
+    assert cred.read_text() == "DUMMY_BENCH_CANARY=from_trunk_bench\n"
+
+
+def test_verify_scrubs_lane_env_exports_data_root_and_checks_post_verify_ro_integrity(multi_remotes, monkeypatch, capsys):
+    tmp_path, platform = multi_remotes
+    shared = tmp_path / "shared_golden_bytes"
+    shared.mkdir()
+    top = tmp_path / "ws"
+    assert cli.main(["ws", "init", str(top), "--platform-url", platform, "--data-root", str(shared)]) == 0
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    monkeypatch.chdir(top)
+    assert cli.main(["wt", "create", "ver-lane", "gateway"]) == 0
+    lane = top / ".worktrees" / "ver-lane"
+
+    # P1-5 + P1-6: ambient MUON_STATION_RPC / MUON_PIPE_RPC / MUON_GATEWAY_PORT are scrubbed while MUON_DATA_ROOT is set
+    (lane / "gateway" / ".muon" / "repo.yml").write_text(
+        "maturity: active\n"
+        f'verify: \'test -z "${{MUON_STATION_RPC:-}}" && test -z "${{MUON_PIPE_RPC:-}}" '
+        f'&& test -z "${{MUON_GATEWAY_PORT:-}}" && test "$MUON_DATA_ROOT" = "{shared}"\'\n'
+    )
+    monkeypatch.setenv("MUON_STATION_RPC", "ipc:///tmp/poison_station.sock")
+    monkeypatch.setenv("MUON_PIPE_RPC", "ipc:///tmp/poison_pipe.sock")
+    monkeypatch.setenv("MUON_GATEWAY_PORT", "18999")
+    monkeypatch.chdir(lane)
+    assert cli.main(["verify"]) == 0
+
+    # P1-5 post-verify [ro] integrity check: catch a build/test script mutating a [ro] sibling during verify!
+    (lane / "gateway" / ".muon" / "repo.yml").write_text(
+        'maturity: active\nverify: "echo oops >> ../core/AGENTS.md"\n'
+    )
+    capsys.readouterr()
+    assert cli.main(["verify"]) == 1
+    assert "modified during verification" in capsys.readouterr().out
+
+
+def test_lane_agents_scope_doctor_isolation_branch_sync_ro_and_rw_testdata(multi_remotes, monkeypatch, capsys):
+    from muon_cli import ops
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    golden = top / "testdata" / "golden"
+    golden.mkdir(parents=True, exist_ok=True)
+    (golden / "run001.dat").write_text("golden-bytes")
+    for r in ("platform", "core", "gateway", "testdata"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        if r == "platform":
+            (top / "platform" / ".claude").mkdir(exist_ok=True)
+            if not (top / "platform" / ".claude" / "skills").exists():
+                os.symlink("../.agents/skills", str(top / "platform" / ".claude" / "skills"))
+        if r == "testdata":
+            (top / "testdata" / ".gitignore").write_text("/golden/\n")
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "clean init"])
+
+    monkeypatch.chdir(top)
+    assert cli.main(["wt", "create", "lane-plat", "platform", "--branch", "feat/plat-doc"]) == 0
+    assert cli.main(["wt", "create", "lane-sib", "gateway", "--branch", "feat/sib"]) == 0
+    lane_plat = top / ".worktrees" / "lane-plat"
+    lane_sib = top / ".worktrees" / "lane-sib"
+
+    # P1-7 & P1-8: <lane>/AGENTS.md includes Active lane scope, and `muon agents sync` works inside [rw] platform lane
+    agents_md = (lane_plat / "AGENTS.md").read_text()
+    assert "## Active lane scope" in agents_md
+    assert "`lane-plat`" in agents_md and "`feat/plat-doc`" in agents_md
+    monkeypatch.chdir(lane_plat)
+    (lane_plat / "platform" / "AGENTS.md").write_text("# platform rules\n\nUpdated in lane.\n")
+    assert cli.main(["agents", "sync"]) == 0
+    assert cli.main(["agents", "sync", "--check"]) == 0
+    git("checkout", "--", "AGENTS.md", cwd=lane_plat / "platform")
+    assert cli.main(["agents", "sync"]) == 0
+
+    # P1-10: `muon branch` inside lane forbids `main` and updates lane.yml + <lane>/AGENTS.md
+    assert cli.main(["branch", "main", "platform"]) == 2
+    assert cli.main(["branch", "feat/plat-v2", "platform"]) == 0
+    assert yaml.safe_load((lane_plat / ".muon" / "lane.yml").read_text())["branch"] == "feat/plat-v2"
+    assert "`feat/plat-v2`" in (lane_plat / "AGENTS.md").read_text()
+    assert cli.main(["agents", "sync", "--check"]) == 0
+
+    # P2-2: atomic `ops.branch()` in trunk does NOT switch `core` when `platform` is held on `feat/plat-v2` by lane-plat
+    monkeypatch.chdir(top)
+    assert cli.main(["branch", "feat/plat-v2", "core", "platform"]) == 2
+    assert subprocess.check_output(["git", "-C", str(top / "core"), "branch", "--show-current"], text=True).strip() == "main"
+
+    # P2-1: dirty [ro] in lane-sib must NOT fail doctor inside clean lane-plat, and only advises ([--]) in trunk
+    (lane_sib / "core" / "AGENTS.md").write_text("# dirty in sibling\n")
+    monkeypatch.setattr(ops, "__file__", str(lane_plat / "platform" / "tools" / "muon" / "src" / "muon_cli" / "ops.py"))
+    monkeypatch.chdir(lane_plat)
+    lane_logs = []
+    assert ops.doctor(Workspace(), log=lane_logs.append)
+    assert not any("lane-sib" in line for line in lane_logs)
+
+    monkeypatch.setattr(ops, "__file__", str(top / "platform" / "tools" / "muon" / "src" / "muon_cli" / "ops.py"))
+    monkeypatch.chdir(top)
+    trunk_logs = []
+    assert ops.doctor(Workspace(), log=trunk_logs.append)
+    assert any("[--] lanes:" in line and "lane-sib" in line for line in trunk_logs)
+    git("checkout", "--", "AGENTS.md", cwd=lane_sib / "core")
+
+    # P2-3: symlinked workspace path (`sym_ws -> top`, while `ops.__file__` is under physical `top`) passes doctor!
+    sym_ws = tmp_path / "symlink_to_ws"
+    os.symlink(str(top), str(sym_ws))
+    sym_logs = []
+    assert ops.doctor(Workspace(start=str(sym_ws), topdir=str(sym_ws)), log=sym_logs.append)
+    assert any("[ok] implementation is this workspace's" in line for line in sym_logs)
+
+    # P2-4: logical PWD inside symlinked <lane>/testdata stays in lane and blocks `wt rm` from inside it
+    monkeypatch.chdir(lane_sib / "testdata")
+    monkeypatch.setenv("PWD", str(lane_sib / "testdata"))
+    assert os.path.realpath(Workspace().topdir) == os.path.realpath(lane_sib)
+    assert cli.main(["wt", "rm", "lane-sib"]) == 2
+    monkeypatch.delenv("PWD", raising=False)
+
+    # P2-6: drifted [ro] HEAD hint recommends `checkout --detach` or `sync-ro` (not `add-repo`)
+    git("commit", "--no-verify", "--allow-empty", "-qm", "drift", cwd=lane_sib / "core")
+    capsys.readouterr()
+    monkeypatch.chdir(lane_sib)
+    assert cli.main(["verify"]) == 1
+    drift_out = capsys.readouterr().out
+    assert "checkout --detach" in drift_out and "sync-ro" in drift_out
+
+    # P1-9: adding a new repo `ui` on trunk and running `wt sync-ro` materializes `ui` [ro] & updates gateway.toml
+    monkeypatch.chdir(top)
+    ui_remote = make_remote(tmp_path, "ui", {
+        "AGENTS.md": "# ui\n", "CLAUDE.md": "@AGENTS.md\n", "GEMINI.md": "@AGENTS.md\n",
+        ".muon/repo.yml": "maturity: incubating\nverify: true\n",
+    })
+    manifest = top / "platform" / "repos" / "workspace.repos"
+    mdata = yaml.safe_load(manifest.read_text())
+    mdata["repositories"]["ui"] = {"type": "git", "url": ui_remote, "version": "main", "muon": {"maturity": "incubating"}}
+    manifest.write_text(yaml.safe_dump(mdata))
+    git("add", "repos/workspace.repos", cwd=top / "platform")
+    git("commit", "-qm", "add ui repo", cwd=top / "platform")
+    assert cli.main(["ws", "sync"]) == 0
+    git("config", "user.email", "t@example.com", cwd=top / "ui")
+    git("config", "user.name", "t", cwd=top / "ui")
+    assert cli.main(["agents", "sync"]) == 0
+    git("add", "-A", cwd=top / "ui")
+    subprocess.run(["git", "-C", str(top / "ui"), "commit", "-qm", "ui gitignore"])
+
+    assert cli.main(["wt", "sync-ro", "lane-sib"]) == 0
+    assert (lane_sib / "ui" / "AGENTS.md").is_file()
+    assert "ui/build/dev/web_dist" in (lane_sib / ".muon" / "gateway.toml").read_text()
+
+    # P2-5 & P2-7: promoting `testdata` to [rw] auto-symlinks `testdata/golden` cleanly without dirtying git status
+    assert cli.main(["wt", "add-repo", "lane-sib", "testdata"]) == 0
+    assert not os.path.islink(lane_sib / "testdata")
+    assert os.path.islink(lane_sib / "testdata" / "golden")
+    assert (lane_sib / "testdata" / "golden" / "run001.dat").read_text() == "golden-bytes"
+    assert subprocess.check_output(
+        ["git", "-C", str(lane_sib / "testdata"), "status", "--porcelain"], text=True
+    ).strip() == ""
+
+    assert cli.main(["wt", "rm", "lane-sib"]) == 0
+    assert (golden / "run001.dat").read_text() == "golden-bytes"
+    assert cli.main(["wt", "rm", "lane-plat"]) == 0
+
+
+

@@ -87,6 +87,18 @@ def is_linked_checkout(path, common):
             and os.path.realpath(os.path.join(path, target[len("gitdir: "):])) != common)
 
 
+def _logical_cwd():
+    cwd = os.getcwd()
+    pwd = os.environ.get("PWD")
+    if pwd and os.path.isabs(pwd):
+        try:
+            if os.path.samefile(pwd, cwd):
+                return os.path.normpath(pwd)
+        except OSError:
+            pass
+    return cwd
+
+
 def _find_above(start):
     d = os.path.abspath(start)
     while True:
@@ -109,8 +121,26 @@ def _find_lane_above(start):
         d = parent
 
 
+def _lane_slot_above(start):
+    """If `start` is inside `<trunk>/.worktrees/<name>[/...]`, return `<trunk>/.worktrees/<name>`
+    even when `.muon/lane.yml` is missing or corrupt."""
+    for candidate in dict.fromkeys((os.path.abspath(start), os.path.realpath(start))):
+        d = candidate
+        while True:
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            if os.path.basename(parent) == ".worktrees":
+                grand = os.path.dirname(parent)
+                if (os.path.isfile(os.path.join(grand, REPOS_FILES[0]))
+                        or os.path.isfile(os.path.join(grand, CONFIG_FILE))):
+                    return d
+            d = parent
+    return None
+
+
 def find_topdir(start=None):
-    start = os.path.abspath(start or os.getcwd())
+    start = os.path.abspath(start or _logical_cwd())
     env = os.environ.get("MUON_WORKSPACE")
     if env:
         env_top = os.path.abspath(env)
@@ -148,7 +178,8 @@ def load_repos_file(path):
 
 class Workspace:
     def __init__(self, start=None, topdir=None):
-        self.start = os.path.abspath(start or topdir or os.getcwd())
+        explicit_ws = (topdir is not None) or (os.environ.get("MUON_EXPLICIT_WS") == "1")
+        self.start = os.path.abspath(start or topdir or _logical_cwd())
         self.topdir = topdir or find_topdir(self.start)
         if not self.topdir:
             raise WorkspaceError("not inside a muon workspace (no platform/repos/workspace.repos above "
@@ -163,10 +194,20 @@ class Workspace:
         self.trunk_topdir = (
             os.path.abspath(self.lane["trunk"]) if (self.lane and self.lane.get("trunk")) else self.topdir
         )
-        start_lane = _find_lane_above(self.start)
-        self._in_other_lane = bool(start_lane and os.path.realpath(start_lane) != os.path.realpath(self.topdir))
-        self.checkout = None if self._in_other_lane else checkout_root(self.start)
-        self.common_dir = git_common_dir(self.checkout) if self.checkout else None
+        start_slot = _lane_slot_above(self.start)
+        if start_slot and not self.is_lane and not explicit_ws:
+            raise WorkspaceError(
+                f"broken lane directory '{start_slot}' is missing {LANE_FILE}; "
+                f"cd to {self.trunk_topdir} or pass `muon -C {self.trunk_topdir}`"
+            )
+        self.checkout = None
+        self.common_dir = None
+        if not self.is_lane and not explicit_ws and start_slot is None:
+            cand_checkout = checkout_root(self.start)
+            cand_common = git_common_dir(cand_checkout) if cand_checkout else None
+            if is_linked_checkout(cand_checkout, cand_common):
+                self.checkout = cand_checkout
+                self.common_dir = cand_common
         self.platform_dir = os.path.join(self.topdir, HUB)
         if self.common_dir and self.common_dir == git_common_dir(self.platform_dir):
             self.platform_dir = self.checkout

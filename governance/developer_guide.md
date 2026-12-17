@@ -71,9 +71,10 @@ vs. full system bench) recorded in `.muon/bench/bench.yml`. See [`ok3568_cross_c
 
 ```text
 muon_wkspc/            plain directory, no tool state
-  .muon/               per-workspace local config (workspace.yml, bench/; never committed)
+  .muon/               per-workspace local config (workspace.yml, bench/, wt.lock; never committed)
+  .worktrees/<lane>/   opt-in multi-session & /swarm lane worktrees (muon wt; work/lanes.md)
   AGENTS.md CLAUDE.md GEMINI.md   generated (muon agents sync)
-  platform/  contracts/  backbone/  gateway/  core/  daq/  instrument/  testdata/  study/
+  platform/  contracts/  backbone/  gateway/  core/  daq/  instrument/  ui/  testdata/  study/
   legacy/<dir>/        read-only legacy references (locked)
   archive/<dir>/       host-local old trees (not managed)
   local.repos          optional per-host overrides (never committed)
@@ -90,8 +91,9 @@ Discussion needs no writes. For changes, inspect workspace status, work within t
 verify affected repositories and commit scoped changes. Hand off to the relevant task or integrator;
 only iteration work updates that iteration's pending actions. Pushing needs the owner's confirmation.
 
-Commands: `muon status`, `muon verify [repo…]`, `muon station validate <config-dir> [--strict] [--json]`,
-`muon branch <name> <repo…>`, `muon ws sync [--update]`, `muon freeze`, `muon doctor`, `muon testdata …`.
+Commands: `muon status`, `muon verify [--all] [repo…]`, `muon wt <create|add-repo|sync-ro|list|env|lease|release|rm> …`,
+`muon station validate <config-dir> [--strict] [--json]`, `muon branch <name> <repo…>`, `muon ws sync [--update]`,
+`muon freeze`, `muon doctor`, `muon testdata …`.
 
 **Verification belongs to each repository.** Its `.muon/repo.yml` supplies a plain shell command;
 the repository chooses the checks appropriate to its domain and current stage, and improves them as
@@ -104,15 +106,13 @@ workspace-wide `muon verify` with no arguments). Report the gap; do not add a pl
 task handoffs describe the current coverage and unperformed checks. A lightweight check can be valid
 at an early stage; no fixed workspace-wide test suite or permanent verification implementation is required.
 
-**Component worktrees.** From a registered repository's linked Git worktree, `muon` selects that
-checkout and reads its own `.muon/repo.yml`; the other repositories stay at their workspace locations.
-Use explicit repository names for verification and status. Workspace-wide mutations (`ws sync`,
-`agents sync`) and branch changes in other repositories are refused from a component worktree:
-use a complete isolated workspace for those operations and for concurrent changes spanning repositories.
-Launcher 0.2.0 discovers worktrees outside the workspace and uses a platform worktree's own
-implementation. Until that launcher is released and installed, component worktrees can select their
-source workspace with `muon -C <workspace> …`; for a platform worktree, run its launcher directly:
-`uv run --project <platform-worktree>/tools/muon-workspace python -m muon_workspace …`.
+**Multi-session lanes (`muon wt`) and component worktrees.** For concurrent development tracks,
+24 h bench soaks, or parallel `/swarm` workers touching the same repository, create an opt-in
+workspace lane under `<trunk>/.worktrees/<lane>/` with `muon wt create` (launcher `>= 0.2.1`
+auto-discovers lanes, `[rw]`/`[ro]` worktrees, and symlinked subdirectories; see
+[`../work/lanes.md`](../work/lanes.md)). For a standalone single-repository linked Git worktree
+outside `.worktrees/`, `muon` selects that checkout for its repository while refusing workspace-wide
+mutations (`ws sync`, `agents sync`) and branch switches in other repositories.
 
 `muon ws sync --update` only fast-forwards repositories that are clean and on their pinned branch.
 It never rewrites your work.

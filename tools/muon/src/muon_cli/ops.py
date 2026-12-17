@@ -16,7 +16,9 @@ from datetime import date
 import yaml
 
 from . import __version__, agents, legacy, worktrees
-from .workspace import REPOS_FILES
+from .workspace import CONFIG_FILE, REPOS_FILES
+
+VERIFY_ENV_ALLOWLIST = frozenset({"MUON_DATA_ROOT", "MUON_CODEGEN_PREGENERATED_DIR"})
 
 RULES_LIMITS = {"root": 3500, "repo": 2500}     # bytes; engineering process §7
 DECISIONS_LIMIT = 30                            # active entries in governance/decision_log.md; engineering process §7
@@ -148,8 +150,20 @@ def format_workspace_status(ws, repo_keys=()):
 
 
 # ---------------------------------------------------------------- verify
-def verify(repos, log=print):
+def _build_verify_env(ws=None):
+    """Scrub ambient launcher/lane runtime `MUON_*` variables so daemon envvars from `.muon/lane.env`
+    never leak into CTest, while exporting configured/present `MUON_DATA_ROOT`."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MUON_") or k in VERIFY_ENV_ALLOWLIST}
+    if ws is not None:
+        root, source = ws.data_root
+        if root and (source in ("MUON_DATA_ROOT", CONFIG_FILE) or os.path.isdir(root)):
+            env["MUON_DATA_ROOT"] = root
+    return env
+
+
+def verify(repos, log=print, ws=None):
     results = []
+    verify_env = _build_verify_env(ws)
     for r in repos:
         if not r.cloned:
             results.append((r.path, "MISSING"))
@@ -166,7 +180,7 @@ def verify(repos, log=print):
         log(f"=== checkout {r.abspath} ({branch} @ {head}{dirty})")
         log(f"=== verify {r.path}: {cmd}")
         sys.stdout.flush()
-        rc = subprocess.run(cmd, shell=True, cwd=r.abspath).returncode
+        rc = subprocess.run(cmd, shell=True, cwd=r.abspath, env=verify_env).returncode
         results.append((r.path, "PASS" if rc == 0 else f"FAIL({rc})"))
     log("=== summary")
     for path, status in results:
@@ -175,7 +189,8 @@ def verify(repos, log=print):
 
 
 def verify_workspace(ws, repo_keys=(), verify_all=False, log=print):
-    if getattr(ws, "is_lane", False):
+    is_lane = getattr(ws, "is_lane", False)
+    if is_lane:
         ro_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
         if ro_issues:
             log("=== [!!] lane [ro] worktree integrity violation (verification aborted):")
@@ -190,15 +205,31 @@ def verify_workspace(ws, repo_keys=(), verify_all=False, log=print):
                     "([ro] integrity OK; pass `--all` or `<repo>` to run verification)"
                 )
                 return True
-            return verify(targets, log=log)
+            ok = verify(targets, log=log, ws=ws)
+            post_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
+            if post_issues:
+                log("=== [!!] lane [ro] worktree modified during verification:")
+                for issue in post_issues:
+                    log(f"  {issue}")
+                return False
+            return ok
     repos = ws.select(repo_keys)
     if not repo_keys:
         repos = [r for r in repos if not r.meta.get("verify_ignore")]
-    return verify(repos, log=log)
+    ok = verify(repos, log=log, ws=ws)
+    if is_lane:
+        post_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
+        if post_issues:
+            log("=== [!!] lane [ro] worktree modified during verification:")
+            for issue in post_issues:
+                log(f"  {issue}")
+            return False
+    return ok
 
 
 # ---------------------------------------------------------------- branch
 def branch(repos, name, log=print):
+    worktrees.validate_branch_available(repos, name)
     for r in repos:
         if r.is_legacy:
             log(f"{r.path}: legacy, skipped")
@@ -282,7 +313,8 @@ def doctor(ws, log=print):
     log(f"workspace: {ws.topdir}")
     impl = os.path.dirname(os.path.abspath(__file__))
     own = os.path.join(ws.platform_dir, "tools", "muon")
-    check(os.path.commonpath([impl, own]) == own, f"implementation is this workspace's ({impl})",
+    real_impl, real_own = os.path.realpath(impl), os.path.realpath(own)
+    check(os.path.commonpath([real_impl, real_own]) == real_own, f"implementation is this workspace's ({impl})",
           "run muon through the launcher (muon-workspace), not an installed copy")
     lv, _ = launcher_info()
     need = min_launcher(ws)
@@ -315,21 +347,23 @@ def doctor(ws, log=print):
         except ValueError:
             allow = []
         agy_root = getattr(ws, "trunk_topdir", ws.topdir)
-        rule = f"read_file({agy_root})"
-        advise(rule in allow, "Antigravity (agy) may read this workspace",
+        cand_roots = list(dict.fromkeys([os.path.abspath(agy_root), os.path.realpath(agy_root)]))
+        rule = f"read_file({cand_roots[0]})"
+        advise(any(f"read_file({r})" in allow for r in cand_roots), "Antigravity (agy) may read this workspace",
                f'add "{rule}" to permissions.allow in {AGY_SETTINGS}')
     if getattr(ws, "is_lane", False):
         ro_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
         check(not ro_issues, f"lane '{ws.lane.get('name', '?')}' [ro] worktrees clean and at pinned SHAs",
               "; ".join(ro_issues))
-    lanes = worktrees.summarize_lanes(ws)
-    if lanes:
-        bad = [l for l in lanes if l.get("broken") or l.get("ro_issues")]
-        check(
-            not bad,
-            f"lanes: {len(lanes)} active ({', '.join(l['name'] for l in lanes)})",
-            "; ".join(f"{l['name']}: {', '.join(l.get('ro_issues') or [l['state']])}" for l in bad),
-        )
+    else:
+        lanes = worktrees.summarize_lanes(ws)
+        if lanes:
+            bad = [l for l in lanes if l.get("broken") or l.get("ro_issues")]
+            advise(
+                not bad,
+                f"lanes: {len(lanes)} active ({', '.join(l['name'] for l in lanes)})",
+                "; ".join(f"{l['name']}: {', '.join(l.get('ro_issues') or [l['state']])}" for l in bad),
+            )
     for path, limit in rules_files(ws):
         size = os.path.getsize(path)
         check(size <= limit, f"{os.path.relpath(path, ws.topdir)} {size} B (limit {limit})", "keep AGENTS.md lean (engineering process §7)")
