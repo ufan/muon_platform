@@ -1284,5 +1284,82 @@ def test_wt_adversarial_broken_lane_yml_unaccounted_files_detached_head_and_symb
     assert cli.main(["wt", "rm", "--force", "reuse-self"]) == 0
 
 
+def test_wt_branch_ref_format_and_dgram_ipc_socket_eprototype_fallback(multi_remotes, monkeypatch, capsys):
+    import errno
+    import socket as sock_mod
+    from muon_cli import worktrees
+    from muon_cli.workspace import WorkspaceError
+
+    tmp_path, platform = multi_remotes
+    top = init(tmp_path, platform)
+    for r in ("platform", "core", "gateway"):
+        git("config", "user.email", "t@example.com", cwd=top / r)
+        git("config", "user.name", "t", cwd=top / r)
+        git("add", "-A", cwd=top / r)
+        subprocess.run(["git", "-C", str(top / r), "commit", "-qm", "gitignore"])
+
+    # Create a checkout reflog entry inside top/core so `git check-ref-format --branch @{-1}` would otherwise expand!
+    git("checkout", "-qb", "temp-prev-branch", cwd=top / "core")
+    git("checkout", "-q", "main", cwd=top / "core")
+    monkeypatch.chdir(top / "core")
+
+    for bad_branch in ("", "-bad", "--help", "@", "HEAD", "@{-1}", "a..b", "a b"):
+        with pytest.raises(WorkspaceError, match="invalid git branch name"):
+            worktrees._validate_branch_ref_format(bad_branch)
+
+    for good_branch in ("feat/ok", "lane/ui-1", "fix_1.2.3"):
+        worktrees._validate_branch_ref_format(good_branch)
+
+    monkeypatch.chdir(top)
+    assert cli.main(["wt", "create", "dgram-lane", "gateway"]) == 0
+    lane = top / ".worktrees" / "dgram-lane"
+    ipc_dir = worktrees.load_lane(str(lane))["ipc_dir"]
+    dgram_path = os.path.join(ipc_dir, "telem_dgram.sock")
+
+    # 1. Live AF_UNIX SOCK_DGRAM listener raises EPROTOTYPE on SOCK_STREAM and succeeds on SOCK_DGRAM fallback
+    dgram_srv = sock_mod.socket(sock_mod.AF_UNIX, sock_mod.SOCK_DGRAM)
+    try:
+        dgram_srv.bind(dgram_path)
+        assert worktrees._active_ipc_sockets(ipc_dir) == ["telem_dgram.sock"]
+        assert cli.main(["wt", "rm", "dgram-lane"]) == 2
+        assert "active daemon socket" in capsys.readouterr().err
+    finally:
+        dgram_srv.close()
+
+    # 2. Stale (closed) SOCK_DGRAM file on disk returns ECONNREFUSED and does NOT block wt rm
+    assert os.path.exists(dgram_path)
+    assert worktrees._active_ipc_sockets(ipc_dir) == []
+
+    # 3. Simulated close race between SOCK_STREAM EPROTOTYPE and SOCK_DGRAM fallback returns False cleanly
+    real_socket = sock_mod.socket
+
+    def racing_socket(family, socktype, *args, **kwargs):
+        s = real_socket(family, socktype, *args, **kwargs)
+        if family == sock_mod.AF_UNIX and socktype == sock_mod.SOCK_STREAM:
+            class EPrototypeStub:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    s.close()
+
+                def settimeout(self, _t):
+                    pass
+
+                def connect(self, _p):
+                    raise OSError(errno.EPROTOTYPE, "Protocol wrong type for socket")
+            return EPrototypeStub()
+        return s
+
+    monkeypatch.setattr(sock_mod, "socket", racing_socket)
+    assert worktrees._is_unix_socket_active(dgram_path) is False
+    monkeypatch.setattr(sock_mod, "socket", real_socket)
+
+    assert cli.main(["wt", "rm", "dgram-lane"]) == 0
+    assert not lane.exists()
+    assert not os.path.exists(ipc_dir)
+
+
+
 
 

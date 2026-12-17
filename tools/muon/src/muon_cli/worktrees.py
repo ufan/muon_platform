@@ -11,6 +11,7 @@ A lane is an opt-in, self-contained workspace view under `<trunk>/.worktrees/<la
 
 import contextlib
 from datetime import datetime
+import errno
 import fcntl
 import getpass
 import hashlib
@@ -202,6 +203,29 @@ def _ensure_ipc_dir(ipc_dir):
         pass
 
 
+def _is_unix_socket_active(path):
+    """Return True if UNIX domain socket `path` has a live bound listener (SOCK_STREAM with SOCK_DGRAM fallback)."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(0.2)
+        try:
+            s.connect(path)
+            return True
+        except (ConnectionRefusedError, FileNotFoundError):
+            return False
+        except OSError as exc:
+            if exc.errno != errno.EPROTOTYPE:
+                return True
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as dgram:
+        dgram.settimeout(0.2)
+        try:
+            dgram.connect(path)
+            return True
+        except (ConnectionRefusedError, FileNotFoundError):
+            return False
+        except OSError:
+            return True
+
+
 def _active_ipc_sockets(ipc_dir):
     """Return relative names of UNIX domain sockets under `ipc_dir` that have a live listening process."""
     if not ipc_dir or not os.path.isdir(ipc_dir) or os.path.islink(ipc_dir):
@@ -218,15 +242,8 @@ def _active_ipc_sockets(ipc_dir):
             if not stat.S_ISSOCK(st.st_mode):
                 continue
             rel = os.path.relpath(p, ipc_dir)
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                s.settimeout(0.2)
-                try:
-                    s.connect(p)
-                    active.append(rel)
-                except (ConnectionRefusedError, FileNotFoundError):
-                    pass
-                except OSError:
-                    active.append(rel)
+            if _is_unix_socket_active(p):
+                active.append(rel)
     return active
 
 
@@ -796,17 +813,20 @@ def _checked_out_branches(repo_dir):
     return out
 
 
-def _validate_BranchRefFormat(branch):
-    if not branch or not _git_ok(".", "check-ref-format", "--branch", branch):
-        # `git check-ref-format --branch` works outside any git repo too when invoked via `git check-ref-format`
-        rc = subprocess.run(["git", "check-ref-format", "--branch", branch or ""],
-                            capture_output=True, text=True).returncode
-        if rc != 0:
-            raise WorkspaceError(f"invalid git branch name '{branch}'")
+def _validate_branch_ref_format(branch):
+    if not branch or branch.startswith("-") or _is_symbolic_head_ref(branch):
+        raise WorkspaceError(f"invalid git branch name '{branch}'")
+    res = subprocess.run(
+        ["git", "check-ref-format", "--branch", branch],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0 or res.stdout.strip() != branch:
+        raise WorkspaceError(f"invalid git branch name '{branch}'")
 
 
 def _validate_rw_branch(trunk_repo, branch, reuse_branch=False, allow_worktree=None):
-    _validate_BranchRefFormat(branch)
+    _validate_branch_ref_format(branch)
     if branch == "main":
         raise WorkspaceError("lane [rw] branch cannot be 'main' (trunk stays free to use 'main')")
     trunk_cur = _git(trunk_repo.abspath, "branch", "--show-current")
@@ -831,7 +851,7 @@ def _validate_rw_branch(trunk_repo, branch, reuse_branch=False, allow_worktree=N
 
 def validate_branch_available(repos, branch_name):
     """Pre-validate `branch_name` across all target `repos` before switching any checkout."""
-    _validate_BranchRefFormat(branch_name)
+    _validate_branch_ref_format(branch_name)
     for r in repos:
         if r.is_legacy or not r.cloned:
             continue
