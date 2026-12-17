@@ -18,16 +18,24 @@ _muon_bench_load() {
         return 1
     fi
 
-    local dir_perm file_perm
-    dir_perm="$(stat -c '%a' "${bench_dir}" 2>/dev/null || stat -f '%Lp' "${bench_dir}")"
-    file_perm="$(stat -c '%a' "${cred_file}" 2>/dev/null || stat -f '%Lp' "${cred_file}")"
+    local resolved_cred resolved_dir dir_perm target_dir_perm file_perm
+    resolved_cred="$(readlink -f "${cred_file}" 2>/dev/null || echo "${cred_file}")"
+    resolved_dir="$(dirname "${resolved_cred}")"
+
+    dir_perm="$(stat -L -c '%a' "${bench_dir}" 2>/dev/null || stat -L -f '%Lp' "${bench_dir}")"
+    target_dir_perm="$(stat -L -c '%a' "${resolved_dir}" 2>/dev/null || stat -L -f '%Lp' "${resolved_dir}")"
+    file_perm="$(stat -L -c '%a' "${cred_file}" 2>/dev/null || stat -L -f '%Lp' "${cred_file}")"
 
     if (( 8#${dir_perm} & 8#077 )); then
         echo "muon-bench: refusing to load — ${bench_dir} has mode ${dir_perm}; run: chmod 700 ${bench_dir}" >&2
         return 1
     fi
+    if (( 8#${target_dir_perm} & 8#077 )); then
+        echo "muon-bench: refusing to load — ${resolved_dir} has mode ${target_dir_perm}; run: chmod 700 ${resolved_dir}" >&2
+        return 1
+    fi
     if (( 8#${file_perm} & 8#077 )); then
-        echo "muon-bench: refusing to load — ${cred_file} has mode ${file_perm}; run: chmod 600 ${cred_file}" >&2
+        echo "muon-bench: refusing to load — ${resolved_cred} has mode ${file_perm}; run: chmod 600 ${resolved_cred}" >&2
         return 1
     fi
 

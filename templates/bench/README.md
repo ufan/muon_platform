@@ -37,6 +37,29 @@ chmod 600 .muon/bench/bench.yml .muon/bench/credentials.env
 # Edit .muon/bench/bench.yml and .muon/bench/credentials.env with local values
 ```
 
+## Sharing Across Multiple Workspaces (Single Source of Truth)
+
+To share the same bench inventory and credentials with sibling workspaces on the
+same host (e.g. `../hvb_wkspc`) without duplicating secret files, store the real
+files in a user-only directory outside all repositories and symlink them into
+each workspace:
+
+```sh
+mkdir -p ~/.config/xlab-bench && chmod 700 ~/.config/xlab-bench
+mv .muon/bench/bench.yml .muon/bench/credentials.env ~/.config/xlab-bench/
+chmod 600 ~/.config/xlab-bench/bench.yml ~/.config/xlab-bench/credentials.env
+
+ln -s ~/.config/xlab-bench/bench.yml .muon/bench/bench.yml
+ln -s ~/.config/xlab-bench/credentials.env .muon/bench/credentials.env
+```
+
+`load_bench_env.sh` and Python loaders dereference symlinks (`stat -L` /
+`Path.stat()`) and enforce `0700` on both `.muon/bench` and the resolved target
+directory, plus `0600` on the resolved `credentials.env`. If a sibling workspace
+is itself a Git repository, ensure its local bench symlink directory is listed
+in `.gitignore` (or load `~/.config/xlab-bench/credentials.env` directly via
+`$MUON_BENCH_ENV`).
+
 ## Loading Credentials in Scripts & Shells
 
 ```sh
