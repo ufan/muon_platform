@@ -136,7 +136,6 @@ UNITS=(
   muon-daqd.service
   muon-online-pipe.service
   muon-stationd.service
-  muon-instrumentd.service
   muon-telem-tap.service
   muon-gatewayd.service
 )

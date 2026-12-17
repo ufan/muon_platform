@@ -14,7 +14,6 @@ EXPECTED_UNITS = [
     "muon-daqd.service",
     "muon-online-pipe.service",
     "muon-stationd.service",
-    "muon-instrumentd.service",
     "muon-telem-tap.service",
     "muon-gatewayd.service",
 ]
@@ -76,15 +75,15 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert "User=muon" in station_txt
     assert f"--contracts-dir {prefix}/share/muon_core/contracts" in station_txt
     assert "--channel-map ${MUON_CHANNEL_MAP}" in station_txt
+    assert f"--db-dir {data_dir}" in station_txt
+    assert f"--conditions-db {data_dir}/conditions" in station_txt
+    assert f"--config {config_dir}/campaign.toml" in station_txt
+    assert f"--calib-bin {prefix}/bin/muon_calib" in station_txt
 
     mbusd_txt = (unit_dir / "muon-mbusd@.service").read_text(encoding="utf-8")
     assert "Type=simple" in mbusd_txt
     assert "--log-file" not in mbusd_txt
     assert "--log-level" not in mbusd_txt
-
-    inst_txt = (unit_dir / "muon-instrumentd.service").read_text(encoding="utf-8")
-    assert f"--contracts-dir {prefix}/share/muon_core/contracts" in inst_txt
-    assert "--channel-map ${MUON_CHANNEL_MAP}" in inst_txt
 
     gw_txt = (unit_dir / "muon-gatewayd.service").read_text(encoding="utf-8")
     assert f"--config {config_dir}/gateway.toml" in gw_txt
@@ -99,6 +98,7 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert f'config = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
     assert f'pipeline = "ipc://{runtime_dir}/pipe_rpc.sock"' in gw_toml
     assert f'daq = "ipc://{runtime_dir}/daq_rpc.sock"' in gw_toml
+    assert f'telemetry_history = "ipc://{runtime_dir}/telem_history_rpc.sock"' in gw_toml
     assert 'default_app = "operator"' in gw_toml
     assert 'enabled_apps = ["monitor", "operator", "workbench", "lab"]' in gw_toml
     assert f'"ipc://{runtime_dir}/pipe_state.sock"' in gw_toml

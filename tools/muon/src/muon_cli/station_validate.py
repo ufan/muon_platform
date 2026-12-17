@@ -172,7 +172,7 @@ def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
     if not isinstance(bb, dict):
         _add(report, "ERROR", "GATEWAY_BAD_BACKBONE", "[backbone] must be a table", "gateway.toml")
     else:
-        rpcs = bb.get("rpc_endpoints", {})
+        rpcs = bb.get("rpc_endpoints") or bb.get("rpc_routes") or gw.get("rpc_routes") or {}
         states = bb.get("state_endpoints", [])
         if not isinstance(rpcs, dict) or not rpcs:
             _add(report, "ERROR", "GATEWAY_EMPTY_RPC", "[backbone.rpc_endpoints] must be a non-empty table", "gateway.toml")
@@ -186,6 +186,16 @@ def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
             for idx, uri in enumerate(states):
                 if not isinstance(uri, str) or not uri.strip():
                     _add(report, "ERROR", "GATEWAY_BAD_STATE_URI", f"state_endpoints[{idx}] must be a non-empty URI", "gateway.toml")
+
+    sec = gw.get("security")
+    if sec is not None:
+        if not isinstance(sec, dict):
+            _add(report, "ERROR", "GATEWAY_BAD_SECURITY", "[security] must be a table", "gateway.toml")
+        else:
+            allowed_sec = {"product", "control_token", "allow_insecure_dev", "cookie_secure", "control_role"}
+            for sk in sec:
+                if sk not in allowed_sec:
+                    _add(report, "ERROR", "GATEWAY_UNKNOWN_SECURITY_KEY", f"unknown [security] key '{sk}'", "gateway.toml")
 
 
 def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[str]:
@@ -372,6 +382,12 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
         c_conv = camp.get("firmware_convention")
         if c_conv is not None and c_conv not in VALID_CONVENTIONS:
             _add(report, "ERROR", "CAMPAIGN_BAD_CONVENTION", f"firmware_convention='{c_conv}' invalid", camp_name)
+        hw_pol = camp.get("hardware_threshold_policy")
+        if hw_pol is not None and hw_pol not in {"frozen", "safety_guard_only", "monitor_only", "drift_trend", "adaptive_bounded", "rate_stabilized"}:
+            _add(report, "ERROR", "CAMPAIGN_BAD_HW_POLICY", f"hardware_threshold_policy='{hw_pol}' invalid", camp_name)
+        re_pol = camp.get("rethreshold_policy")
+        if re_pol is not None and re_pol not in {"frozen", "drift_deadband", "monitor_only"}:
+            _add(report, "ERROR", "CAMPAIGN_BAD_RETHRESH_POLICY", f"rethreshold_policy='{re_pol}' invalid", camp_name)
 
     if topo is not None:
         domains = topo.get("domains", {})

@@ -10,7 +10,7 @@ The 6 primary daemons use `Type=notify`, `WatchdogSec=15s`, `Restart=on-failure`
 - `muon-daqd.service`: FX3 USB readout + bounded raw MCAP ring (`--max-retained-segments`, `--max-retained-bytes`).
 - `muon-online-pipe.service`: oneTBB reconstruction + `Muon::Qc` + bounded segmented track output (`--tracks-max-segment-bytes`, `--tracks-max-segment-seconds`, `--tracks-max-retained-segments`).
 - `muon-stationd.service`: Consolidated station & slow-control coordinator (`--mode ${MUON_STATION_MODE}`, default `gen1`).
-- `muon-instrumentd.service`: Standalone campaign coordinator (alternative to `muon-stationd.service` for split-process deployments).
+- `muon-stationd.service`: Consolidated station host (`--role full` default, or `--role coordinator` for split-process deployments).
 - `muon-telem-tap.service`: Bounded SQLite WAL + JSONL telemetry spool (`--sqlite-spool <path> --max-sqlite-rows ... --spool-path <path> --max-spool-bytes ...`).
 - `muon-gatewayd.service`: Quarantined HTTP/REST/WS/SSE/OpenMetrics edge gateway (`ADR-019`) configured via `@CONFIG_DIR@/gateway.toml` (`CLI flag > gateway.toml > default`).
 - `muon.target`: Top-level umbrella target (`WantedBy=multi-user.target` in `--system` mode, `WantedBy=default.target` in `--user` mode).

@@ -1,7 +1,7 @@
 [Unit]
 Description=Muon Online Physics Pipeline Daemon (muon_online_pipe)
 PartOf=muon.target
-After=muon-daqd.service time-sync.target
+After=muon-daqd.service muon-stationd.service time-sync.target
 Wants=muon-daqd.service
 
 [Service]
@@ -17,7 +17,7 @@ RuntimeDirectoryMode=0755
 Environment=MUON_LOG_LEVEL=info
 Environment=MUON_PIPE_DETECTOR=shentie
 Environment=MUON_PIPE_SITE_CONFIG=@CONFIG_DIR@/site_config
-Environment=MUON_PIPE_QC_PROFILE=tunnel_quiet
+Environment=MUON_QC_PROFILE=field_target
 Environment=MUON_PIPE_WORKERS=2
 Environment=MUON_TRACKS_MAX_SEGMENT_BYTES=33554432
 Environment=MUON_TRACKS_MAX_SEGMENT_SECONDS=3600
@@ -28,7 +28,7 @@ ExecStart=@PREFIX@/bin/muon_online_pipe \
   --detector ${MUON_PIPE_DETECTOR} \
   --site-config ${MUON_PIPE_SITE_CONFIG} \
   --conditions-db @DATA_DIR@/conditions \
-  --qc-profile ${MUON_PIPE_QC_PROFILE} \
+  --qc-profile ${MUON_QC_PROFILE} \
   --workers ${MUON_PIPE_WORKERS} \
   --slab-endpoint ipc://@RUNTIME_DIR@/daq_slab.sock \
   --daq-state ipc://@RUNTIME_DIR@/daq_state.sock \
