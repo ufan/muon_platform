@@ -1303,7 +1303,7 @@ def test_wt_branch_ref_format_and_dgram_ipc_socket_eprototype_fallback(multi_rem
     git("checkout", "-q", "main", cwd=top / "core")
     monkeypatch.chdir(top / "core")
 
-    for bad_branch in ("", "-bad", "--help", "@", "HEAD", "@{-1}", "a..b", "a b"):
+    for bad_branch in ("", None, "-bad", "--help", "@", "HEAD", "@{-1}", "a..b", "a b", " feat/ok", "feat/ok "):
         with pytest.raises(WorkspaceError, match="invalid git branch name"):
             worktrees._validate_branch_ref_format(bad_branch)
 
@@ -1330,7 +1330,20 @@ def test_wt_branch_ref_format_and_dgram_ipc_socket_eprototype_fallback(multi_rem
     assert os.path.exists(dgram_path)
     assert worktrees._active_ipc_sockets(ipc_dir) == []
 
-    # 3. Simulated close race between SOCK_STREAM EPROTOTYPE and SOCK_DGRAM fallback returns False cleanly
+    # 3. Live vs stale AF_UNIX SOCK_SEQPACKET socket is also accurately classified
+    if hasattr(sock_mod, "SOCK_SEQPACKET"):
+        seq_path = os.path.join(ipc_dir, "telem_seqpacket.sock")
+        seq_srv = sock_mod.socket(sock_mod.AF_UNIX, sock_mod.SOCK_SEQPACKET)
+        try:
+            seq_srv.bind(seq_path)
+            seq_srv.listen(1)
+            assert worktrees._active_ipc_sockets(ipc_dir) == ["telem_seqpacket.sock"]
+        finally:
+            seq_srv.close()
+        assert os.path.exists(seq_path)
+        assert worktrees._active_ipc_sockets(ipc_dir) == []
+
+    # 4. Simulated close race between SOCK_STREAM EPROTOTYPE and SOCK_DGRAM fallback returns False cleanly
     real_socket = sock_mod.socket
 
     def racing_socket(family, socktype, *args, **kwargs):
@@ -1358,8 +1371,3 @@ def test_wt_branch_ref_format_and_dgram_ipc_socket_eprototype_fallback(multi_rem
     assert cli.main(["wt", "rm", "dgram-lane"]) == 0
     assert not lane.exists()
     assert not os.path.exists(ipc_dir)
-
-
-
-
-

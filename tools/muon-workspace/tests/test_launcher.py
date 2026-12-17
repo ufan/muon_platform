@@ -222,5 +222,3 @@ def test_launcher_preserves_lane_discovery_inside_symlinked_subdirs_via_pwd(tmp_
     _, env = run.calls[0]
     assert env["MUON_WORKSPACE"] == str(lane)
     assert "MUON_EXPLICIT_WS" not in env
-
-

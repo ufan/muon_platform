@@ -204,26 +204,21 @@ def _ensure_ipc_dir(ipc_dir):
 
 
 def _is_unix_socket_active(path):
-    """Return True if UNIX domain socket `path` has a live bound listener (SOCK_STREAM with SOCK_DGRAM fallback)."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(0.2)
-        try:
-            s.connect(path)
-            return True
-        except (ConnectionRefusedError, FileNotFoundError):
-            return False
-        except OSError as exc:
-            if exc.errno != errno.EPROTOTYPE:
+    """Return True if UNIX domain socket `path` has a live bound listener (SOCK_STREAM / SOCK_DGRAM / SOCK_SEQPACKET)."""
+    for stype in (socket.SOCK_STREAM, socket.SOCK_DGRAM, getattr(socket, "SOCK_SEQPACKET", None)):
+        if stype is None:
+            continue
+        with socket.socket(socket.AF_UNIX, stype) as s:
+            s.settimeout(0.2)
+            try:
+                s.connect(path)
                 return True
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as dgram:
-        dgram.settimeout(0.2)
-        try:
-            dgram.connect(path)
-            return True
-        except (ConnectionRefusedError, FileNotFoundError):
-            return False
-        except OSError:
-            return True
+            except (ConnectionRefusedError, FileNotFoundError):
+                return False
+            except OSError as exc:
+                if exc.errno != errno.EPROTOTYPE:
+                    return True
+    return True
 
 
 def _active_ipc_sockets(ipc_dir):
@@ -814,14 +809,14 @@ def _checked_out_branches(repo_dir):
 
 
 def _validate_branch_ref_format(branch):
-    if not branch or branch.startswith("-") or _is_symbolic_head_ref(branch):
+    if not isinstance(branch, str) or not branch or branch.startswith("-") or _is_symbolic_head_ref(branch):
         raise WorkspaceError(f"invalid git branch name '{branch}'")
     res = subprocess.run(
         ["git", "check-ref-format", "--branch", branch],
         capture_output=True,
         text=True,
     )
-    if res.returncode != 0 or res.stdout.strip() != branch:
+    if res.returncode != 0 or res.stdout.rstrip("\r\n") != branch:
         raise WorkspaceError(f"invalid git branch name '{branch}'")
 
 
