@@ -1371,3 +1371,44 @@ def test_wt_branch_ref_format_and_dgram_ipc_socket_eprototype_fallback(multi_rem
     assert cli.main(["wt", "rm", "dgram-lane"]) == 0
     assert not lane.exists()
     assert not os.path.exists(ipc_dir)
+
+
+def test_help_subcommand_and_testdata_help_passthrough(remotes, monkeypatch, capsys):
+    tmp_path, platform = remotes
+    top = init(tmp_path, platform)
+    monkeypatch.chdir(top)
+
+    assert cli.main(["help"]) == 0
+    out = capsys.readouterr().out
+    assert "usage: muon" in out and "help" in out and "testdata" in out
+
+    assert cli.main(["help", "wt", "create"]) == 0
+    out = capsys.readouterr().out
+    assert "usage: muon wt create" in out and "--reuse-branch" in out
+
+    assert cli.main(["help", "which"]) == 0
+    assert "usage: muon which" in capsys.readouterr().out
+
+    assert cli.main(["help", "nonexistent"]) == 2
+    assert "unknown help topic 'nonexistent'" in capsys.readouterr().err
+
+    # Add a mock testdata repo with tools/testdata.py to verify real --help passthrough
+    td_tool = top / "testdata" / "tools" / "testdata.py"
+    td_tool.parent.mkdir(parents=True)
+    log_file = tmp_path / "td_args.log"
+    td_tool.write_text(
+        "import pathlib, sys\n"
+        f"pathlib.Path({str(log_file)!r}).write_text(' '.join(sys.argv[1:]))\n"
+    )
+    ws_repos = top / "platform" / "repos" / "workspace.repos"
+    data = yaml.safe_load(ws_repos.read_text())
+    data["repositories"]["testdata"] = {"type": "git", "url": "", "version": "main", "muon": {"maturity": "support"}}
+    ws_repos.write_text(yaml.safe_dump(data))
+    (top / "testdata" / ".git").mkdir()
+
+    assert cli.main(["testdata", "--help"]) == 0
+    assert log_file.read_text() == "--help"
+    assert cli.main(["help", "testdata"]) == 0
+    assert log_file.read_text() == "--help"
+    assert cli.main(["help", "testdata", "list"]) == 0
+    assert log_file.read_text() == "list --help"

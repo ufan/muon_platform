@@ -32,8 +32,9 @@ USAGE = f"""muon {__version__} (launcher)
 Outside a workspace:
   muon ws init <dir> [--platform-url URL] [--platform-version REV] [--data-root PATH] [--legacy]
   muon which | --version
+  muon help | -h | --help
 Inside a workspace every command runs that workspace's own muon (platform/tools/muon);
-`muon --help` there lists them. `-C/--workspace DIR` selects a workspace explicitly.
+`muon help` (or `muon --help`) there lists them. `-C/--workspace DIR` selects a workspace explicitly.
 """
 
 
@@ -190,14 +191,14 @@ def main(argv=None, run=subprocess.call):
     env_ws = os.path.abspath(os.environ[WS_ENV]) if os.environ.get(WS_ENV) else None
     explicit_flag = bool(explicit or (env_ws and not inherited_impl_ws))
     ws = explicit or (env_ws if not inherited_impl_ws else None) or find_topdir(_logical_cwd()) or env_ws
-    if argv[:1] in (["--version"], ["which"]):
+    if argv in (["--version"], ["which"]):
         print(f"launcher        muon {__version__:8} {os.path.dirname(os.path.abspath(__file__))}")
         if not ws:
             print("workspace       none (not inside a muon workspace)")
             return 0
         return delegate(ws, ["which"], run=run, explicit_ws=explicit_flag)
     if not ws:
-        if not argv or argv[0] in ("-h", "--help"):
+        if not argv or argv[0] in ("-h", "--help", "help"):
             print(USAGE, end="")
             return 0
         print("error: not inside a muon workspace (cd into one, pass -C <dir>, or create one with "

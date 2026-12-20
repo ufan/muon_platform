@@ -61,6 +61,8 @@ def build_parser():
     sub.add_parser("doctor", help="check tools, workspace, locks, agent files and test data")
     sub.add_parser("which", help="show the launcher, workspace, implementation and data root in use")
     sub.add_parser("list", help="list repositories with maturity, role and informs")
+    hp = sub.add_parser("help", help="show help for muon or a subcommand (including testdata)")
+    hp.add_argument("topic", nargs="*", help="optional command/subcommand path, e.g. `wt create` or `testdata`")
 
     a = sub.add_parser("agents", help="generated agent files for all AI tools")
     asub = a.add_subparsers(dest="agents_cmd", required=True)
@@ -190,9 +192,44 @@ def cmd_legacy(ws, args):
     return rc
 
 
+def _run_testdata(ws, td_args):
+    td = ws.get("testdata")
+    if td is None or not td.cloned:
+        raise ValueError("testdata is not cloned (muon ws sync)")
+    tool = os.path.join(td.abspath, "tools", "testdata.py")
+    env = dict(os.environ)
+    root, _ = ws.data_root
+    if root:
+        env["MUON_DATA_ROOT"] = root
+    return subprocess.run([sys.executable, tool, *td_args], env=env).returncode
+
+
+def _resolve_help_parser(parser, topic):
+    current = parser
+    path = []
+    for token in topic:
+        sub_actions = [a for a in current._actions if isinstance(a, argparse._SubParsersAction)]
+        choices = sub_actions[0].choices if sub_actions else {}
+        if token not in choices:
+            prefix = " ".join(["muon", *path])
+            raise ValueError(f"unknown help topic '{token}' under `{prefix}`")
+        current = choices[token]
+        path.append(token)
+    return current
+
+
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     try:
+        if raw_argv[:1] == ["testdata"]:
+            return _run_testdata(Workspace(), raw_argv[1:])
+        parser = build_parser()
+        args = parser.parse_args(raw_argv)
+        if args.cmd == "help":
+            if args.topic[:1] == ["testdata"]:
+                return _run_testdata(Workspace(), [*args.topic[1:], "--help"])
+            _resolve_help_parser(parser, args.topic).print_help()
+            return 0
         if args.cmd == "ws" and args.ws_cmd == "init":
             return cmd_init(args)
         if args.cmd == "station" and args.station_cmd == "validate":
@@ -311,15 +348,7 @@ def main(argv=None):
                 worktrees.remove(ws, args.name, force=args.force)
                 return 0
         if args.cmd == "testdata":
-            td = ws.get("testdata")
-            if td is None or not td.cloned:
-                raise ValueError("testdata is not cloned (muon ws sync)")
-            tool = os.path.join(td.abspath, "tools", "testdata.py")
-            env = dict(os.environ)
-            root, _ = ws.data_root
-            if root:
-                env["MUON_DATA_ROOT"] = root
-            return subprocess.run([sys.executable, tool, *args.args], env=env).returncode
+            return _run_testdata(ws, args.args)
     except (WorkspaceError, ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
