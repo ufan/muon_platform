@@ -311,7 +311,7 @@ muon-pipe export \
 ## UC-07: Standalone `MuonCore` SDK, Zero-Toolset Open-Standard Inspection & Custom C++17 Plugins
 
 ```bash
-# A. Standalone 1-hour .mcap reconstruction in an empty directory (hydrates embedded .cond.db.zst + /conditions/stream_deltas!)
+# A. Standalone 1-hour .mcap reconstruction in an empty directory (hydrates embedded/run-dir .cond.db.zst!)
 muon-pipe run -i ./run_042/seg_000.mcap -o ./tracks.edm
 
 # B. Inspect embedded muon.provenance.v1 lineage on any .mcap, .edm, .parquet, .arrow, or .root output:
