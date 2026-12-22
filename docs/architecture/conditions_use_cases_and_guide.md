@@ -60,12 +60,12 @@ description = "Laser tracker bench survey (±0.15 mm); HV/gain refs live in plan
 frame_id = "detector_local"
 
 [[params.chambers]]
-chamber = 0
-z_mm = 0.0                # Chamber-0 center defines detector_local origin
+chamber_id = 0
+z_center_mm = 0.0         # Chamber-0 center defines detector_local origin
 drift_gap_mm = 5.0
 views = [
-  { view = "X", kind = "strip_1d", z_offset_mm = 0.00, angle_deg = 0.0,  n_channels = 384, pitch_mm = 1.067, offset_mm = -204.864 },
-  { view = "Y", kind = "strip_1d", z_offset_mm = 0.08, angle_deg = 90.0, n_channels = 384, pitch_mm = 1.067, offset_mm = -204.864 },
+  { view_id = "X", kind = "strip_1d", z_offset_mm = 0.00, angle_deg = 0.0,  n_channels = 384, pitch_mm = 1.067, offset_mm = -204.864 },
+  { view_id = "Y", kind = "strip_1d", z_offset_mm = 0.08, angle_deg = 90.0, n_channels = 384, pitch_mm = 1.067, offset_mm = -204.864 },
 ]
 ```
 
