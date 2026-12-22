@@ -318,6 +318,11 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
         env = _parse_env_file(env_file)
 
     topo = _load_toml(cfg_path / "station_topology.toml", report) if (cfg_path / "station_topology.toml").is_file() else None
+    extrinsics_cond = (
+        _load_toml(cfg_path / "station.extrinsics.cond.toml", report)
+        if (cfg_path / "station.extrinsics.cond.toml").is_file()
+        else None
+    )
     dmap = _load_toml(cfg_path / "device_map.toml", report) if (cfg_path / "device_map.toml").is_file() else None
     gw = _load_toml(cfg_path / "gateway.toml", report) if (cfg_path / "gateway.toml").is_file() else None
     pipe = _load_toml(cfg_path / "pipeline.toml", report) if (cfg_path / "pipeline.toml").is_file() else None
@@ -390,6 +395,14 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
             _add(report, "ERROR", "CAMPAIGN_BAD_RETHRESH_POLICY", f"rethreshold_policy='{re_pol}' invalid", camp_name)
 
     if topo is not None:
+        if "site" in topo or "site_origin_id" in topo:
+            _add(
+                report,
+                "ERROR",
+                "TOPO_LEGACY_SITE_FORBIDDEN",
+                "legacy [site] / site_origin_id is forbidden in station_topology.toml (OD-05); migrate pose to station.extrinsics in v3 conditions",
+                "station_topology.toml",
+            )
         domains = topo.get("domains", {})
         if isinstance(domains, dict):
             for dname, dcfg in domains.items():
@@ -398,6 +411,28 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
                 pres = dcfg.get("presence")
                 if pres not in VALID_PRESENCE:
                     _add(report, "ERROR", "TOPO_BAD_PRESENCE", f"domains.{dname}.presence='{pres}' invalid", "station_topology.toml")
+
+    if extrinsics_cond is not None:
+        ctype = extrinsics_cond.get("condition_type")
+        params = extrinsics_cond.get("params")
+        if ctype != "station.extrinsics" or not isinstance(params, dict):
+            _add(
+                report,
+                "ERROR",
+                "EXTRINSICS_COND_INVALID",
+                "station.extrinsics.cond.toml must declare condition_type='station.extrinsics' and [params]",
+                "station.extrinsics.cond.toml",
+            )
+        else:
+            for req_key in ("parent_frame_id", "child_frame_id", "site_origin_id", "t_m", "q_xyzw"):
+                if req_key not in params:
+                    _add(
+                        report,
+                        "ERROR",
+                        "EXTRINSICS_COND_MISSING_FIELD",
+                        f"station.extrinsics.cond.toml [params] missing '{req_key}'",
+                        "station.extrinsics.cond.toml",
+                    )
 
     # 3. Cross-file invariant checks.
     # 3a. IPC Socket Consistency: station_topology.toml <-> gateway.toml <-> muon.env

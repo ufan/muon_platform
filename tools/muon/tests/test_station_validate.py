@@ -123,7 +123,7 @@ dut_layers = []
 
 
 def test_validate_real_workspace_station_bundles() -> None:
-    for name in ("shentie_device_3", "shentie_device_4", "muon_150test"):
+    for name in ("shentie_device_3", "shentie_device_4", "muon_150test", "ok3568_replay_bench"):
         bundle_dir = WORKSPACE_ROOT / "instrument" / "config" / name
         if bundle_dir.is_dir():
             rep = station_validate.validate_station_bundle(bundle_dir)
@@ -262,3 +262,15 @@ unit_id = 1
     assert r6.ok(strict=False)
     assert not r6.ok(strict=True)
     assert any(f.code == "EMMC_BUDGET_HIGH" for f in r6.findings)
+
+    # 7. Legacy [site] / site_origin_id in station_topology.toml is forbidden (OD-05)
+    b7 = tmp_path / "b_legacy_site"
+    _write_valid_bundle(b7)
+    (b7 / "station_topology.toml").write_text(
+        (b7 / "station_topology.toml").read_text(encoding="utf-8")
+        + '\n[site]\nsite_origin_id = "legacy"\norigin_lat_deg = 22.5\n',
+        encoding="utf-8",
+    )
+    r7 = station_validate.validate_station_bundle(b7)
+    assert not r7.ok()
+    assert any(f.code == "TOPO_LEGACY_SITE_FORBIDDEN" for f in r7.findings)
