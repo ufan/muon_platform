@@ -403,14 +403,31 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
                 "legacy [site] / site_origin_id is forbidden in station_topology.toml (OD-05); migrate pose to station.extrinsics in v3 conditions",
                 "station_topology.toml",
             )
-        domains = topo.get("domains", {})
-        if isinstance(domains, dict):
-            for dname, dcfg in domains.items():
-                if not isinstance(dcfg, dict):
-                    continue
-                pres = dcfg.get("presence")
-                if pres not in VALID_PRESENCE:
-                    _add(report, "ERROR", "TOPO_BAD_PRESENCE", f"domains.{dname}.presence='{pres}' invalid", "station_topology.toml")
+        if extrinsics_cond is None:
+            _add(
+                report,
+                "WARN",
+                "TOPO_MISSING_EXTRINSICS_COND",
+                "station.extrinsics.cond.toml missing alongside station_topology.toml (OD-05)",
+                "station.extrinsics.cond.toml",
+            )
+        if "domains" in topo and not isinstance(topo["domains"], dict):
+            _add(
+                report,
+                "ERROR",
+                "TOPO_BAD_DOMAINS",
+                "'domains' in station_topology.toml must be a TOML table",
+                "station_topology.toml",
+            )
+        else:
+            domains = topo.get("domains", {})
+            if isinstance(domains, dict):
+                for dname, dcfg in domains.items():
+                    if not isinstance(dcfg, dict):
+                        continue
+                    pres = dcfg.get("presence")
+                    if pres not in VALID_PRESENCE:
+                        _add(report, "ERROR", "TOPO_BAD_PRESENCE", f"domains.{dname}.presence='{pres}' invalid", "station_topology.toml")
 
     if extrinsics_cond is not None:
         ctype = extrinsics_cond.get("condition_type")

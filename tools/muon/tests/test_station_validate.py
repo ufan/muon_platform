@@ -119,6 +119,27 @@ dut_layers = []
         encoding="utf-8",
     )
     (cfg_dir / "qc.toml").write_text('profile_id = "tunnel_quiet"\n', encoding="utf-8")
+    (cfg_dir / "station.extrinsics.cond.toml").write_text(
+        """
+format = "muon.condition.v1"
+condition_type = "station.extrinsics"
+schema_id = "station.extrinsics.v1"
+
+[meta]
+author = "test"
+created_utc = "2026-12-22T00:00:00Z"
+detector_model = "shentie"
+pedigree = "SURVEY"
+
+[params]
+parent_frame_id = "site_local"
+child_frame_id = "detector_frame"
+site_origin_id = "test_site"
+t_m = [0.0, 0.0, 0.0]
+q_xyzw = [0.0, 0.0, 0.0, 1.0]
+""",
+        encoding="utf-8",
+    )
     _write_minimal_site_config(cfg_dir / "site_config", layer_nr=3)
 
 
@@ -274,3 +295,33 @@ unit_id = 1
     r7 = station_validate.validate_station_bundle(b7)
     assert not r7.ok()
     assert any(f.code == "TOPO_LEGACY_SITE_FORBIDDEN" for f in r7.findings)
+
+    # 8. Non-table [site], non-string site_origin_id, non-table domains, and missing extrinsics cond
+    for bad_line in ('site = "bad"\n', "site_origin_id = 123\n"):
+        b8 = tmp_path / f"b_bad_site_{abs(hash(bad_line))}"
+        _write_valid_bundle(b8)
+        (b8 / "station_topology.toml").write_text(
+            bad_line + (b8 / "station_topology.toml").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        r8 = station_validate.validate_station_bundle(b8)
+        assert not r8.ok()
+        assert any(f.code == "TOPO_LEGACY_SITE_FORBIDDEN" for f in r8.findings)
+
+    b9 = tmp_path / "b_bad_domains"
+    _write_valid_bundle(b9)
+    (b9 / "station_topology.toml").write_text(
+        'schema_version = 1\nmachine_id = "test-station"\ndomains = "bad"\n',
+        encoding="utf-8",
+    )
+    r9 = station_validate.validate_station_bundle(b9)
+    assert not r9.ok()
+    assert any(f.code == "TOPO_BAD_DOMAINS" for f in r9.findings)
+
+    b10 = tmp_path / "b_missing_ext"
+    _write_valid_bundle(b10)
+    (b10 / "station.extrinsics.cond.toml").unlink()
+    r10 = station_validate.validate_station_bundle(b10)
+    assert r10.ok(strict=False)
+    assert not r10.ok(strict=True)
+    assert any(f.code == "TOPO_MISSING_EXTRINSICS_COND" for f in r10.findings)
