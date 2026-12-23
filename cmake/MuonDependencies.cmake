@@ -422,3 +422,29 @@ function(muon_provide_ftxui)
   add_library(Muon::Ftxui ALIAS muon_dep_ftxui)
   target_link_libraries(muon_dep_ftxui INTERFACE ftxui::screen ftxui::dom ftxui::component)
 endfunction()
+
+function(muon_provide_psb_sdk)
+  if(TARGET Muon::PsbSdk)
+    return()
+  endif()
+  muon_provide_threads()
+  _muon_find_header_dir(_dir "psb_sdk" "include/psb/psb_board.h")
+  add_library(muon_dep_psb_sdk STATIC
+    "${_dir}/src/psb_board.cpp"
+    "${_dir}/src/psb_board_session.cpp"
+  )
+  add_library(Muon::PsbSdk ALIAS muon_dep_psb_sdk)
+  if(NOT TARGET Psb::Sdk)
+    add_library(Psb::Sdk ALIAS muon_dep_psb_sdk)
+  endif()
+  target_include_directories(muon_dep_psb_sdk SYSTEM PUBLIC
+    "$<BUILD_INTERFACE:${_dir}/include>"
+    "$<BUILD_INTERFACE:${_dir}/firmware_include>"
+  )
+  target_include_directories(muon_dep_psb_sdk PRIVATE
+    "${_dir}/src"
+  )
+  target_compile_features(muon_dep_psb_sdk PUBLIC cxx_std_17)
+  target_link_libraries(muon_dep_psb_sdk PUBLIC Threads::Threads)
+  set_target_properties(muon_dep_psb_sdk PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endfunction()

@@ -28,8 +28,9 @@ Grouped by topic; numbers are permanent identifiers and are never reused or renu
 
 | ADR | Decision | Status |
 |---|---|---|
-| [003](ADR-003_hardware_domains_services_and_controllers.md) | Hardware domains: services and controllers; DAQ on a dedicated link | Accepted; updated by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md) and [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md) |
-| [014](ADR-014_hardware_domains_transports.md) | Hardware domains: slow-control transports. Device map, bus owner per port, Modbus RTU now | Accepted; extended by [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) |
+| [003](ADR-003_hardware_domains_services_and_controllers.md) | Hardware domains: services and controllers; DAQ on a dedicated link | Accepted; updated by [016](ADR-016_edge_buildroot_and_multi_backend_analytics.md), [019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md), and [030](ADR-030_pluggable_domain_backends_and_shared_board_sessions.md) |
+| [014](ADR-014_hardware_domains_transports.md) | Hardware domains: slow-control transports. Device map, bus owner per port, Modbus RTU now | Accepted; extended by [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) and [030](ADR-030_pluggable_domain_backends_and_shared_board_sessions.md) |
+| [030](ADR-030_pluggable_domain_backends_and_shared_board_sessions.md) | Backend-agnostic domain contracts, `IDomainBackend` (`Muon::Component`) plugin seam above host controllers (quarantining `gen1_modbus`, failing closed on comm loss), `device_map.toml` v2 (`boards` + `bindings`) with `BoardSessionRegistry` (`N-to-1` channel aggregation & `1-to-M` board sharing), in-process `Psb::Sdk` (`P1 > P2`), and N-instance topology spawning/preemption | Accepted (confirmed 2026-12-23); extends [003](ADR-003_hardware_domains_services_and_controllers.md), [014](ADR-014_hardware_domains_transports.md), [018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md), and [023](ADR-023_instrument_control_model_and_recipes.md) |
 
 ### Product and deployment
 
