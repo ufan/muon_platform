@@ -325,3 +325,24 @@ unit_id = 1
     assert r10.ok(strict=False)
     assert not r10.ok(strict=True)
     assert any(f.code == "TOPO_MISSING_EXTRINSICS_COND" for f in r10.findings)
+
+    # 9. [F-04] Non-table domain inside [domains] must fail, while nested [domains.<kind>.<inst>] passes
+    b11 = tmp_path / "b_bad_domain_entry"
+    _write_valid_bundle(b11)
+    (b11 / "station_topology.toml").write_text(
+        'schema_version = 1\nmachine_id = "test-station"\n[domains]\ndaq = "bad"\n',
+        encoding="utf-8",
+    )
+    r11 = station_validate.validate_station_bundle(b11)
+    assert not r11.ok()
+    assert any(f.code == "TOPO_BAD_DOMAINS" for f in r11.findings)
+
+    b12 = tmp_path / "b_nested_domain_table"
+    _write_valid_bundle(b12)
+    (b12 / "station_topology.toml").write_text(
+        (b12 / "station_topology.toml").read_text(encoding="utf-8")
+        + '\n[domains.env.internal]\npresence = "optional"\nrpc_endpoint = "ipc:///run/muon/station_rpc.sock"\nstate_endpoint = "ipc:///run/muon/station_state.sock"\n',
+        encoding="utf-8",
+    )
+    r12 = station_validate.validate_station_bundle(b12)
+    assert r12.ok(strict=True), station_validate.format_report_text(r12)

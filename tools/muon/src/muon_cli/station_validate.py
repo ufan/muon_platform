@@ -422,12 +422,35 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
         else:
             domains = topo.get("domains", {})
             if isinstance(domains, dict):
-                for dname, dcfg in domains.items():
-                    if not isinstance(dcfg, dict):
-                        continue
+                def _validate_domain_slot(slot_name: str, dcfg: dict[str, Any]) -> None:
                     pres = dcfg.get("presence")
                     if pres not in VALID_PRESENCE:
-                        _add(report, "ERROR", "TOPO_BAD_PRESENCE", f"domains.{dname}.presence='{pres}' invalid", "station_topology.toml")
+                        _add(report, "ERROR", "TOPO_BAD_PRESENCE", f"domains.{slot_name}.presence='{pres}' invalid", "station_topology.toml")
+
+                for dname, dcfg in domains.items():
+                    if not isinstance(dcfg, dict):
+                        _add(
+                            report,
+                            "ERROR",
+                            "TOPO_BAD_DOMAINS",
+                            f"domains.{dname} must be a TOML table",
+                            "station_topology.toml",
+                        )
+                        continue
+                    if dname in ("env", "vibration") and "presence" not in dcfg and "rpc_endpoint" not in dcfg and "url" not in dcfg:
+                        for subname, subcfg in dcfg.items():
+                            if not isinstance(subcfg, dict):
+                                _add(
+                                    report,
+                                    "ERROR",
+                                    "TOPO_BAD_DOMAINS",
+                                    f"domains.{dname}.{subname} must be a TOML table",
+                                    "station_topology.toml",
+                                )
+                                continue
+                            _validate_domain_slot(f"{dname}.{subname}", subcfg)
+                    else:
+                        _validate_domain_slot(dname, dcfg)
 
     if extrinsics_cond is not None:
         ctype = extrinsics_cond.get("condition_type")
