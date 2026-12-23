@@ -28,6 +28,14 @@ SLOW_CONTROL_DOMAINS = {
     "vibration/external",
     "pose",
 }
+
+
+def _normalize_slow_control_domain(dname: str) -> str:
+    if dname.startswith("env_") and len(dname) > 4:
+        return "env/" + dname[4:]
+    if dname.startswith("vibration_") and len(dname) > 10:
+        return "vibration/" + dname[10:]
+    return dname
 EMMC_WARN_BYTES = 16 * 1024 * 1024 * 1024  # 16 GiB
 SQLITE_WARN_ROWS = 5_000_000
 
@@ -247,7 +255,7 @@ def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[
             else:
                 seen_bus_unit[key] = cid
         if isinstance(dom, str) and dom:
-            bound_domains.add(dom)
+            bound_domains.add(_normalize_slow_control_domain(dom))
     return bound_domains
 
 
@@ -604,7 +612,8 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
                         flat_domains.append((f"{dname}/{subname}", subcfg))
             else:
                 flat_domains.append((dname, dcfg))
-        for dname, dcfg in flat_domains:
+        for raw_dname, dcfg in flat_domains:
+            dname = _normalize_slow_control_domain(raw_dname)
             base_domain = dname.split("/")[0]
             if dname not in SLOW_CONTROL_DOMAINS and base_domain not in SLOW_CONTROL_DOMAINS:
                 continue
