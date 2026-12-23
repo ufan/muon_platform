@@ -97,8 +97,20 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert f'instrument = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
     assert f'config = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
     assert f'pipeline = "ipc://{runtime_dir}/pipe_rpc.sock"' in gw_toml
-    assert f'daq = "ipc://{runtime_dir}/daq_rpc.sock"' in gw_toml
     assert f'telemetry_history = "ipc://{runtime_dir}/telem_history_rpc.sock"' in gw_toml
+    for forbidden in (
+        "daq =",
+        "lv =",
+        "hv =",
+        "gas =",
+        '"env/internal" =',
+        '"env/external" =',
+        '"vibration/internal" =',
+        '"vibration/external" =',
+        "pose =",
+        "regime =",
+    ):
+        assert forbidden not in gw_toml
     assert 'default_app = "operator"' in gw_toml
     assert 'enabled_apps = ["monitor", "operator", "workbench", "lab"]' in gw_toml
     assert f'"ipc://{runtime_dir}/pipe_state.sock"' in gw_toml
