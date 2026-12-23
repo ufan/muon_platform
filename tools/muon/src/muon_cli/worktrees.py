@@ -280,7 +280,13 @@ def _load_bench_hosts(trunk_topdir):
         return {}
     mapping = {}
     for key, info in hosts.items():
-        info = info or {}
+        if isinstance(info, list):
+            for alias in info:
+                if isinstance(alias, str) and alias:
+                    mapping[alias] = alias
+            continue
+        if not isinstance(info, dict):
+            continue
         canonical = str(info.get("ssh_alias") or key)
         mapping[str(key)] = canonical
         mapping[canonical] = canonical

@@ -44,9 +44,23 @@ and must coexist with `shentie-device-4` today while allowing clean legacy retir
      (`ILvBackend`, `IHvBackend`, `IGasBackend`, `IEnvBackend`, `IVibrationBackend`, `IPoseBackend`)
      registered in `Muon::Component` (`COMPONENT_KIND_DOMAIN_BACKEND`) with `MuonPluginInfo` ABI
      verification and JSON-Schema `ParamSchemaSpec`.
+   - **Common interface & capability discovery (`DomainBackendCapabilities`):** `IDomainBackend`
+     exposes a uniform lifecycle (`Initialize`, `SetEventSink`, `Step`, `SafetyPreempt`,
+     `Shutdown`), polymorphic status serialization (`SerializeStatusProto`, `state_summary`,
+     `health`), structured capability discovery (`DescribeCapabilities` ->
+     `muon::v1::DomainBackendCapabilities`: channel/rail topology, protected IDs, feature tokens
+     auto-stamped onto `ServiceIdentity.capabilities`, supported modes, measured/writable fields,
+     and `DomainNumericLimit` envelopes), and a schema-governed vendor customization escape hatch
+     (`ReadCustomTelemetryJson` + `ExecuteCustomCommand` advertised via `DomainCustomActionSpec`
+     JSON Schemas). Every domain service exposes `GetCapabilities` and `CustomCommand` RPCs, and
+     `InstrumentControlService.GetCapabilities` / `EdgeGateway` `/api/v1/capabilities` surface
+     per-domain `backend_capabilities` so clients adapt dynamically without losing board-specific
+     actions or telemetry.
    - `DomainServiceHost` (`BackboneDomainServer`) owns only Backbone RPC endpoints, core-held
-     `ControlLease` / RBAC / `SO_PEERCRED` break-glass checks, `MaintenanceBypass`, `StateBus`
-     publication, async `BackendEventSink` fault alerts, and comm-loss fault latching.
+     `ControlLease` / RBAC / `SO_PEERCRED` break-glass checks (exempting non-mutating custom queries
+     where `DomainCustomActionSpec.mutating == false`), JSON-Schema validation of custom action
+     parameters, `MaintenanceBypass`, `StateBus` publication, async `BackendEventSink` fault alerts,
+     and comm-loss fault latching.
    - **Fail-safe hardware liveness:** Outside explicit `sim` backends, poll failures or unbound
      hardware latch `HEALTH_FAULT` (`COMM_LOST` / `BACKEND_UNBOUND`) and **never** invoke simulation
      steps or advance `observed_at`, preserving `StationPoller` staleness and safety interlocks.

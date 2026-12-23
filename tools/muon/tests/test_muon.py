@@ -1371,3 +1371,26 @@ def test_wt_branch_ref_format_and_dgram_ipc_socket_eprototype_fallback(multi_rem
     assert cli.main(["wt", "rm", "dgram-lane"]) == 0
     assert not lane.exists()
     assert not os.path.exists(ipc_dir)
+
+
+def test_load_bench_hosts_supports_list_alias_entries(tmp_path):
+    from muon_cli import worktrees
+
+    bench_dir = tmp_path / ".muon" / "bench"
+    bench_dir.mkdir(parents=True)
+    (bench_dir / "bench.yml").write_text(
+        "hosts:\n"
+        "  shentie_4:\n"
+        "    ssh_alias: shentie-device-4\n"
+        "  additional_ssh_aliases:\n"
+        "    - muon-150test\n"
+        "    - ok3568-device-2\n"
+        "  scalar_note: ignored\n",
+        encoding="utf-8",
+    )
+    hosts = worktrees._load_bench_hosts(str(tmp_path))
+    assert hosts["shentie_4"] == "shentie-device-4"
+    assert hosts["shentie-device-4"] == "shentie-device-4"
+    assert hosts["muon-150test"] == "muon-150test"
+    assert hosts["ok3568-device-2"] == "ok3568-device-2"
+    assert "scalar_note" not in hosts
