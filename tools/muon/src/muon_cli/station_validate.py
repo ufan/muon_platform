@@ -594,8 +594,19 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
     station_mode = env.get("MUON_STATION_MODE", "gen1")
     if topo is not None and station_mode == "gen1":
         domains = topo.get("domains", {}) if isinstance(topo.get("domains"), dict) else {}
+        flat_domains: list[tuple[str, dict[str, Any]]] = []
         for dname, dcfg in domains.items():
-            if dname not in SLOW_CONTROL_DOMAINS or not isinstance(dcfg, dict):
+            if not isinstance(dcfg, dict):
+                continue
+            if "presence" not in dcfg and "rpc_endpoint" not in dcfg and "url" not in dcfg:
+                for subname, subcfg in dcfg.items():
+                    if isinstance(subcfg, dict):
+                        flat_domains.append((f"{dname}/{subname}", subcfg))
+            else:
+                flat_domains.append((dname, dcfg))
+        for dname, dcfg in flat_domains:
+            base_domain = dname.split("/")[0]
+            if dname not in SLOW_CONTROL_DOMAINS and base_domain not in SLOW_CONTROL_DOMAINS:
                 continue
             if dcfg.get("presence") == "required":
                 if dmap is None:
@@ -606,7 +617,9 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
                         f"required slow-control domain '{dname}' has no device_map.toml",
                         "station_topology.toml",
                     )
-                elif dname not in bound_domains:
+                elif dname not in bound_domains and (
+                    "/" in dname or not any(b.startswith(dname + "/") for b in bound_domains)
+                ):
                     _add(
                         report,
                         "ERROR",

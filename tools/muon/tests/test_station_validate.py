@@ -346,3 +346,17 @@ unit_id = 1
     )
     r12 = station_validate.validate_station_bundle(b12)
     assert r12.ok(strict=True), station_validate.format_report_text(r12)
+
+    # 10. [P2-3] Nested [domains.env.internal] with presence = "required" must enforce SLOW_CONTROL_DOMAINS
+    b13 = tmp_path / "b_nested_required_missing_dev"
+    _write_valid_bundle(b13)
+    (b13 / "station_topology.toml").write_text(
+        (b13 / "station_topology.toml").read_text(encoding="utf-8")
+        + '\n[domains.env.internal]\npresence = "required"\nrpc_endpoint = "ipc:///run/muon/station_rpc.sock"\nstate_endpoint = "ipc:///run/muon/station_state.sock"\n',
+        encoding="utf-8",
+    )
+    r13 = station_validate.validate_station_bundle(b13)
+    assert not r13.ok()
+    assert any(
+        f.code == "MISSING_REQUIRED_DEVICE" and "env/internal" in f.message for f in r13.findings
+    )
