@@ -23,9 +23,10 @@ tools in this workspace without ever entering Git or public networks.
      or script (`AGENTS.md`, shell scripts, Python/C++ test harnesses).
   2. **Never committed** — physically outside every Git repository.
   3. **Permission-hardened** — directory `0700`, files `0600`.
-  4. **Separated** — non-secret metadata (`bench.yml`) never embeds passwords;
-     secrets live only in `credentials.env` and are consumed via environment
-     variables.
+  4. **Three-way separated:**
+     - `bench.yml` — **static read-only hardware wiring & permanent safety inventory ONLY** (SSH aliases, IPs, MACs, bus topology, permanent constraints). Never store mutable `status`, `state`, `lease`, or `owner` keys here (enforced by `muon doctor`); agents must treat `bench.yml` as read-only.
+     - `leases.yml` — **all dynamic occupancy, cross-lane leases, `trunk` leases, and physical `maintenance` holds**, managed exclusively via `muon wt lease` / `release` / `list` (e.g. `muon wt lease maintenance shentie-device-3 --note "Disassembled for repair"`).
+     - `credentials.env` — **secrets only** (`0600`), consumed via environment variables and never read/echoed by agents.
 
 ## Setup on a New Dev Host
 

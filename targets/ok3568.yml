@@ -1,0 +1,51 @@
+schema_version: 1
+name: ok3568
+default: true
+description: "Forlinx OK3568-C (RK3568 4x Cortex-A55, Linux 6.1.118, Buildroot 2024.02, GCC 12.4.0, glibc 2.41)"
+arch: aarch64
+toolchain_file: "platform/cmake/toolchains/ok3568-aarch64.cmake"
+
+build_host:
+  bench_host: "jw-ok3568-dev"
+  sdk_root: "/home/forlinx/app-sdk/aarch64-buildroot-linux-gnu_sdk-buildroot"
+  sdk_bin_dir: "/home/forlinx/app-sdk/aarch64-buildroot-linux-gnu_sdk-buildroot/bin"
+  sdk_sysroot: "/home/forlinx/app-sdk/aarch64-buildroot-linux-gnu_sdk-buildroot/aarch64-buildroot-linux-gnu/sysroot"
+  host_python3: "/usr/bin/python3"
+  remote_root: "/home/forlinx/work/muon-arm64"
+  bind_root: "/tmp/muon-arm64"
+  extra_sysroot_subdir: "sysroot"
+  pregen_subdir: "host-pregen"
+  runtime_build_subdir: "muon-build"
+  test_build_subdir: "test-build"
+  job_runner: "/home/forlinx/dev-env/run-job.sh"
+  job_lock: "muon-cross"
+  qemu_binary: "qemu-aarch64-static"
+
+codegen:
+  pregen_script: "contracts/scripts/pregen_host_codegen.sh"
+
+repos:
+  order:
+    - contracts
+    - backbone
+    - core
+    - daq
+    - gateway
+    - instrument
+    - ui
+  deps:
+    contracts: []
+    backbone: [contracts]
+    core: [contracts]
+    daq: [contracts, backbone]
+    gateway: [contracts, backbone]
+    instrument: [contracts, backbone, core, daq]
+    ui: [contracts]
+
+boards:
+  verify:
+    - "ok3568-device-1"   # primary dev verification board
+    - "ok3568-device-2"   # automatic fallback when primary is leased by another lane
+  bench:
+    - "ok3568-device-2"
+  remote_stage_dir: "/tmp/muon-arm64"

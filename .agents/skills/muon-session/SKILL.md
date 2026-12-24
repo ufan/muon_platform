@@ -31,7 +31,11 @@ description: Orient and hand off muon workspace sessions, including discussion, 
 - Inside a lane (`.worktrees/<lane>/`): edit only `[rw]` repositories; never modify `[ro]` worktrees
   directly (promote first via `muon wt add-repo <lane> <repo>`), source `.muon/lane.env` /
   `.muon/gateway.toml` for local daemons, and acquire bench locks via `muon wt lease` before touching
-  shared hardware (`shentie-device-3`, `ok3568-device-*`, `jw-ok3568-dev:bsp`).
+  shared hardware (`shentie-device-3`, `ok3568-device-*`, `jw-ok3568-dev:bsp`, `jw-ok3568-dev:muon-cross`).
+- Treat `.muon/bench/bench.yml` as **read-only static hardware inventory** (never write mutable
+  `status:`/`lease:` keys into it — enforced by `muon doctor`). Manage all dynamic lane occupancy,
+  `trunk` holds, and physical `maintenance` holds exclusively via `muon wt lease` / `release` / `list`
+  (`.muon/bench/leases.yml`).
 - In `/swarm` sessions on this multi-repo workspace: always pass `workspace:"inherit"` (never
   `share`/`branch` at the workspace root); for concurrent writers on the same repository, create
   per-worker lanes with `muon wt create` under `.worktrees/` (`platform/work/lanes.md` §4).

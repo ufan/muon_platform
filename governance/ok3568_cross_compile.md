@@ -1,24 +1,24 @@
 # OK3568-C Cross-Compilation & Board Verification
 
-Status: current (how-to; normative target baseline in [ADR-019](../docs/adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md)).
+Status: current (how-to for the active `ok3568` profile in [`../targets/ok3568.yml`](../targets/ok3568.yml); normative target baseline in [ADR-019](../docs/adr/ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md); BSP/kernel/flashing/GDB guide in [`ok3568_bsp_and_board_guide.md`](ok3568_bsp_and_board_guide.md)).
 
-Guide for cross-compiling Muon Platform v3 repositories for Forlinx **OK3568-C** (`FET3568-C V1.0` / `OK3568-C V1.1`, Rockchip RK3568 4× Cortex-A55) using the daily build VM and verifying on hardware boards.
+Guide for cross-compiling Muon Platform v3 repositories for Forlinx **OK3568-C** (`FET3568-C V1.0` / `OK3568-C V1.1`, Rockchip RK3568 4× Cortex-A55) using the dedicated build VM (`jw-ok3568-dev`) and verifying natively on hardware boards via the vendor-neutral `muon target` workflow.
 
 ## 1. Target Baseline & Hardware Roles
 
 - **OS & Toolchain:** Linux `6.1.118`, Buildroot `2024.02` (`OK3568_C_buildroot_defconfig`), GCC `12.4.0`, `glibc 2.41`, `systemd 254.9`. Do not mix Linux 5.10 artifacts or layouts into this workflow.
-- **Board split:** Host-local SSH aliases, reserved IPs, MACs, and USB/debug hosts live in `<workspace>/.muon/bench/bench.yml` (git-excluded, `chmod 600`; template: [`../templates/bench/bench.yml.example`](../templates/bench/bench.yml.example)):
-  - **Development verification board (`ok3568-device-1`):** dedicated to cross-compiled app/service checks and `gdb-multiarch` source debugging over SSH stdio.
-  - **Bench & integration board (`ok3568-device-2`):** reserved for full system bench and integration testing.
+- **Static inventory vs. dynamic leases:** Host-local SSH aliases, reserved IPs, MACs, and USB/debug hosts live in `<workspace>/.muon/bench/bench.yml` (static read-only inventory, `chmod 600`; template: [`../templates/bench/bench.yml.example`](../templates/bench/bench.yml.example)). All dynamic occupancy and maintenance holds live in `.muon/bench/leases.yml` via `muon wt lease` / `release` / `list`:
+  - **Primary verification board (`ok3568-device-1`):** default cross-compiled app/service verification and `gdb-multiarch` source debugging over SSH stdio.
+  - **Fallback & bench integration board (`ok3568-device-2`):** automatic fallback when `ok3568-device-1` is leased by another lane in `.muon/bench/leases.yml`, and full system bench integration board.
 - **Mandatory identity checks:** Before copying or running binaries on a board, verify `/sys/class/net/eth0/address` against `.muon/bench/bench.yml` and compare SHA-256 across VM, workstation, and board. Never flash or reboot a board unless explicitly tasked.
 
 ## 2. Build VM & Persistent Job Execution
 
 - **Daily build VM:** `jw-ok3568-dev` (`ok3568-dev-jammy` on `jw-srv-dev`, user `forlinx`). Keep `ok3568-vendor-baseline` powered off except for explicit baseline reference checks.
-- **Relocated Application SDK:** `/home/forlinx/app-sdk/aarch64-buildroot-linux-gnu_sdk-buildroot` (auto-detected by [`../cmake/toolchains/ok3568-aarch64.cmake`](../cmake/toolchains/ok3568-aarch64.cmake)).
+- **Relocated Application SDK:** `/home/forlinx/app-sdk/aarch64-buildroot-linux-gnu_sdk-buildroot` (provides CMake `3.28.1`, `ninja`, and `aarch64-buildroot-linux-gnu-gcc 12.4.0`; auto-detected by [`../cmake/toolchains/ok3568-aarch64.cmake`](../cmake/toolchains/ok3568-aarch64.cmake) via the vendor-neutral dispatcher [`../cmake/toolchains/target-cross.cmake`](../cmake/toolchains/target-cross.cmake)). Always prepend `<sdk_root>/bin` to `PATH` on the VM and keep `Python3_EXECUTABLE=/usr/bin/python3` so SDK Python does not shadow `PyYAML`.
 - **Persistent jobs (`run-job.sh`):** Prefer `/home/forlinx/dev-env/run-job.sh` (`systemd-run --user` + `flock` with user lingering enabled) over `tmux` for non-interactive builds so jobs survive SSH disconnects, serialize shared-tree access cleanly, and support cgroup stop/status/log queries:
   - Shared BSP tree (`/home/forlinx/work/sdk`): `run-job.sh build <configure|kernel|full>` (acquires `--lock bsp`).
-  - Independent Muon cross-compiles (outside `/home/forlinx/work/sdk`): `run-job.sh start --name <label> --lock none -- <cmd...>`.
+  - Shared Muon cross-compile tree (`/home/forlinx/work/muon-arm64`, bind-mounted at `/tmp/muon-arm64`): `run-job.sh start --name <label> --lock muon-cross --wait-lock -- <cmd...>` (paired with `jw-ok3568-dev:muon-cross` in `.muon/bench/leases.yml`; **never** use `--lock none` on the shared Muon tree across concurrent lanes).
   - Keep `tmux` for interactive PTY work (`./build.sh kconfig`, serial console `115200 8N1`).
 
 ## 3. Sysroot Dependencies & `OK3568_EXTRA_SYSROOT`
@@ -36,31 +36,36 @@ Guide for cross-compiling Muon Platform v3 repositories for Forlinx **OK3568-C**
 - **Schema-only Git tracking & dev-host pre-generation:** Only schemas are tracked in Git ([`contracts/wire/fx3/schema/fx3_wire.xml`](../../contracts/wire/fx3/schema/fx3_wire.xml) and `contracts/proto/muon/v1/*.proto`). Generated C++ headers/sources and descriptor sets remain git-ignored. Any `CommsDSL` `.xml` schema is strictly a derived model deduced from the ground-truth FX3 wire specification (`daq/ref/fx3/gen1/` + immutable golden captures), never the ground truth itself.
 - **Dev-host pre-generation (`home-pc`):** Before syncing sources to `jw-ok3568-dev`, run `bash contracts/scripts/pregen_host_codegen.sh /tmp/muon-host-pregen` on `home-pc` (runs `commsdsl2comms 6.3.2 --warn-as-err` and `protoc 3.21.12`, emitting `commsdsl_meta.txt` and `proto_meta.txt` SHA-256 stamps). Pass `-DMUON_CODEGEN_PREGENERATED_DIR=/tmp/muon-arm64/host-pregen` to CMake on `jw-ok3568-dev`; [`MuonCommsDslCodegen.cmake`](../cmake/MuonCommsDslCodegen.cmake) and [`MuonProtoCodegen.cmake`](../cmake/MuonProtoCodegen.cmake) verify all schema SHA-256 digests and `protoc` version (`3.21.12`) and fail fast if stale, with zero `commsdsl2comms` or `protoc` invocations on the build VM.
 - **Tradeoffs & migration path:** Dev-host pre-generation is an **interim** workflow so `jw-ok3568-dev` needs no custom host `commsdsl2comms` (Boost/C++17) build on top of the stock Forlinx VM. Its primary constraint is **version coupling**: dev-host `protoc` (`3.21.12`) and `commsdsl2comms` (`6.3.2`) must stay version-locked to the target sysroot's `libprotobuf 3.21.12` and vendored `comms` (do not upgrade workstation `protobuf-compiler` without matching the sysroot), and every schema edit requires re-running `pregen_host_codegen.sh` before syncing. Note that the stock Forlinx Application SDK already ships a version-matched `host/bin/protoc 3.21.12` and only lacks `host-commsdsl`. When CI is added (near-term: pinned host-tools prefix/container on the builder) or the custom Muon Buildroot SDK is built (long-term: Buildroot `host-protobuf` + `host-commsdsl` packages baked into the SDK), drop `-DMUON_CODEGEN_PREGENERATED_DIR` so CMake runs the SDK's version-locked host generators directly in a single self-contained build step.
-- **Topological build order:** Build and install into `DESTDIR=$EXTRA` in order:
-  `contracts` → `backbone`, `core` → `daq`, `gateway`, `instrument`.
+- **Topological build order (7 repos):** Build and install into `DESTDIR=$EXTRA` in order:
+  `contracts` → `backbone`, `core` → `daq`, `gateway`, `instrument`, `ui` (`ui` cross-builds web bundles with `MUON_UI_BUILD_DESKTOP=OFF`, `MUON_UI_BUILD_WEB=ON`).
 
-Common CMake configuration flags:
+### Preferred CLI Entry Point (`muon target`)
+
+Use the vendor-neutral `muon target` commands (default target profile: [`platform/targets/ok3568.yml`](../targets/ok3568.yml)):
 
 ```sh
--G Ninja
--DCMAKE_BUILD_TYPE=RelWithDebInfo
--DCMAKE_TOOLCHAIN_FILE=<src>/platform/cmake/toolchains/ok3568-aarch64.cmake
--DOK3568_EXTRA_SYSROOT=$EXTRA
--DMUON_VENDOR_DIR=<src>/platform/third_party
--DMUON_CODEGEN_PREGENERATED_DIR=/tmp/muon-arm64/host-pregen
--DCMAKE_INSTALL_PREFIX=/usr
--DCMAKE_INSTALL_LIBDIR=lib
--DCMAKE_PREFIX_PATH=$EXTRA/usr
--DBUILD_TESTING=OFF
+muon target info
+muon target build [repos...]                 # persistent incremental Ninja cross-build on jw-ok3568-dev
+muon target build --tests [repos...]         # cross-test preset (BUILD_TESTING=ON, -O2 -g)
+muon target test [repos...] [--board ALIAS]  # native ARM64 test run (device-1 default, device-2 fallback)
 ```
 
-For `gateway/`, also set `-DMUON_CONTRACTS_DESCRIPTOR_DIR=/usr/share/muon_contracts/contracts.d` and `-DMUON_CONTRACTS_DESCRIPTOR_FILE=/usr/share/muon_contracts/contracts.pb.bin` so VM staging paths are not baked into `libmuon_gateway.so` (or point to the staged descriptor path when running `gateway_tests`).
+### Direct CMake Presets (`cross` / `cross-test`)
 
-### Cross-Compiling the Full C++ Test Suite (`-DBUILD_TESTING=ON`)
+All 7 product repositories expose vendor-neutral `cross` (runtime, `BUILD_TESTING=OFF`) and C++ `cross-test` (`BUILD_TESTING=ON`, `-O2 -g` keeping `<cassert>`) presets wired through [`platform/cmake/toolchains/target-cross.cmake`](../cmake/toolchains/target-cross.cmake):
 
-- Pass `-DPython3_EXECUTABLE=/usr/bin/python3` so codegen scripts (`daq/tests/generate_fsm_contract_header.py`) use the VM's Python 3.10 + `PyYAML` rather than the SDK Python.
-- Pass `-DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g" -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O2 -g"` (keeping `<cassert>` active without `-DNDEBUG` while preserving `-O2` optimization and debug symbols).
-- Because CMake bakes source/binary fixture paths into test binaries (`MUON_*_DIR`, `$<TARGET_FILE:...>`), bind-mount the VM workspace to a shared path prefix (`sudo mount --bind /home/forlinx/work/muon-arm64 /tmp/muon-arm64`) and extract the stripped test bundle to `/tmp/muon-arm64` on `ok3568-device-1` so all fixture and helper paths resolve verbatim.
+```sh
+export PATH=/home/forlinx/app-sdk/aarch64-buildroot-linux-gnu_sdk-buildroot/bin:$PATH
+export MUON_TARGET=ok3568
+export MUON_TARGET_EXTRA_SYSROOT=/tmp/muon-arm64/sysroot
+export MUON_CODEGEN_PREGENERATED_DIR=/tmp/muon-arm64/host-pregen
+cmake -S /tmp/muon-arm64/src/<repo> -B /tmp/muon-arm64/muon-build/<repo> --preset cross \
+  -DMUON_VENDOR_DIR=/tmp/muon-arm64/src/platform/third_party
+cmake --build /tmp/muon-arm64/muon-build/<repo> --parallel "$(nproc)"
+DESTDIR="$MUON_TARGET_EXTRA_SYSROOT" cmake --install /tmp/muon-arm64/muon-build/<repo>
+```
+
+Keep persistent `muon-build/<repo>` and `test-build/<repo>` directories on the VM for fast incremental Ninja rebuilds (pass `--clean` only when resetting CMake cache). For `gateway/`, pass `-DMUON_CONTRACTS_DESCRIPTOR_DIR=/usr/share/muon_contracts/contracts.d -DMUON_CONTRACTS_DESCRIPTOR_FILE=/usr/share/muon_contracts/contracts.pb.bin` for runtime builds, or point to `$MUON_TARGET_EXTRA_SYSROOT/usr/share/muon_contracts/...` for `cross-test` (`gateway_tests`).
 
 ## 5. Verification, Live Replay Bench & References
 

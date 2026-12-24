@@ -24,6 +24,7 @@ VERIFY_ENV_ALLOWLIST = frozenset({"MUON_DATA_ROOT", "MUON_CODEGEN_PREGENERATED_D
 RULES_LIMITS = {"root": 3500, "repo": 2500}     # bytes; engineering process §7
 DECISIONS_LIMIT = 30                            # active entries in governance/decision_log.md; engineering process §7
 PENDING_HOME_DAYS = 30                          # age of a product log entry whose home is pending; engineering process §4
+FORBIDDEN_BENCH_HOST_KEYS = frozenset({"status", "state", "lease", "leased_by", "owner", "occupied"})
 
 
 def git(path, *args, check=False):
@@ -371,6 +372,13 @@ def doctor(ws, log=print):
     for path, limit in rules_files(ws):
         size = os.path.getsize(path)
         check(size <= limit, f"{os.path.relpath(path, ws.topdir)} {size} B (limit {limit})", "keep AGENTS.md lean (engineering process §7)")
+    bench_violations = check_bench_inventory_purity(ws)
+    if bench_violations is not None:
+        check(
+            not bench_violations,
+            ".muon/bench/bench.yml is pure static inventory (no mutable status/lease keys)",
+            f"move mutable keys ({', '.join(bench_violations)}) to .muon/bench/leases.yml via `muon wt lease`",
+        )
     active = active_decisions(ws)
     if active is not None:
         advise(active <= DECISIONS_LIMIT, f"governance/decision_log.md {active} active entries (limit {DECISIONS_LIMIT})",
@@ -446,6 +454,30 @@ def unlanded_requests(ws):
                 if row["Status"].startswith("approved") and row["Lands in"] not in ("", "—", "-"):
                     out.append(f"{it.get('id', '?')}/{row['Id']}")
     return out
+
+
+def check_bench_inventory_purity(ws):
+    """Return list of `<host>.<key>` mutable-state violations in `.muon/bench/bench.yml`, or None if absent."""
+    trunk = getattr(ws, "trunk_topdir", ws.topdir)
+    bf = os.path.join(trunk, ".muon", "bench", "bench.yml")
+    if not os.path.isfile(bf):
+        return None
+    try:
+        with open(bf, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh) or {}
+    except (OSError, yaml.YAMLError):
+        return ["bench.yml (unreadable YAML)"]
+    hosts = doc.get("hosts")
+    if not isinstance(hosts, dict):
+        return []
+    violations = []
+    for host_key, info in hosts.items():
+        if not isinstance(info, dict):
+            continue
+        for k in sorted(info.keys()):
+            if str(k) in FORBIDDEN_BENCH_HOST_KEYS:
+                violations.append(f"{host_key}.{k}")
+    return violations
 
 
 def rules_files(ws):
