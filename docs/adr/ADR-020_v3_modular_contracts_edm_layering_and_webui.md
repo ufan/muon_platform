@@ -1,6 +1,6 @@
 # ADR-020 Modular Per-Domain Contracts, 3-Tier `MuonCore` EDM Layering, Synchronized Multi-Domain Replay, and Desktop Real-Time Web UI
 
-Status: Accepted (2026-12-07; supersedes static monolithic `libmuon_contracts_proto.a` and tight `gateway`/`backbone`/`core` coupling noted in [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md); §4 monolithic `gateway/web/` layout superseded by [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md))
+Status: Accepted (2026-12-07; supersedes static monolithic `libmuon_contracts_proto.a` and tight `gateway`/`backbone`/`core` coupling noted in [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md); §4 monolithic `gateway/web/` layout superseded by [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md); §2 envelope-free JSON condition payloads, `site_origin_mm`/`site_rotation_deg` inside `DetectorGeometry`, and C++ `MakeDefaultShentie()`/`MakeDefaultNankeda()` fallbacks partially superseded by [ADR-028](ADR-028_canonical_condition_representation_formats_genesis_and_legacy_converter.md))
 Related: [ADR-002](ADR-002_muon_edm_serialization.md), [ADR-015](ADR-015_repository_and_instrument_layering.md), [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md), [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md), [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md), [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md)
 
 ## Decision

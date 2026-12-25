@@ -119,11 +119,32 @@ dut_layers = []
         encoding="utf-8",
     )
     (cfg_dir / "qc.toml").write_text('profile_id = "tunnel_quiet"\n', encoding="utf-8")
+    (cfg_dir / "station.extrinsics.cond.toml").write_text(
+        """
+format = "muon.condition.v1"
+condition_type = "station.extrinsics"
+schema_id = "station.extrinsics.v1"
+
+[meta]
+author = "test"
+created_utc = "2026-12-22T00:00:00Z"
+detector_model = "shentie"
+pedigree = "SURVEY"
+
+[params]
+parent_frame_id = "site_local"
+child_frame_id = "detector_frame"
+site_origin_id = "test_site"
+t_m = [0.0, 0.0, 0.0]
+q_xyzw = [0.0, 0.0, 0.0, 1.0]
+""",
+        encoding="utf-8",
+    )
     _write_minimal_site_config(cfg_dir / "site_config", layer_nr=3)
 
 
 def test_validate_real_workspace_station_bundles() -> None:
-    for name in ("shentie_device_3", "shentie_device_4", "muon_150test"):
+    for name in ("shentie_device_3", "shentie_device_4", "muon_150test", "ok3568_replay_bench"):
         bundle_dir = WORKSPACE_ROOT / "instrument" / "config" / name
         if bundle_dir.is_dir():
             rep = station_validate.validate_station_bundle(bundle_dir)
@@ -262,3 +283,98 @@ unit_id = 1
     assert r6.ok(strict=False)
     assert not r6.ok(strict=True)
     assert any(f.code == "EMMC_BUDGET_HIGH" for f in r6.findings)
+
+    # 7. Legacy [site] / site_origin_id in station_topology.toml is forbidden (OD-05)
+    b7 = tmp_path / "b_legacy_site"
+    _write_valid_bundle(b7)
+    (b7 / "station_topology.toml").write_text(
+        (b7 / "station_topology.toml").read_text(encoding="utf-8")
+        + '\n[site]\nsite_origin_id = "legacy"\norigin_lat_deg = 22.5\n',
+        encoding="utf-8",
+    )
+    r7 = station_validate.validate_station_bundle(b7)
+    assert not r7.ok()
+    assert any(f.code == "TOPO_LEGACY_SITE_FORBIDDEN" for f in r7.findings)
+
+    # 8. Non-table [site], non-string site_origin_id, non-table domains, and missing extrinsics cond
+    for bad_line in ('site = "bad"\n', "site_origin_id = 123\n"):
+        b8 = tmp_path / f"b_bad_site_{abs(hash(bad_line))}"
+        _write_valid_bundle(b8)
+        (b8 / "station_topology.toml").write_text(
+            bad_line + (b8 / "station_topology.toml").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        r8 = station_validate.validate_station_bundle(b8)
+        assert not r8.ok()
+        assert any(f.code == "TOPO_LEGACY_SITE_FORBIDDEN" for f in r8.findings)
+
+    b9 = tmp_path / "b_bad_domains"
+    _write_valid_bundle(b9)
+    (b9 / "station_topology.toml").write_text(
+        'schema_version = 1\nmachine_id = "test-station"\ndomains = "bad"\n',
+        encoding="utf-8",
+    )
+    r9 = station_validate.validate_station_bundle(b9)
+    assert not r9.ok()
+    assert any(f.code == "TOPO_BAD_DOMAINS" for f in r9.findings)
+
+    b10 = tmp_path / "b_missing_ext"
+    _write_valid_bundle(b10)
+    (b10 / "station.extrinsics.cond.toml").unlink()
+    r10 = station_validate.validate_station_bundle(b10)
+    assert r10.ok(strict=False)
+    assert not r10.ok(strict=True)
+    assert any(f.code == "TOPO_MISSING_EXTRINSICS_COND" for f in r10.findings)
+
+    # 9. [F-04] Non-table domain inside [domains] must fail, while nested [domains.<kind>.<inst>] passes
+    b11 = tmp_path / "b_bad_domain_entry"
+    _write_valid_bundle(b11)
+    (b11 / "station_topology.toml").write_text(
+        'schema_version = 1\nmachine_id = "test-station"\n[domains]\ndaq = "bad"\n',
+        encoding="utf-8",
+    )
+    r11 = station_validate.validate_station_bundle(b11)
+    assert not r11.ok()
+    assert any(f.code == "TOPO_BAD_DOMAINS" for f in r11.findings)
+
+    b12 = tmp_path / "b_nested_domain_table"
+    _write_valid_bundle(b12)
+    (b12 / "station_topology.toml").write_text(
+        (b12 / "station_topology.toml").read_text(encoding="utf-8")
+        + '\n[domains.env.internal]\npresence = "optional"\nrpc_endpoint = "ipc:///run/muon/station_rpc.sock"\nstate_endpoint = "ipc:///run/muon/station_state.sock"\n',
+        encoding="utf-8",
+    )
+    r12 = station_validate.validate_station_bundle(b12)
+    assert r12.ok(strict=True), station_validate.format_report_text(r12)
+
+    # 10. [P2-3] Nested [domains.env.internal] with presence = "required" must enforce SLOW_CONTROL_DOMAINS
+    b13 = tmp_path / "b_nested_required_missing_dev"
+    _write_valid_bundle(b13)
+    (b13 / "station_topology.toml").write_text(
+        (b13 / "station_topology.toml").read_text(encoding="utf-8")
+        + '\n[domains.env.internal]\npresence = "required"\nrpc_endpoint = "ipc:///run/muon/station_rpc.sock"\nstate_endpoint = "ipc:///run/muon/station_state.sock"\n',
+        encoding="utf-8",
+    )
+    r13 = station_validate.validate_station_bundle(b13)
+    assert not r13.ok()
+    assert any(
+        f.code == "MISSING_REQUIRED_DEVICE" and "env/internal" in f.message for f in r13.findings
+    )
+
+    # 11. [P2-2] Underscore alias [domains.env_internal] with presence = "required" must check SLOW_CONTROL_DOMAINS
+    b14 = tmp_path / "b_underscore_required_missing_dev"
+    _write_valid_bundle(b14)
+    (b14 / "station_topology.toml").write_text(
+        (b14 / "station_topology.toml").read_text(encoding="utf-8")
+        + '\n[domains.env_internal]\npresence = "required"\nrpc_endpoint = "ipc:///run/muon/station_rpc.sock"\nstate_endpoint = "ipc:///run/muon/station_state.sock"\n',
+        encoding="utf-8",
+    )
+    r14a = station_validate.validate_station_bundle(b14)
+    assert not r14a.ok()
+    assert any(
+        f.code == "MISSING_REQUIRED_DEVICE" and "env/internal" in f.message for f in r14a.findings
+    )
+    (b14 / "device_map.toml").unlink()
+    r14b = station_validate.validate_station_bundle(b14)
+    assert not r14b.ok()
+    assert any(f.code == "MISSING_DEVICE_MAP" for f in r14b.findings)

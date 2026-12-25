@@ -28,6 +28,14 @@ SLOW_CONTROL_DOMAINS = {
     "vibration/external",
     "pose",
 }
+
+
+def _normalize_slow_control_domain(dname: str) -> str:
+    if dname.startswith("env_") and len(dname) > 4:
+        return "env/" + dname[4:]
+    if dname.startswith("vibration_") and len(dname) > 10:
+        return "vibration/" + dname[10:]
+    return dname
 EMMC_WARN_BYTES = 16 * 1024 * 1024 * 1024  # 16 GiB
 SQLITE_WARN_ROWS = 5_000_000
 
@@ -247,7 +255,7 @@ def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[
             else:
                 seen_bus_unit[key] = cid
         if isinstance(dom, str) and dom:
-            bound_domains.add(dom)
+            bound_domains.add(_normalize_slow_control_domain(dom))
     return bound_domains
 
 
@@ -318,6 +326,11 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
         env = _parse_env_file(env_file)
 
     topo = _load_toml(cfg_path / "station_topology.toml", report) if (cfg_path / "station_topology.toml").is_file() else None
+    extrinsics_cond = (
+        _load_toml(cfg_path / "station.extrinsics.cond.toml", report)
+        if (cfg_path / "station.extrinsics.cond.toml").is_file()
+        else None
+    )
     dmap = _load_toml(cfg_path / "device_map.toml", report) if (cfg_path / "device_map.toml").is_file() else None
     gw = _load_toml(cfg_path / "gateway.toml", report) if (cfg_path / "gateway.toml").is_file() else None
     pipe = _load_toml(cfg_path / "pipeline.toml", report) if (cfg_path / "pipeline.toml").is_file() else None
@@ -390,14 +403,84 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
             _add(report, "ERROR", "CAMPAIGN_BAD_RETHRESH_POLICY", f"rethreshold_policy='{re_pol}' invalid", camp_name)
 
     if topo is not None:
-        domains = topo.get("domains", {})
-        if isinstance(domains, dict):
-            for dname, dcfg in domains.items():
-                if not isinstance(dcfg, dict):
-                    continue
-                pres = dcfg.get("presence")
-                if pres not in VALID_PRESENCE:
-                    _add(report, "ERROR", "TOPO_BAD_PRESENCE", f"domains.{dname}.presence='{pres}' invalid", "station_topology.toml")
+        if "site" in topo or "site_origin_id" in topo:
+            _add(
+                report,
+                "ERROR",
+                "TOPO_LEGACY_SITE_FORBIDDEN",
+                "legacy [site] / site_origin_id is forbidden in station_topology.toml (OD-05); migrate pose to station.extrinsics in v3 conditions",
+                "station_topology.toml",
+            )
+        if extrinsics_cond is None:
+            _add(
+                report,
+                "WARN",
+                "TOPO_MISSING_EXTRINSICS_COND",
+                "station.extrinsics.cond.toml missing alongside station_topology.toml (OD-05)",
+                "station.extrinsics.cond.toml",
+            )
+        if "domains" in topo and not isinstance(topo["domains"], dict):
+            _add(
+                report,
+                "ERROR",
+                "TOPO_BAD_DOMAINS",
+                "'domains' in station_topology.toml must be a TOML table",
+                "station_topology.toml",
+            )
+        else:
+            domains = topo.get("domains", {})
+            if isinstance(domains, dict):
+                def _validate_domain_slot(slot_name: str, dcfg: dict[str, Any]) -> None:
+                    pres = dcfg.get("presence")
+                    if pres not in VALID_PRESENCE:
+                        _add(report, "ERROR", "TOPO_BAD_PRESENCE", f"domains.{slot_name}.presence='{pres}' invalid", "station_topology.toml")
+
+                for dname, dcfg in domains.items():
+                    if not isinstance(dcfg, dict):
+                        _add(
+                            report,
+                            "ERROR",
+                            "TOPO_BAD_DOMAINS",
+                            f"domains.{dname} must be a TOML table",
+                            "station_topology.toml",
+                        )
+                        continue
+                    if dname in ("env", "vibration") and "presence" not in dcfg and "rpc_endpoint" not in dcfg and "url" not in dcfg:
+                        for subname, subcfg in dcfg.items():
+                            if not isinstance(subcfg, dict):
+                                _add(
+                                    report,
+                                    "ERROR",
+                                    "TOPO_BAD_DOMAINS",
+                                    f"domains.{dname}.{subname} must be a TOML table",
+                                    "station_topology.toml",
+                                )
+                                continue
+                            _validate_domain_slot(f"{dname}.{subname}", subcfg)
+                    else:
+                        _validate_domain_slot(dname, dcfg)
+
+    if extrinsics_cond is not None:
+        ctype = extrinsics_cond.get("condition_type")
+        params = extrinsics_cond.get("params")
+        if ctype != "station.extrinsics" or not isinstance(params, dict):
+            _add(
+                report,
+                "ERROR",
+                "EXTRINSICS_COND_INVALID",
+                "station.extrinsics.cond.toml must declare condition_type='station.extrinsics' and [params]",
+                "station.extrinsics.cond.toml",
+            )
+        else:
+            for req_key in ("parent_frame_id", "child_frame_id", "site_origin_id", "t_m", "q_xyzw"):
+                if req_key not in params:
+                    _add(
+                        report,
+                        "ERROR",
+                        "EXTRINSICS_COND_MISSING_FIELD",
+                        f"station.extrinsics.cond.toml [params] missing '{req_key}'",
+                        "station.extrinsics.cond.toml",
+                    )
 
     # 3. Cross-file invariant checks.
     # 3a. IPC Socket Consistency: station_topology.toml <-> gateway.toml <-> muon.env
@@ -519,8 +602,20 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
     station_mode = env.get("MUON_STATION_MODE", "gen1")
     if topo is not None and station_mode == "gen1":
         domains = topo.get("domains", {}) if isinstance(topo.get("domains"), dict) else {}
+        flat_domains: list[tuple[str, dict[str, Any]]] = []
         for dname, dcfg in domains.items():
-            if dname not in SLOW_CONTROL_DOMAINS or not isinstance(dcfg, dict):
+            if not isinstance(dcfg, dict):
+                continue
+            if "presence" not in dcfg and "rpc_endpoint" not in dcfg and "url" not in dcfg:
+                for subname, subcfg in dcfg.items():
+                    if isinstance(subcfg, dict):
+                        flat_domains.append((f"{dname}/{subname}", subcfg))
+            else:
+                flat_domains.append((dname, dcfg))
+        for raw_dname, dcfg in flat_domains:
+            dname = _normalize_slow_control_domain(raw_dname)
+            base_domain = dname.split("/")[0]
+            if dname not in SLOW_CONTROL_DOMAINS and base_domain not in SLOW_CONTROL_DOMAINS:
                 continue
             if dcfg.get("presence") == "required":
                 if dmap is None:
@@ -531,7 +626,9 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
                         f"required slow-control domain '{dname}' has no device_map.toml",
                         "station_topology.toml",
                     )
-                elif dname not in bound_domains:
+                elif dname not in bound_domains and (
+                    "/" in dname or not any(b.startswith(dname + "/") for b in bound_domains)
+                ):
                     _add(
                         report,
                         "ERROR",

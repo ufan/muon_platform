@@ -29,17 +29,7 @@ instrument = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 # Shared with station RPC endpoint by default (e.g., ipc:///tmp/muon_station_rpc.ipc on non-systemd bench configs).
 config = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 pipeline = "ipc://@RUNTIME_DIR@/pipe_rpc.sock"
-daq = "ipc://@RUNTIME_DIR@/daq_rpc.sock"
 telemetry_history = "ipc://@RUNTIME_DIR@/telem_history_rpc.sock"
-lv = "ipc://@RUNTIME_DIR@/station_rpc.sock"
-hv = "ipc://@RUNTIME_DIR@/station_rpc.sock"
-gas = "ipc://@RUNTIME_DIR@/station_rpc.sock"
-"env/internal" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
-"env/external" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
-"vibration/internal" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
-"vibration/external" = "ipc://@RUNTIME_DIR@/station_rpc.sock"
-pose = "ipc://@RUNTIME_DIR@/station_rpc.sock"
-regime = "ipc://@RUNTIME_DIR@/station_rpc.sock"
 
 [ui]
 default_app = "operator"

@@ -12,3 +12,8 @@ iterations:
     status: active
     proposal: platform/iterations/2026-12-instrument-control-iteration-1/proposal.md
     tasks: platform/iterations/2026-12-instrument-control-iteration-1/tasks.md
+  - id: conditions-iteration-1
+    domain: conditions
+    status: active
+    proposal: platform/iterations/2026-12-conditions-iteration-1/proposal.md
+    tasks: platform/iterations/2026-12-conditions-iteration-1/tasks.md

@@ -1,0 +1,55 @@
+# ADR-029 End-to-End Calibration Lifecycle Management, Structured `[calibration]` Certificates, Two-Phase Hardware Canary / Probation Rollback & `epoch_dependencies` Cascade Governance
+
+Status: Accepted (confirmed by owner 2026-12-22; dedicated calibration governance companion forming the 4-ADR conditions suite with [ADR-026](ADR-026_unified_conditions_architecture_iov_and_precedence.md), [ADR-027](ADR-027_conditions_history_viewer_semantic_diff_and_offline_editor.md), and [ADR-028](ADR-028_canonical_condition_representation_formats_genesis_and_legacy_converter.md))
+Extends: [ADR-015](ADR-015_repository_and_instrument_layering.md), [ADR-021](ADR-021_unified_boost_histogram_alignment_lifecycle_and_modular_qc.md), [ADR-023](ADR-023_instrument_control_model_and_recipes.md), [ADR-025](ADR-025_control_authority_and_access_governance.md), [ADR-026](ADR-026_unified_conditions_architecture_iov_and_precedence.md), [ADR-027](ADR-027_conditions_history_viewer_semantic_diff_and_offline_editor.md), [ADR-028](ADR-028_canonical_condition_representation_formats_genesis_and_legacy_converter.md)
+Partially supersedes:
+- [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md) (§1 & §3: ad-hoc `CampaignConfig`-coupled threshold extraction and pre-canary `online` pedestal publication)
+- [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md) (§3b: unguarded online calibration commits without post-activation probation rollback)
+- [ADR-021](ADR-021_unified_boost_histogram_alignment_lifecycle_and_modular_qc.md) (§2: direct `--publish-conditions` CLI mutation replaced by `[calibration]` certificates, Candidate Overlays, and 5-gate `promote`)
+Related: [conditions glossary](../architecture/conditions_glossary.md), [conditions use cases & user guide](../architecture/conditions_use_cases_and_guide.md), [core/docs/conditions.md](../../../core/docs/conditions.md), [contracts/system/conditions/conditions_db_v3_schema.sql](../../../contracts/system/conditions/conditions_db_v3_schema.sql)
+
+## Decision
+
+1. **Unified Five-Stage Calibration Lifecycle Across Autonomous Stations, Lab & Offline R&D:**
+   Every `CalibratedEpoch` condition (`planar.pedestal`, `planar.trigger_threshold`, `planar.alignment`, `planar.chamber_response`, and detector plugins such as `tpc.electronics_calib` / `tpc.drift_calib`) progresses through one explicit 5-stage state machine rather than ad-hoc solver writes:
+   - **Stage 1 — Triggering & Non-Blocking Staleness (`recommended_max_age_s`):**
+     - *Scheduled / Staleness:* Exceeding `ConditionTypeTraits.recommended_max_age_s` (`7 d` pedestals/thresholds; `180 d` alignment) surfaces a non-blocking `CalibrationStale` (`NAMUR NE 107` *Maintenance Required*) health badge on `/monitor/`, `/operator/`, and `muonctl` without closing `valid_to_ns` or halting live acquisition, scheduling autonomous recalibration at the next recipe maintenance window.
+     - *Event-Driven:* `InstrumentCore` triggers recalibration on Day-0 `bootstrap_required`, post-`planar.channel_map` `Class U2` upgrade, `station.attitude` `tilt_shifted` settling, `vibration` `post_shock_settled`, or repeated trigger-rate/residual `OnlineQc` drift.
+   - **Stage 2 — Input Dataset Qualification Gate (Before Fitting):**
+     - Solvers reject unqualified raw inputs up front: `BaselineExtractor` verifies `0x0F` forced-trigger baseline mode, minimum frames per ADM, and settled `gas.operating_state` / `station.context` (`noise_level != extreme`); `AlignmentCalibrator` and `ChamberResponseTuner` verify minimum multi-angle track statistics inside `calib_core_box_mm` and bounded `condition_number` (`twist_weak_mode` / `z_sag` observability check).
+   - **Stage 3 — Solver Extraction With Mandatory `[calibration]` Certificate Into Quarantine (`work_dir` or `trial.cond.db`):**
+     - Every calibration solver opens `--db` **strictly `SQLITE_OPEN_READONLY`** and emits self-contained `.cond.toml` / `.cond.ecsv` documents carrying `[meta] + [calibration] + [params]` into `stationd` `work_dir` (online) or a single-file `Tier P2` Candidate Overlay `trial.cond.db` (offline).
+   - **Stage 4 — Qualification & Canary Verification Gate:**
+     - *Online:* Two-phase hardware `0x04` canary verification + post-activation `PROBATION` watchdog (§3).
+     - *Offline:* Codec semantic diff (`DiffPayloads`) + `Muon::Qc` replay scoring (`qc_evidence_sha256`, §4).
+   - **Stage 5 — Atomic Commit / 5-Gate Promotion & `epoch_dependencies` Cascade Check (§5):**
+     - Commits atomically to `online` (solely via `muon_stationd`) or `reconciled`/branch timelines (solely via `muon-pipe conditions promote`), appending an immutable `cond_promotions` audit record.
+
+2. **Structured `[calibration]` Certificate Contract (Traceability Without Polluting `[params]` SHA-256):**
+   - To preserve **both** full calibration recipe traceability (`k_sigma`, input baseline files, fit residuals) **and** exact content deduplication of `[params]` (`payload_sha256`), every `CalibratedEpoch` `.cond.toml` and `.cond.ecsv` carries a schema-validated **`[calibration]`** block (`calibration_certificate.schema.json`, excluded from `payload_sha256` and persisted per validity window in **`cond_validity_windows.calibration_json`** so deduplicated `A -> B -> A` or identical-integer `[params]` runs never overwrite or lose their specific run certificate):
+     1. **`[calibration.inputs]`:** `source_runs = [{ run_id, segment_files, sha256 }]` and `upstream_conditions = { "<condition_type>" = "<payload_sha256>" }` (recording the exact `planar.channel_map` and/or `planar.pedestal` against which the solver ran).
+     2. **`[calibration.method]`:** `solver` (`"BaselineExtractor" | "ThresholdBuilder" | "MillepedeAligner" | "ChamberResponseTuner"`), `core_git_sha`, and `solver_params` (e.g., `{ estimator = "guo_lm_3x3", min_frames_per_adm = 1000 }` for pedestals; `{ k_sigma = 3.5, min_delta_adc = 128, max_delta_adc = 8192 }` for thresholds; `{ pinned_translation_chambers = [0, 2], pinned_rotation_chambers = [0] }` for alignment).
+     3. **`[calibration.diagnostics]`:** Machine-checked fit quality summary (`{ good_count, masked_candidate_count, open_bond_count }` for pedestals; `{ budget_passed, masked_noisy_count, max_view_masked_frac }` for thresholds; `{ converged, tracks_used, condition_number, rms_residual_before_mm, rms_residual_after_mm, twist_weak_mode_mrad_per_m }` for alignment; `{ tracks_evaluated, loo_pull_mad, qualified }` for chamber response).
+
+3. **Online Two-Phase Hardware Canary Commit & Post-Activation `PROBATION` Watchdog:**
+   - **Zero Pre-Canary `online` Pollution:** During online `pedestal_calib`, spawned `muon-pipe` child solvers write staged `.cond.ecsv` files + `[calibration]` certificates to `work_dir` without opening `conditions.db` writable. `InstrumentCore` uploads the candidate `0x04` thresholds to `muon_daqd` (`DaqStatus.active_threshold_sha256`) and runs `canary_verify` **before** touching `online`. If `canary_verify` fails (`rollback_lkg`), `InstrumentCore` restores LKG `0x04` thresholds and logs `hardware_rollback_lkg` in `cond_promotions` with **zero bad windows written to `online`**. Only after `canary_verify` passes does `muon_stationd` commit `(planar.pedestal, planar.trigger_threshold)` atomically onto `online`.
+   - **Post-Activation `PROBATION` Auto-Revert to LKG:** Every live `Sync-2` upgrade or autonomous calibration commit enters a crash-safe `PROBATION` window (`probation_state.json`, `max(300 s, 200 tracks)`). If `daq_frame_rate_hz` drops to `~0 Hz` (blind detector), surges `>10×` (threshold noise storm), or `muon_online_pipe` crash-loops, `stationd` automatically appends `[t_revert, +inf) -> prev_lkg_sha256` on `online`, restores LKG FPGA `0x04` DACs, and records `watchdog_auto_revert` (preserving `[t_act, t_revert)` forensically).
+
+4. **Offline Multi-Method Calibration R&D, 5-Gate `promote` & Atomic `--revert`:**
+   - Analysts compare competing solver methods (`Method A` vs. `Method B`) across sparse single-file `Tier P2` Candidate Overlays (`trial_A.cond.db`, `trial_B.cond.db`); discarding losers (`rm -f`) leaves zero bytes in `conditions.db`.
+   - `muon-pipe conditions promote` enforces 5 gates before writing to `reconciled` (or study branches): (1) schema + local `IConditionCodec::Compile()` + RFC 8785 `[params]` `sha256`, (2) `station_id` + `[calibration.inputs.upstream_conditions]` match against active `epoch_dependencies`, (3) target timeline $\neq$ `online`, (4) passing `Muon::Qc` `qc_evidence_sha256` (or audited `FORCED_MANUAL`), and (5) immutable `cond_promotions` ledger + optional locked `Condition Set` (`cond_set_cuts`). `promote --revert <promotion_id>` atomically appends matching `is_revert_to_parent = 1` tombstones.
+
+5. **Directed Acyclic `epoch_dependencies` Invalidation & Recalibration Cascade Governance:**
+   - Upstream structural changes enforce deterministic cascade rules over the acyclic dependency graph (`planar.geometry -> {channel_map, trigger_logic, chamber_response}`; `planar.channel_map -> {pedestal, alignment}`; `(channel_map, pedestal) -> trigger_threshold`):
+     - **Online (`Sync-2` / Commissioning):** Activating a new `planar.channel_map` (`Class U2`) invalidates active `planar.pedestal` and `planar.trigger_threshold`, mandating an immediate `0x0F` pedestal + threshold + canary extraction inside `CONTROLLED_QUIESCE_NOW` before resuming `CosmicAcquire` (and flagging `planar.alignment` as `CalibrationStale` for track-based re-alignment).
+     - **Offline (`plan` / `promote` / `inspect --explain`):** Attempting to promote or bind a `CalibratedEpoch` whose `[calibration.inputs.upstream_conditions]` `sha256` conflicts with the effective upstream `planar.channel_map` or `planar.geometry` over `[valid_from, valid_to)` fails `Gate 2` (unless explicitly re-verified and overridden with `FORCED_MANUAL`).
+
+## Why
+
+- Preserves complete metrological traceability (`ISO/IEC 17025` inputs, solver hyperparameters like `k_sigma`, and fit residuals) per validity window without sacrificing `[params]` content-hash deduplication, while preventing unverified or mismatched calibrations from blinding a remote 7×24 tunnel station or polluting authoritative `conditions.db`.
+
+## Consequences
+
+- `contracts/` adds `calibration_certificate.schema.json` (verified in `check_schemas.py`) and `cond_validity_windows.calibration_json` in [conditions_db_v3_schema.sql](../../../contracts/system/conditions/conditions_db_v3_schema.sql).
+- `core/calibration/` (`BaselineExtractor`, `ThresholdBuilder`, `AlignmentCalibrator`, `ChamberResponseTuner`) enforces Stage-2 input qualification, read-only `--db` access, and `[calibration]` certificate emission into `work_dir` / `--out-candidate`; `core/conditions/` enforces `Gate 2` `upstream_conditions` cascade checks in `plan`, `promote`, and `inspect --explain`.
+- `instrument/` wires two-phase `work_dir` → `0x04` canary → `online` commit, `probation_state.json` watchdog auto-revert to LKG, `CalibrationStale` badges, and mandatory post-`channel_map` `0x0F` recalibration in `CONTROLLED_QUIESCE_NOW`.

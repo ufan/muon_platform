@@ -1,6 +1,6 @@
 # ADR-021 Unified `Boost.Histogram`, Infrequent QC-Gated Detector Alignment, Dual 3D/2D Track Fitters & Modular `Muon::Qc`
 
-Status: Accepted (2026-12-09)
+Status: Accepted (2026-12-09; partially superseded by [ADR-026](ADR-026_unified_conditions_architecture_iov_and_precedence.md), [ADR-028](ADR-028_canonical_condition_representation_formats_genesis_and_legacy_converter.md), and [ADR-029](ADR-029_calibration_lifecycle_management_certificates_and_cascade_governance.md): replaces stage-divergent `--mount-rotation` precedence with unified 3-tier `P3 > P2 > P1` + `[conditions.{sources,defaults,bindings}]`, replaces in-place `--publish-conditions` writes with `[calibration]` certificates + Candidate Overlays + 5-gate `promote`, renames `detector_alignment` / `layer_tuning_profile` into orthogonal `planar.alignment` / `planar.chamber_response` (`chamber -> views[]`), and upgrades solid-rectangle `AngularExposureQc` to `ExposureEpochSummary` + `IAcceptanceModel`)
 Extends: [ADR-017](ADR-017_calibration_dqm_conditions_and_instrument_coordination.md), [ADR-018](ADR-018_multi_domain_instrument_context_pose_and_threshold_model.md), [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md), [ADR-020](ADR-020_v3_modular_contracts_edm_layering_and_webui.md)
 
 ## Decision
