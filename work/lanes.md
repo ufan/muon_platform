@@ -129,21 +129,30 @@ muon wt rm ui-polish
 
 ---
 
-## 6. Merging lanes back to trunk (human-gated semantic conflict check)
+## 6. Merging lanes back to trunk (skill `muon-lane-integrate`)
 
-Parallel lanes naturally diverge while in flight. Resolving conflicts when landing a lane back onto
-`main` is the developer/integrator's responsibility—and **automatic agent approval is unsafe here**
-because two lanes can touch *different* files (e.g., Lane A updates a shared `.proto`, validator, or
-`templates/systemd/*.toml`; Lane B adds a new consumer assuming the old shape) and produce **zero
-Git merge conflicts** while silently breaking trunk semantics.
+Parallel lanes naturally diverge while in flight. Integrating one or more lanes back onto trunk
+follows the **`muon-lane-integrate`** skill (`platform/.agents/skills/muon-lane-integrate/SKILL.md`),
+treating the integrator as **System Architect** across three mandatory tiers:
 
-Before merging any lane branch into `main`:
-
-1. **Rebase onto current `main` and inspect intervening trunk commits** (`git log <base_sha>..main`)
-   for contract, config-schema, template, or validator changes.
-2. **Verify post-rebase** (`muon verify` across the lane's `[rw]` repos **and** affected downstream
-   consumers).
-3. **Human / independent semantic review**: require explicit owner sign-off (or a separate read-only
-   reviewer session—never the authoring session) checking specifically for silent semantic drift and
-   duplicated schemas before fast-forwarding/merging `main`.
+1. **Tier 1 — Mechanical (Textual Git) Conflicts**: Stage integrations inside an isolated staging
+   lane (`muon wt create`) in topological dependency order (`repository_model.md`). Choose
+   `git merge --no-ff` vs. `rebase` from the branch DAG (preserving commit SHAs when stacked lanes
+   or audit records reference them), and never resolve conflicts with whole-file `--ours`/`--theirs`
+   or `git checkout <ref> -- <file>`.
+2. **Tier 2 — Semantic Conflicts (Zero-Git-Conflict Silent Breakage)**: Audit overlapping
+   auto-merged diffs and untouched downstream consumer repos for silent drift across domain/wire
+   invariants, IDL/plugin-ABI/codegen parity, `[ro]` worktree boundary gaps, multi-layer
+   schema/validator alignment, build/DAG-quarantine/target-staging rules, and local repo `AGENTS.md`
+   constraints.
+3. **Tier 3 — Architectural Conflict & Supersession Consistency**: Diagnose and build upon the
+   latest architecture from current/superseding ADRs and structural refactors. When one lane built
+   against an older internal structure that another lane refactored, port the capability cleanly
+   onto the newer architecture and remove predated helpers or parallel paths—never downgrade a newer
+   abstraction to make an older diff compile.
+4. **Verification & Human-Gated Sign-Off**: Run `T1` (`muon verify` across modified and downstream
+   repos, spec validation, `muon doctor`, `muon agents sync --check`), `T3` (`asan`/`tsan` on merged
+   native concurrency/IPC/ABI repos), `muon-cross-target` when native product repos change, and an
+   **independent non-author read-only semantic review** before fast-forwarding trunk with explicit
+   owner approval.
 
