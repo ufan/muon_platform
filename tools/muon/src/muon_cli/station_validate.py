@@ -6,6 +6,7 @@ import csv
 import json
 import os
 import pathlib
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -206,56 +207,328 @@ def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
                     _add(report, "ERROR", "GATEWAY_UNKNOWN_SECURITY_KEY", f"unknown [security] key '{sk}'", "gateway.toml")
 
 
+VALID_BUS_TRANSPORTS = {"modbus_rtu", "modbus_tcp", "canfd", "scpi", "sim", "replay"}
+VALID_BUS_URI_RE = re.compile(r"^(?:rtu|rtu-tcp|tcp|canfd|scpi|sim|replay)://.+")
+VALID_MUX_URI_RE = re.compile(r"^tcp://.+")
+MAX_CAN_NODE_ID = 0x1FFFFFFF
+
+
 def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[str]:
     buses = dmap.get("buses", {})
-    devices = dmap.get("devices", [])
     bound_domains: set[str] = set()
-    if not isinstance(buses, dict):
-        _add(report, "ERROR", "DEVMAP_BAD_BUSES", "[buses] must be a table", "device_map.toml")
-        return bound_domains
-    if not isinstance(devices, list):
-        _add(report, "ERROR", "DEVMAP_BAD_DEVICES", "[[devices]] must be a list", "device_map.toml")
+    if not isinstance(buses, dict) or not buses:
+        _add(report, "ERROR", "DEVMAP_BAD_BUSES", "[buses] must be a non-empty table", "device_map.toml")
         return bound_domains
 
-    seen_bus_unit: dict[tuple[str, int], str] = {}
-    for idx, dev in enumerate(devices):
-        if not isinstance(dev, dict):
-            _add(report, "ERROR", "DEVMAP_BAD_DEVICE_ENTRY", f"devices[{idx}] must be a table", "device_map.toml")
+    for bus_id, bcfg in buses.items():
+        if not isinstance(bus_id, str) or not bus_id or not isinstance(bcfg, dict):
+            _add(report, "ERROR", "DEVMAP_BAD_BUS_ENTRY", f"bus '{bus_id}' must be a table", "device_map.toml")
             continue
-        bus_id = dev.get("bus_id")
-        unit_id = dev.get("unit_id")
-        dom = dev.get("domain_instance")
-        cid = str(dev.get("component_id", f"devices[{idx}]"))
-        if not isinstance(bus_id, str) or bus_id not in buses:
+        uri = bcfg.get("uri")
+        if not isinstance(uri, str) or not VALID_BUS_URI_RE.match(uri):
             _add(
                 report,
                 "ERROR",
-                "DEVMAP_UNKNOWN_BUS",
-                f"device '{cid}' references undefined bus_id '{bus_id}'",
+                "DEVMAP_BAD_BUS_URI",
+                f"bus '{bus_id}' has invalid uri {uri!r} (expected scheme rtu|rtu-tcp|tcp|canfd|scpi|sim|replay://...)",
                 "device_map.toml",
             )
-        if not isinstance(unit_id, int) or isinstance(unit_id, bool) or not (0 <= unit_id <= 255):
-            _add(
-                report,
-                "ERROR",
-                "DEVMAP_BAD_UNIT_ID",
-                f"device '{cid}' has invalid unit_id {unit_id!r}",
-                "device_map.toml",
-            )
-        elif isinstance(bus_id, str):
-            key = (bus_id, unit_id)
-            if key in seen_bus_unit:
+        if "transport" in bcfg:
+            transport = bcfg["transport"]
+            if not isinstance(transport, str) or transport not in VALID_BUS_TRANSPORTS:
                 _add(
                     report,
                     "ERROR",
-                    "DEVMAP_DUPLICATE_BUS_UNIT",
-                    f"duplicate (bus_id='{bus_id}', unit_id={unit_id}) between '{seen_bus_unit[key]}' and '{cid}'",
+                    "DEVMAP_BAD_BUS_TRANSPORT",
+                    f"bus '{bus_id}' has invalid transport {transport!r}",
+                    "device_map.toml",
+                )
+        if "mux_listen_uri" in bcfg:
+            mux = bcfg["mux_listen_uri"]
+            if not isinstance(mux, str) or (mux != "" and not VALID_MUX_URI_RE.match(mux)):
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_BAD_MUX_URI",
+                    f"bus '{bus_id}' mux_listen_uri {mux!r} must use tcp:// scheme",
+                    "device_map.toml",
+                )
+
+    sv = dmap.get("schema_version", 1)
+    if isinstance(sv, bool) or not isinstance(sv, int):
+        _add(
+            report,
+            "ERROR",
+            "DEVMAP_BAD_SCHEMA_VERSION",
+            f"schema_version={sv!r} must be an integer (1 or 2)",
+            "device_map.toml",
+        )
+        return bound_domains
+
+    if sv == 1:
+        devices = dmap.get("devices", [])
+        if not isinstance(devices, list):
+            _add(report, "ERROR", "DEVMAP_BAD_DEVICES", "[[devices]] must be a list", "device_map.toml")
+            return bound_domains
+
+        seen_bus_unit: dict[tuple[str, int], str] = {}
+        for idx, dev in enumerate(devices):
+            if not isinstance(dev, dict):
+                _add(report, "ERROR", "DEVMAP_BAD_DEVICE_ENTRY", f"devices[{idx}] must be a table", "device_map.toml")
+                continue
+            bus_id = dev.get("bus_id")
+            unit_id = dev.get("unit_id")
+            dom = dev.get("domain_instance")
+            cid = str(dev.get("component_id", f"devices[{idx}]"))
+            if not isinstance(bus_id, str) or bus_id not in buses:
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_UNKNOWN_BUS",
+                    f"device '{cid}' references undefined bus_id '{bus_id}'",
+                    "device_map.toml",
+                )
+            if not isinstance(unit_id, int) or isinstance(unit_id, bool) or not (0 <= unit_id <= 255):
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_BAD_UNIT_ID",
+                    f"device '{cid}' has invalid unit_id {unit_id!r}",
+                    "device_map.toml",
+                )
+            elif isinstance(bus_id, str):
+                key = (bus_id, unit_id)
+                if key in seen_bus_unit:
+                    _add(
+                        report,
+                        "ERROR",
+                        "DEVMAP_DUPLICATE_BUS_UNIT",
+                        f"duplicate (bus_id='{bus_id}', unit_id={unit_id}) between '{seen_bus_unit[key]}' and '{cid}'",
+                        "device_map.toml",
+                    )
+                else:
+                    seen_bus_unit[key] = cid
+            if isinstance(dom, str) and dom:
+                bound_domains.add(_normalize_slow_control_domain(dom))
+        return bound_domains
+
+    if sv == 2:
+        raw_boards = dmap.get("boards")
+        boards: dict[str, dict[str, Any]] = {}
+        if raw_boards is not None:
+            if not isinstance(raw_boards, dict):
+                _add(report, "ERROR", "DEVMAP_BAD_BOARDS", "[boards] must be a table", "device_map.toml")
+            else:
+                seen_board_slaves: dict[tuple[str, int], str] = {}
+                seen_board_nodes: dict[tuple[str, int], str] = {}
+                for board_id, brd in raw_boards.items():
+                    if not isinstance(board_id, str) or not board_id or not isinstance(brd, dict):
+                        _add(
+                            report,
+                            "ERROR",
+                            "DEVMAP_BAD_BOARD_ENTRY",
+                            f"board '{board_id}' must be a table",
+                            "device_map.toml",
+                        )
+                        continue
+                    boards[board_id] = brd
+                    bus_id = brd.get("bus_id")
+                    if not isinstance(bus_id, str) or not bus_id or bus_id not in buses:
+                        _add(
+                            report,
+                            "ERROR",
+                            "DEVMAP_UNKNOWN_BUS",
+                            f"board '{board_id}' references undefined bus_id '{bus_id}'",
+                            "device_map.toml",
+                        )
+                    model = brd.get("model")
+                    if not isinstance(model, str) or not model.strip():
+                        _add(
+                            report,
+                            "ERROR",
+                            "DEVMAP_BAD_BOARD_MODEL",
+                            f"board '{board_id}' missing non-empty string model",
+                            "device_map.toml",
+                        )
+                    addr = brd.get("address")
+                    if not isinstance(addr, dict) or not addr:
+                        _add(
+                            report,
+                            "ERROR",
+                            "DEVMAP_BAD_BOARD_ADDRESS",
+                            f"board '{board_id}' missing non-empty address table",
+                            "device_map.toml",
+                        )
+                    else:
+                        if "slave_id" in addr or "unit_id" in addr:
+                            sid = addr["slave_id"] if "slave_id" in addr else addr["unit_id"]
+                            if isinstance(sid, bool) or not isinstance(sid, int) or not (1 <= sid <= 247):
+                                _add(
+                                    report,
+                                    "ERROR",
+                                    "DEVMAP_BAD_SLAVE_ID",
+                                    f"board '{board_id}' has invalid slave_id/unit_id {sid!r} (must be in [1, 247])",
+                                    "device_map.toml",
+                                )
+                            elif isinstance(bus_id, str) and bus_id:
+                                skey = (bus_id, sid)
+                                if skey in seen_board_slaves:
+                                    _add(
+                                        report,
+                                        "ERROR",
+                                        "DEVMAP_DUPLICATE_BUS_SLAVE",
+                                        f"duplicate (bus_id='{bus_id}', slave_id/unit_id={sid}) between '{seen_board_slaves[skey]}' and '{board_id}'",
+                                        "device_map.toml",
+                                    )
+                                else:
+                                    seen_board_slaves[skey] = board_id
+                        if "node_id" in addr:
+                            nid = addr["node_id"]
+                            if isinstance(nid, bool) or not isinstance(nid, int) or not (0 <= nid <= MAX_CAN_NODE_ID):
+                                _add(
+                                    report,
+                                    "ERROR",
+                                    "DEVMAP_BAD_NODE_ID",
+                                    f"board '{board_id}' has invalid node_id {nid!r} (must be in [0, 0x1FFFFFFF])",
+                                    "device_map.toml",
+                                )
+                            elif isinstance(bus_id, str) and bus_id:
+                                nkey = (bus_id, nid)
+                                if nkey in seen_board_nodes:
+                                    _add(
+                                        report,
+                                        "ERROR",
+                                        "DEVMAP_DUPLICATE_BUS_NODE",
+                                        f"duplicate (bus_id='{bus_id}', node_id={nid}) between '{seen_board_nodes[nkey]}' and '{board_id}'",
+                                        "device_map.toml",
+                                    )
+                                else:
+                                    seen_board_nodes[nkey] = board_id
+                        if "endpoint" in addr:
+                            ep = addr["endpoint"]
+                            if not isinstance(ep, str) or not ep.strip():
+                                _add(
+                                    report,
+                                    "ERROR",
+                                    "DEVMAP_BAD_BOARD_ENDPOINT",
+                                    f"board '{board_id}' address.endpoint must be a non-empty string",
+                                    "device_map.toml",
+                                )
+                    if "params" in brd and not isinstance(brd["params"], dict):
+                        _add(
+                            report,
+                            "ERROR",
+                            "DEVMAP_BAD_BOARD_PARAMS",
+                            f"board '{board_id}' params must be a table",
+                            "device_map.toml",
+                        )
+
+        if "bindings" not in dmap or not isinstance(dmap["bindings"], list):
+            _add(report, "ERROR", "DEVMAP_MISSING_BINDINGS", "device_map v2 requires [[bindings]] list", "device_map.toml")
+            return bound_domains
+
+        seen_domains: set[str] = set()
+        for idx, bnd in enumerate(dmap["bindings"]):
+            if not isinstance(bnd, dict):
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_BAD_BINDING_ENTRY",
+                    f"bindings[{idx}] must be a table",
+                    "device_map.toml",
+                )
+                continue
+            dom = bnd.get("domain_instance")
+            label = dom if isinstance(dom, str) and dom.strip() else f"bindings[{idx}]"
+            if not isinstance(dom, str) or not dom.strip():
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_BAD_BINDING_DOMAIN",
+                    f"bindings[{idx}] missing non-empty domain_instance",
+                    "device_map.toml",
+                )
+            elif dom in seen_domains:
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_DUPLICATE_DOMAIN_BINDING",
+                    f"duplicate binding for domain_instance '{dom}'",
                     "device_map.toml",
                 )
             else:
-                seen_bus_unit[key] = cid
-        if isinstance(dom, str) and dom:
-            bound_domains.add(_normalize_slow_control_domain(dom))
+                seen_domains.add(dom)
+                bound_domains.add(_normalize_slow_control_domain(dom))
+
+            backend = bnd.get("backend")
+            if not isinstance(backend, str) or not backend.strip():
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_BAD_BINDING_BACKEND",
+                    f"binding '{label}' missing non-empty backend",
+                    "device_map.toml",
+                )
+
+            if "params" in bnd:
+                params = bnd["params"]
+                if not isinstance(params, dict):
+                    _add(
+                        report,
+                        "ERROR",
+                        "DEVMAP_BAD_BINDING_PARAMS",
+                        f"binding '{label}' params must be a table",
+                        "device_map.toml",
+                    )
+                else:
+                    bref = params.get("board")
+                    if bref is not None:
+                        if not isinstance(bref, str):
+                            _add(
+                                report,
+                                "ERROR",
+                                "DEVMAP_BAD_BOARD_REF",
+                                f"binding '{label}' params.board must be a string",
+                                "device_map.toml",
+                            )
+                        elif bref and bref not in boards:
+                            _add(
+                                report,
+                                "ERROR",
+                                "DEVMAP_UNKNOWN_BOARD",
+                                f"binding '{label}' references unknown board '{bref}'",
+                                "device_map.toml",
+                            )
+                    channels = params.get("channels")
+                    if isinstance(channels, list):
+                        for cidx, ch in enumerate(channels):
+                            if isinstance(ch, dict) and "board" in ch:
+                                cbref = ch["board"]
+                                if not isinstance(cbref, str):
+                                    _add(
+                                        report,
+                                        "ERROR",
+                                        "DEVMAP_BAD_BOARD_REF",
+                                        f"binding '{label}' params.channels[{cidx}].board must be a string",
+                                        "device_map.toml",
+                                    )
+                                elif cbref and cbref not in boards:
+                                    _add(
+                                        report,
+                                        "ERROR",
+                                        "DEVMAP_UNKNOWN_BOARD",
+                                        f"binding '{label}' channel[{cidx}] references unknown board '{cbref}'",
+                                        "device_map.toml",
+                                    )
+        return bound_domains
+
+    _add(
+        report,
+        "ERROR",
+        "DEVMAP_BAD_SCHEMA_VERSION",
+        f"unsupported schema_version={sv!r} (expected 1 or 2)",
+        "device_map.toml",
+    )
     return bound_domains
 
 

@@ -378,3 +378,213 @@ unit_id = 1
     r14b = station_validate.validate_station_bundle(b14)
     assert not r14b.ok()
     assert any(f.code == "MISSING_DEVICE_MAP" for f in r14b.findings)
+
+
+def test_validate_device_map_v2_valid_canfd_scpi_boards_and_bindings(tmp_path: pathlib.Path) -> None:
+    bundle = tmp_path / "v2_valid"
+    _write_valid_bundle(bundle)
+    (bundle / "device_map.toml").write_text(
+        """
+schema_version = 2
+machine_id = "test-v2-station"
+
+[buses.bus_can]
+transport = "canfd"
+uri = "canfd://can0?bitrate=1000000&dbitrate=5000000"
+
+[buses.bus_scpi]
+transport = "scpi"
+uri = "scpi://192.168.0.50:5025"
+
+[buses.bus_rtu]
+transport = "modbus_rtu"
+uri = "rtu:///dev/ttyS0?baud=19200"
+
+[boards.psb_hv_a]
+bus_id = "bus_can"
+model = "psb_vc_v2"
+[boards.psb_hv_a.address]
+node_id = 0x10
+
+[boards.psb_hv_b]
+bus_id = "bus_rtu"
+model = "psb_vc_v1"
+[boards.psb_hv_b.address]
+slave_id = 8
+
+[boards.psu_bench]
+bus_id = "bus_scpi"
+model = "keysight_e36312a"
+[boards.psu_bench.address]
+endpoint = "192.168.0.50:5025"
+
+[[bindings]]
+domain_instance = "hv"
+backend = "psb_shared_vc"
+[bindings.params]
+board = "psb_hv_a"
+channels = [
+  { channel = 0, board = "psb_hv_a", sub_ch = 0 },
+  { channel = 1, board = "psb_hv_b", sub_ch = 1 },
+]
+
+[[bindings]]
+domain_instance = "lv"
+backend = "scpi_psu"
+[bindings.params]
+board = "psu_bench"
+""",
+        encoding="utf-8",
+    )
+    rep = station_validate.validate_station_bundle(bundle)
+    assert rep.ok(strict=True), station_validate.format_report_text(rep)
+
+
+def test_validate_device_map_v2_errors(tmp_path: pathlib.Path) -> None:
+    # 1. Boolean and unsupported schema_version
+    for sv_line in ("schema_version = true\n", "schema_version = false\n", "schema_version = 99\n"):
+        b = tmp_path / f"sv_{abs(hash(sv_line))}"
+        _write_valid_bundle(b)
+        (b / "device_map.toml").write_text(
+            sv_line
+            + 'machine_id = "m"\n[buses.b0]\nuri = "canfd://can0"\n[[bindings]]\ndomain_instance = "hv"\nbackend = "psb"\n',
+            encoding="utf-8",
+        )
+        r = station_validate.validate_station_bundle(b)
+        assert not r.ok()
+        assert any(f.code == "DEVMAP_BAD_SCHEMA_VERSION" for f in r.findings)
+
+    # 2. Invalid bus URI scheme and invalid transport
+    b_uri = tmp_path / "bad_uri"
+    _write_valid_bundle(b_uri)
+    (b_uri / "device_map.toml").write_text(
+        """
+schema_version = 2
+machine_id = "m"
+[buses.bad]
+transport = "i2c_raw"
+uri = "http://not-a-bus"
+[[bindings]]
+domain_instance = "hv"
+backend = "psb"
+""",
+        encoding="utf-8",
+    )
+    r_uri = station_validate.validate_station_bundle(b_uri)
+    assert not r_uri.ok()
+    codes_uri = {f.code for f in r_uri.findings}
+    assert "DEVMAP_BAD_BUS_URI" in codes_uri
+    assert "DEVMAP_BAD_BUS_TRANSPORT" in codes_uri
+
+    # 3. Missing [[bindings]] in v2
+    b_nobind = tmp_path / "no_bindings"
+    _write_valid_bundle(b_nobind)
+    (b_nobind / "device_map.toml").write_text(
+        """
+schema_version = 2
+machine_id = "m"
+[buses.bus_can]
+uri = "canfd://can0"
+""",
+        encoding="utf-8",
+    )
+    r_nobind = station_validate.validate_station_bundle(b_nobind)
+    assert not r_nobind.ok()
+    assert any(f.code == "DEVMAP_MISSING_BINDINGS" for f in r_nobind.findings)
+
+    # 4. Duplicate (bus_id, node_id), duplicate (bus_id, slave_id|unit_id), out-of-range node_id, undefined bus_id
+    b_boards = tmp_path / "bad_boards"
+    _write_valid_bundle(b_boards)
+    (b_boards / "device_map.toml").write_text(
+        """
+schema_version = 2
+machine_id = "m"
+[buses.bus_can]
+uri = "canfd://can0"
+[buses.bus_rtu]
+uri = "rtu:///dev/ttyS0"
+
+[boards.can_a]
+bus_id = "bus_can"
+model = "psb"
+[boards.can_a.address]
+node_id = 42
+
+[boards.can_b]
+bus_id = "bus_can"
+model = "psb"
+[boards.can_b.address]
+node_id = 42
+
+[boards.can_oor]
+bus_id = "bus_can"
+model = "psb"
+[boards.can_oor.address]
+node_id = 536870912
+
+[boards.rtu_a]
+bus_id = "bus_rtu"
+model = "psb"
+[boards.rtu_a.address]
+slave_id = 8
+
+[boards.rtu_b]
+bus_id = "bus_rtu"
+model = "psb"
+[boards.rtu_b.address]
+unit_id = 8
+
+[boards.missing_bus]
+bus_id = "no_such_bus"
+model = "psb"
+[boards.missing_bus.address]
+slave_id = 9
+
+[[bindings]]
+domain_instance = "hv"
+backend = "psb"
+""",
+        encoding="utf-8",
+    )
+    r_boards = station_validate.validate_station_bundle(b_boards)
+    assert not r_boards.ok()
+    codes_boards = {f.code for f in r_boards.findings}
+    assert "DEVMAP_DUPLICATE_BUS_NODE" in codes_boards
+    assert "DEVMAP_BAD_NODE_ID" in codes_boards
+    assert "DEVMAP_DUPLICATE_BUS_SLAVE" in codes_boards
+    assert "DEVMAP_UNKNOWN_BUS" in codes_boards
+
+    # 5. Duplicate domain_instance and unknown board refs in params.board / params.channels[].board
+    b_refs = tmp_path / "bad_refs"
+    _write_valid_bundle(b_refs)
+    (b_refs / "device_map.toml").write_text(
+        """
+schema_version = 2
+machine_id = "m"
+[buses.bus_can]
+uri = "canfd://can0"
+
+[boards.b1]
+bus_id = "bus_can"
+model = "psb"
+[boards.b1.address]
+node_id = 1
+
+[[bindings]]
+domain_instance = "hv"
+backend = "psb"
+[bindings.params]
+board = "ghost_board"
+channels = [{ channel = 0, board = "ghost_chan_board" }]
+
+[[bindings]]
+domain_instance = "hv"
+backend = "psb_dup"
+""",
+        encoding="utf-8",
+    )
+    r_refs = station_validate.validate_station_bundle(b_refs)
+    assert not r_refs.ok()
+    codes_refs = {f.code for f in r_refs.findings}
+    assert "DEVMAP_DUPLICATE_DOMAIN_BINDING" in codes_refs
+    assert sum(1 for f in r_refs.findings if f.code == "DEVMAP_UNKNOWN_BOARD") == 2
