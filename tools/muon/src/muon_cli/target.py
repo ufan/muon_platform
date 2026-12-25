@@ -23,7 +23,7 @@ REQUIRED_PROFILE_KEYS = ("name", "arch", "toolchain_file", "build_host", "repos"
 
 # Installed runtime binaries per repo for fast QEMU `--help` ELF smoke checks.
 RUNTIME_SMOKE_BINS = {
-    "core": ["muon-pipe"],
+    "core": ["muon-pipe", "muon-legacy-convert"],
     "daq": ["muon_daqd", "muon_daqctl", "muon_replay"],
     "gateway": ["muon_gatewayd", "muon_gwctl"],
     "instrument": ["muon_mbusd", "muon_stationd", "muon_online_pipe", "muon_telem_tap", "muon_plant_replayd", "muonctl"],
@@ -36,20 +36,24 @@ REPO_TEST_FIXTURE_DIRS = {
     "core": [
         "legacy/config",
         "testdata/scratch/shentie_v2_replay",
+        "contracts/system",
         "core/contracts",
         "core/tests/fixtures",
+        "core/configs/conditions",
         "core/configs/topologies",
         "core/configs/qc",
     ],
     "daq": ["daq/tests"],
-    "gateway": [],
+    "gateway": ["gateway/web"],
     "instrument": [
         "legacy/config",
         "testdata/scratch/shentie_v2_replay",
         "core/contracts",
+        "core/configs/conditions",
         "core/configs/topologies",
         "core/configs/qc",
         "contracts/system",
+        "daq/tests/fixtures",
         "instrument/config",
         "instrument/hal/tests",
         "instrument/tests",
@@ -768,7 +772,13 @@ try:
     for rel in cfg["fixture_dirs"]:
         sp = os.path.join(src, rel)
         if os.path.isdir(sp):
-            shutil.copytree(sp, os.path.join(stage, "src", rel), symlinks=True, dirs_exist_ok=True)
+            shutil.copytree(
+                sp,
+                os.path.join(stage, "src", rel),
+                symlinks=True,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("*.ipc", "*.sock"),
+            )
         elif os.path.isfile(sp):
             dp = os.path.join(stage, "src", rel)
             os.makedirs(os.path.dirname(dp), exist_ok=True)
@@ -920,7 +930,10 @@ def target_test(
             for t in tests:
                 tname = f"{t['repo']}:{t['name']}"
                 workdir = t.get("working_directory") or stage_dir
-                env_parts = [f"LD_LIBRARY_PATH={shlex.quote(stage_dir + '/sysroot/usr/lib')}"]
+                env_parts = [
+                    f"PATH={shlex.quote(stage_dir + '/sysroot/usr/bin')}:\"$PATH\"",
+                    f"LD_LIBRARY_PATH={shlex.quote(stage_dir + '/sysroot/usr/lib')}",
+                ]
                 for kv in t.get("environment") or []:
                     if "=" in kv:
                         k, v = kv.split("=", 1)
