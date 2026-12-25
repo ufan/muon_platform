@@ -23,9 +23,10 @@ You work on a portable muography instrument (Micromegas detectors, hardware cont
 - Support repos (`study`, `testdata`) change only on explicit request.
 - Never push, create remotes, or delete branches without explicit user confirmation (`muon status` and `muon verify` before push).
 - Never touch, copy, echo, commit, or push `.muon/bench/credentials.env` or its secrets.
-- Never embed HTTP servers inside `backbone/`, `core/`, `daq/`, or domain controllers (`ADR-019`); keep `core/` free of `backbone/`/`daq/`/`Protobuf`/`ZMQ`/`libusb`. Keep `/monitor/` zero-RPC read-only and keep `muon-sim` HIL target verification separate from workstation `Workbench Replay` (`ADR-022`). Keep Linux ARM64 (`OK3568-C`) supported.
+- Never embed HTTP servers inside `backbone/`, `core/`, `daq/`, or domain controllers (`ADR-019`); keep `core/` free of `backbone/`/`daq/`/`Protobuf`/`ZMQ`/`libusb`. Keep `/monitor/` zero-RPC read-only and keep `muon-sim` HIL target verification separate from workstation `Workbench Replay` (`ADR-022`). Cross-target builds/tests use `muon-cross-target` (`OK3568-C`).
 - Record durable decisions in ADRs, specs, or `platform/governance/decision_log.md`.
+- Reuse persistent `build/{dev,asan,tsan}` dirs with `ccache`; run `asan`/`tsan` only at milestone/audit gates or concurrency/ownership changes, never on every worker step (`muon-verify`).
 
 ## Skills
 
-Live in `platform/.agents/skills/` (`muon agents sync`): `muon-session`, `muon-verify`, `muon-domain-iteration`, `muon-legacy-archaeology`, `muon-new-project`, `muon-promote`, `muon-science-algorithm-tuning`.
+Live in `platform/.agents/skills/` (`muon agents sync`): `muon-session`, `muon-verify`, `muon-domain-iteration`, `muon-legacy-archaeology`, `muon-new-project`, `muon-promote`, `muon-science-algorithm-tuning`, `muon-cross-target`.

@@ -39,6 +39,7 @@ LEASES_FILE = os.path.join(BENCH_DIR, "leases.yml")
 BASE_HTTP_PORT = 18080
 
 LANE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
+RESERVED_LEASE_HOLDERS = frozenset({"trunk", "maintenance"})
 RESOURCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 SYMBOLIC_HEAD_RE = re.compile(
     r"(?:^|/)(?:HEAD|@|(?:FETCH|ORIG|MERGE|CHERRY_PICK|REVERT|REBASE|BISECT)_HEAD|AUTO_MERGE)(?:$|[~^@{:])"
@@ -280,7 +281,13 @@ def _load_bench_hosts(trunk_topdir):
         return {}
     mapping = {}
     for key, info in hosts.items():
-        info = info or {}
+        if isinstance(info, list):
+            for item in info:
+                if item:
+                    alias = str(item)
+                    mapping[alias] = alias
+            continue
+        info = info if isinstance(info, dict) else {}
         canonical = str(info.get("ssh_alias") or key)
         mapping[str(key)] = canonical
         mapping[canonical] = canonical
@@ -896,6 +903,11 @@ def switch_lane_branch(ws, repos, branch_name, log=print):
 def create(ws, name, repo_keys=(), branch=None, base=None, repo_bases=(), hw_resources=(), reuse_branch=False, log=print):
     tws = trunk_workspace(ws)
     validate_lane_name(name)
+    if name in RESERVED_LEASE_HOLDERS:
+        raise WorkspaceError(
+            f"lane name '{name}' is reserved for non-worktree bench leases "
+            f"({', '.join(sorted(RESERVED_LEASE_HOLDERS))})"
+        )
     with _wt_lock(tws.topdir):
         lpath = lane_dir(tws.topdir, name)
         if os.path.exists(lpath):
@@ -1406,9 +1418,9 @@ def summarize_lanes(ws):
             "ipc_dir": data.get("ipc_dir", "-"),
             "hw": hw,
         })
-    # Orphan leases whose lane directory no longer exists
+    # Orphan leases whose lane directory no longer exists (reserved non-worktree holders are valid)
     for holder, res_list in sorted(by_lane_leases.items()):
-        if holder not in seen:
+        if holder not in seen and holder not in RESERVED_LEASE_HOLDERS:
             rows.append({
                 "name": holder, "path": "-", "broken": True, "branch": "-",
                 "rw": [], "state": "ORPHAN-LEASE (lane dir removed)", "port": "-", "hw": res_list,
@@ -1416,19 +1428,40 @@ def summarize_lanes(ws):
     return rows
 
 
-def format_lanes_table(rows, header=True):
-    if not rows:
-        return "no active lanes (.worktrees/)"
+def format_leases_table(leases, header=True):
+    if not leases:
+        return ""
     lines = []
     if header:
-        lines.append("lanes (.worktrees/):")
-    for r in rows:
-        rw_txt = ",".join(r["rw"]) if r["rw"] else "-"
-        hw_txt = ",".join(r["hw"]) if r["hw"] else "-"
-        lines.append(
-            f"  {r['name']:16} branch={r['branch']:22} rw=[{rw_txt}]  ({r['state']})  port={r['port']}  hw={hw_txt}"
-        )
+        lines.append("bench leases (.muon/bench/leases.yml):")
+    for res in sorted(leases.keys()):
+        info = leases[res] or {}
+        holder = info.get("lane", "?")
+        since = info.get("since", "?")
+        note = info.get("note", "")
+        note_txt = f"  note={note}" if note else ""
+        lines.append(f"  {res:28} holder={holder:16} since={since}{note_txt}")
     return "\n".join(lines)
+
+
+def format_lanes_table(rows, header=True, leases=None):
+    parts = []
+    if not rows:
+        parts.append("no active lanes (.worktrees/)")
+    else:
+        lines = []
+        if header:
+            lines.append("lanes (.worktrees/):")
+        for r in rows:
+            rw_txt = ",".join(r["rw"]) if r["rw"] else "-"
+            hw_txt = ",".join(r["hw"]) if r["hw"] else "-"
+            lines.append(
+                f"  {r['name']:16} branch={r['branch']:22} rw=[{rw_txt}]  ({r['state']})  port={r['port']}  hw={hw_txt}"
+            )
+        parts.append("\n".join(lines))
+    if leases:
+        parts.append(format_leases_table(leases, header=header))
+    return "\n".join(parts)
 
 
 def _unlink_lane_external_symlinks(tws, lpath, repos_map=None):

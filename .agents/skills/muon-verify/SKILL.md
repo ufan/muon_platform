@@ -19,3 +19,11 @@ description: Use before claiming any task in the muon workspace is done. Runs mu
    - `muon legacy status` shows every legacy reference as LOCKED;
    - `muon status` shows no unexpected dirty repository or branch.
 4. Report faithfully: what passed, what was skipped, and which hardware validation was not performed.
+
+## Tiered Build & Sanitizer Discipline (Teamwork / Lanes)
+
+Avoid redundant full rebuilds and sanitizer runs while preserving full verification coverage:
+
+- **T1 — Worker inner loop:** Reuse persistent `build/dev` with `ccache` (enabled by `MuonCompileOptions.cmake`) and run targeted tests (`ctest --preset dev -R <id>`). Do not wipe build directories unnecessarily.
+- **T2 — Worker handoff / lane merge:** Run `muon verify <changed-repos>` (incremental `dev` preset + parallel `ctest`). Include downstream repos only when contracts or public APIs changed. Do **not** create `build/asan` or `build/tsan` inside temporary worker worktrees.
+- **T3 — Milestone / final audit gates (and concurrency/memory-ownership/WAL changes):** Run `cmake --preset asan && cmake --build --preset asan -j && ctest --preset asan` and `cmake --preset tsan && cmake --build --preset tsan -j && ctest --preset tsan` using persistent `build/asan` and `build/tsan` directories in the integrator lane only.

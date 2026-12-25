@@ -16,7 +16,7 @@ import sys
 
 import yaml
 
-from . import __version__, agents, deploy, legacy, ops, station_validate, worktrees
+from . import __version__, agents, deploy, legacy, ops, station_validate, target, worktrees
 from .workspace import CONFIG_FILE, Workspace, WorkspaceError
 
 IMPL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -61,6 +61,8 @@ def build_parser():
     sub.add_parser("doctor", help="check tools, workspace, locks, agent files and test data")
     sub.add_parser("which", help="show the launcher, workspace, implementation and data root in use")
     sub.add_parser("list", help="list repositories with maturity, role and informs")
+    hp = sub.add_parser("help", help="show help for muon or a subcommand (including testdata)")
+    hp.add_argument("topic", nargs="*", help="optional command/subcommand path, e.g. `wt create` or `testdata`")
 
     a = sub.add_parser("agents", help="generated agent files for all AI tools")
     asub = a.add_subparsers(dest="agents_cmd", required=True)
@@ -141,6 +143,28 @@ def build_parser():
     wtrm.add_argument("name", help="lane name")
     wtrm.add_argument("--force", action="store_true",
                       help="remove even if uncommitted changes or unmerged commits exist (branches are still kept)")
+
+    tg = sub.add_parser("target", help="vendor-neutral embedded cross-target builds and native board verification")
+    tgs = tg.add_subparsers(dest="target_cmd", required=True)
+    tgs.add_parser("list", help="list registered target profiles (platform/targets/*.yml)")
+    tgi = tgs.add_parser("info", help="show resolved target profile, build host, boards, and active leases")
+    tgi.add_argument("--target", dest="target_name", help="target profile name (default: $MUON_TARGET or default profile)")
+    tgb = tgs.add_parser("build", help="cross-compile repos on the target's build host via run-job.sh")
+    tgb.add_argument("repos", nargs="*", help="repos to build in topological order (default: full target stack)")
+    tgb.add_argument("--target", dest="target_name", help="target profile name (default: $MUON_TARGET or default profile)")
+    tgb.add_argument("--tests", action="store_true", help="build cross-test preset (BUILD_TESTING=ON, -O2 -g)")
+    tgb.add_argument("--with-deps", action="store_true", dest="with_deps", help="include upstream repo dependencies")
+    tgb.add_argument("--clean", action="store_true", help="wipe remote build directories before configuring")
+    tgb.add_argument("--dry-run", action="store_true", dest="dry_run", help="validate profile/leases and print plan without SSH")
+    tgt = tgs.add_parser("test", help="cross-build C++ test suite and run natively on a verified target board")
+    tgt.add_argument("repos", nargs="*", help="repos to test (default: all C++ target repos)")
+    tgt.add_argument("--target", dest="target_name", help="target profile name (default: $MUON_TARGET or default profile)")
+    tgt.add_argument("--board", help="explicit board alias (default: primary verify board, falling back if leased)")
+    tgt.add_argument("--filter", dest="test_filter", help="regex filter on CTest test name")
+    tgt.add_argument("--with-deps", action="store_true", dest="with_deps", help="include upstream repo dependencies")
+    tgt.add_argument("--clean", action="store_true", help="wipe remote test-build directories before configuring")
+    tgt.add_argument("--keep-remote", action="store_true", dest="keep_remote", help="keep /tmp staging on board after tests")
+    tgt.add_argument("--dry-run", action="store_true", dest="dry_run", help="validate profile/leases/board selection without SSH")
     return ap
 
 
@@ -190,9 +214,44 @@ def cmd_legacy(ws, args):
     return rc
 
 
+def _run_testdata(ws, td_args):
+    td = ws.get("testdata")
+    if td is None or not td.cloned:
+        raise ValueError("testdata is not cloned (muon ws sync)")
+    tool = os.path.join(td.abspath, "tools", "testdata.py")
+    env = dict(os.environ)
+    root, _ = ws.data_root
+    if root:
+        env["MUON_DATA_ROOT"] = root
+    return subprocess.run([sys.executable, tool, *td_args], env=env).returncode
+
+
+def _resolve_help_parser(parser, topic):
+    current = parser
+    path = []
+    for token in topic:
+        sub_actions = [a for a in current._actions if isinstance(a, argparse._SubParsersAction)]
+        choices = sub_actions[0].choices if sub_actions else {}
+        if token not in choices:
+            prefix = " ".join(["muon", *path])
+            raise ValueError(f"unknown help topic '{token}' under `{prefix}`")
+        current = choices[token]
+        path.append(token)
+    return current
+
+
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     try:
+        if raw_argv[:1] == ["testdata"]:
+            return _run_testdata(Workspace(), raw_argv[1:])
+        parser = build_parser()
+        args = parser.parse_args(raw_argv)
+        if args.cmd == "help":
+            if args.topic[:1] == ["testdata"]:
+                return _run_testdata(Workspace(), [*args.topic[1:], "--help"])
+            _resolve_help_parser(parser, args.topic).print_help()
+            return 0
         if args.cmd == "ws" and args.ws_cmd == "init":
             return cmd_init(args)
         if args.cmd == "station" and args.station_cmd == "validate":
@@ -283,7 +342,8 @@ def main(argv=None):
                 worktrees.sync_ro(ws, args.name, base=args.base, repo_bases=args.repo_base)
                 return 0
             if args.wt_cmd == "list":
-                print(worktrees.format_lanes_table(worktrees.summarize_lanes(ws)))
+                tws = worktrees.trunk_workspace(ws)
+                print(worktrees.format_lanes_table(worktrees.summarize_lanes(ws), leases=worktrees.load_leases(tws.topdir)))
                 return 0
             if args.wt_cmd == "env":
                 lname = args.name or (ws.lane.get("name") if ws.is_lane else None)
@@ -295,31 +355,57 @@ def main(argv=None):
                 return 0
             if args.wt_cmd == "lease":
                 tws = worktrees.trunk_workspace(ws)
-                lp = worktrees.lane_dir(tws.topdir, args.name)
-                if not os.path.isdir(lp):
-                    raise WorkspaceError(f"lane '{args.name}' does not exist")
-                worktrees.load_lane(lp)
+                if args.name not in worktrees.RESERVED_LEASE_HOLDERS:
+                    lp = worktrees.lane_dir(tws.topdir, args.name)
+                    if not os.path.isdir(lp):
+                        raise WorkspaceError(f"lane '{args.name}' does not exist")
+                    worktrees.load_lane(lp)
                 leased = worktrees.acquire_leases(tws.topdir, args.name, args.resources, note=args.note)
-                print(f"leased {', '.join(leased)} -> lane '{args.name}'")
+                label = f"holder '{args.name}'" if args.name in worktrees.RESERVED_LEASE_HOLDERS else f"lane '{args.name}'"
+                print(f"leased {', '.join(leased)} -> {label}")
                 return 0
             if args.wt_cmd == "release":
                 tws = worktrees.trunk_workspace(ws)
                 rel = worktrees.release_leases(tws.topdir, args.name, args.resources or None)
-                print(f"released {', '.join(rel) if rel else '(none)'} from lane '{args.name}'")
+                label = f"holder '{args.name}'" if args.name in worktrees.RESERVED_LEASE_HOLDERS else f"lane '{args.name}'"
+                print(f"released {', '.join(rel) if rel else '(none)'} from {label}")
                 return 0
             if args.wt_cmd == "rm":
                 worktrees.remove(ws, args.name, force=args.force)
                 return 0
+        if args.cmd == "target":
+            if args.target_cmd == "list":
+                print(target.format_target_list(ws))
+                return 0
+            if args.target_cmd == "info":
+                print(target.format_target_info(ws, args.target_name))
+                return 0
+            if args.target_cmd == "build":
+                target.target_build(
+                    ws,
+                    target_name=args.target_name,
+                    repos=args.repos,
+                    tests=args.tests,
+                    include_deps=args.with_deps,
+                    clean=args.clean,
+                    dry_run=args.dry_run,
+                )
+                return 0
+            if args.target_cmd == "test":
+                target.target_test(
+                    ws,
+                    target_name=args.target_name,
+                    repos=args.repos,
+                    board=args.board,
+                    include_deps=args.with_deps,
+                    clean=args.clean,
+                    keep_remote=args.keep_remote,
+                    test_filter=args.test_filter,
+                    dry_run=args.dry_run,
+                )
+                return 0
         if args.cmd == "testdata":
-            td = ws.get("testdata")
-            if td is None or not td.cloned:
-                raise ValueError("testdata is not cloned (muon ws sync)")
-            tool = os.path.join(td.abspath, "tools", "testdata.py")
-            env = dict(os.environ)
-            root, _ = ws.data_root
-            if root:
-                env["MUON_DATA_ROOT"] = root
-            return subprocess.run([sys.executable, tool, *args.args], env=env).returncode
+            return _run_testdata(ws, args.args)
     except (WorkspaceError, ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

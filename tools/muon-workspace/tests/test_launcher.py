@@ -222,3 +222,17 @@ def test_launcher_preserves_lane_discovery_inside_symlinked_subdirs_via_pwd(tmp_
     _, env = run.calls[0]
     assert env["MUON_WORKSPACE"] == str(lane)
     assert "MUON_EXPLICIT_WS" not in env
+
+
+def test_launcher_help_outside_workspace_and_which_help_delegation(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    run = Recorder()
+    assert launcher.main(["help"], run=run) == 0
+    assert "muon help" in capsys.readouterr().out and not run.calls
+
+    ws = make_ws(tmp_path / "ws")
+    monkeypatch.chdir(ws)
+    assert launcher.main(["which", "--help"], run=run) == 0
+    assert run.calls[0][0][-2:] == ["which", "--help"]
+    assert launcher.main(["help", "wt"], run=run) == 0
+    assert run.calls[1][0][-2:] == ["help", "wt"]
