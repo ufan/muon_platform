@@ -1412,3 +1412,26 @@ def test_help_subcommand_and_testdata_help_passthrough(remotes, monkeypatch, cap
     assert log_file.read_text() == "--help"
     assert cli.main(["help", "testdata", "list"]) == 0
     assert log_file.read_text() == "list --help"
+
+
+def test_load_bench_hosts_supports_list_alias_entries(tmp_path):
+    from muon_cli import worktrees
+
+    bench_dir = tmp_path / ".muon" / "bench"
+    bench_dir.mkdir(parents=True)
+    (bench_dir / "bench.yml").write_text(
+        "hosts:\n"
+        "  shentie_4:\n"
+        "    ssh_alias: shentie-device-4\n"
+        "  additional_ssh_aliases:\n"
+        "    - muon-150test\n"
+        "    - ok3568-device-2\n"
+        "  scalar_note: ignored\n",
+        encoding="utf-8",
+    )
+    hosts = worktrees._load_bench_hosts(str(tmp_path))
+    assert hosts["shentie_4"] == "shentie-device-4"
+    assert hosts["shentie-device-4"] == "shentie-device-4"
+    assert hosts["muon-150test"] == "muon-150test"
+    assert hosts["ok3568-device-2"] == "ok3568-device-2"
+    assert "scalar_note" not in hosts
