@@ -588,3 +588,109 @@ backend = "psb_dup"
     codes_refs = {f.code for f in r_refs.findings}
     assert "DEVMAP_DUPLICATE_DOMAIN_BINDING" in codes_refs
     assert sum(1 for f in r_refs.findings if f.code == "DEVMAP_UNKNOWN_BOARD") == 2
+
+
+def test_validate_device_map_rejects_mixed_v1_v2_keys(tmp_path: pathlib.Path) -> None:
+    # schema_version = 2 must not silently accept v1 [[devices]] (contracts/system/bus/device_map.schema.json oneOf)
+    b_v2_mix = tmp_path / "v2_mix_devices"
+    _write_valid_bundle(b_v2_mix)
+    (b_v2_mix / "device_map.toml").write_text(
+        """
+schema_version = 2
+machine_id = "m"
+[buses.bus_can]
+uri = "canfd://can0"
+[[bindings]]
+domain_instance = "hv"
+backend = "psb"
+[[devices]]
+component_id = "legacy_hv"
+domain_instance = "hv"
+bus_id = "bus_can"
+unit_id = 8
+driver_model = "gen1_hv_4ch"
+""",
+        encoding="utf-8",
+    )
+    r_v2_mix = station_validate.validate_station_bundle(b_v2_mix)
+    assert not r_v2_mix.ok()
+
+    # schema_version = 1 must not silently accept v2 [boards.*] or [[bindings]]
+    b_v1_mix = tmp_path / "v1_mix_bindings"
+    _write_valid_bundle(b_v1_mix)
+    (b_v1_mix / "device_map.toml").write_text(
+        """
+schema_version = 1
+machine_id = "m"
+[buses.bus_rtu]
+uri = "rtu:///dev/ttyS0"
+[[devices]]
+component_id = "hv_4ch"
+domain_instance = "hv"
+bus_id = "bus_rtu"
+unit_id = 8
+driver_model = "gen1_hv_4ch"
+[boards.b1]
+bus_id = "bus_rtu"
+model = "psb"
+[boards.b1.address]
+slave_id = 8
+[[bindings]]
+domain_instance = "hv"
+backend = "psb"
+""",
+        encoding="utf-8",
+    )
+    r_v1_mix = station_validate.validate_station_bundle(b_v1_mix)
+    assert not r_v1_mix.ok()
+    assert any(f.code == "DEVMAP_UNKNOWN_ROOT_KEY" for f in r_v1_mix.findings)
+
+
+def test_validate_device_map_rejects_missing_v1_devices_and_unknown_keys(tmp_path: pathlib.Path) -> None:
+    # schema_version = 1 missing required [[devices]]
+    b_no_dev = tmp_path / "v1_no_devices"
+    _write_valid_bundle(b_no_dev)
+    (b_no_dev / "device_map.toml").write_text(
+        """
+schema_version = 1
+machine_id = "m"
+[buses.bus_rtu]
+uri = "rtu:///dev/ttyS0"
+""",
+        encoding="utf-8",
+    )
+    r_no_dev = station_validate.validate_station_bundle(b_no_dev)
+    assert not r_no_dev.ok()
+    assert any(f.code == "DEVMAP_MISSING_DEVICES" for f in r_no_dev.findings)
+
+    # unknown root key and missing machine_id in v2
+    b_extra = tmp_path / "v2_extra_keys"
+    _write_valid_bundle(b_extra)
+    (b_extra / "device_map.toml").write_text(
+        """
+schema_version = 2
+extra_root = true
+[buses.bus_can]
+uri = "canfd://can0"
+bogus_bus_key = 1
+[boards.b1]
+bus_id = "bus_can"
+model = "psb"
+bogus_board_key = 2
+[boards.b1.address]
+node_id = 1
+[[bindings]]
+domain_instance = "hv"
+backend = "psb"
+bogus_binding_key = 3
+""",
+        encoding="utf-8",
+    )
+    r_extra = station_validate.validate_station_bundle(b_extra)
+    assert not r_extra.ok()
+    codes = {f.code for f in r_extra.findings}
+    assert "DEVMAP_BAD_MACHINE_ID" in codes
+    assert "DEVMAP_UNKNOWN_ROOT_KEY" in codes
+    assert "DEVMAP_UNKNOWN_BUS_KEY" in codes
+    assert "DEVMAP_UNKNOWN_BOARD_KEY" in codes
+    assert "DEVMAP_UNKNOWN_BINDING_KEY" in codes

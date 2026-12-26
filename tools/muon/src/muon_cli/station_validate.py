@@ -211,11 +211,19 @@ VALID_BUS_TRANSPORTS = {"modbus_rtu", "modbus_tcp", "canfd", "scpi", "sim", "rep
 VALID_BUS_URI_RE = re.compile(r"^(?:rtu|rtu-tcp|tcp|canfd|scpi|sim|replay)://.+")
 VALID_MUX_URI_RE = re.compile(r"^tcp://.+")
 MAX_CAN_NODE_ID = 0x1FFFFFFF
+DEVMAP_V1_ROOT_KEYS = {"schema_version", "machine_id", "buses", "devices"}
+DEVMAP_V2_ROOT_KEYS = {"schema_version", "machine_id", "buses", "boards", "bindings"}
+DEVMAP_BUS_KEYS = {"transport", "uri", "shared", "mux_listen_uri", "command_delay_ms", "timeout_ms"}
+DEVMAP_V2_BOARD_KEYS = {"bus_id", "address", "model", "params"}
+DEVMAP_V2_BINDING_KEYS = {"domain_instance", "backend", "params"}
 
 
 def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[str]:
     buses = dmap.get("buses", {})
     bound_domains: set[str] = set()
+    mid = dmap.get("machine_id")
+    if not isinstance(mid, str) or not mid.strip():
+        _add(report, "ERROR", "DEVMAP_BAD_MACHINE_ID", "device_map missing non-empty string machine_id", "device_map.toml")
     if not isinstance(buses, dict) or not buses:
         _add(report, "ERROR", "DEVMAP_BAD_BUSES", "[buses] must be a non-empty table", "device_map.toml")
         return bound_domains
@@ -224,6 +232,15 @@ def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[
         if not isinstance(bus_id, str) or not bus_id or not isinstance(bcfg, dict):
             _add(report, "ERROR", "DEVMAP_BAD_BUS_ENTRY", f"bus '{bus_id}' must be a table", "device_map.toml")
             continue
+        for bk in bcfg:
+            if bk not in DEVMAP_BUS_KEYS:
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_UNKNOWN_BUS_KEY",
+                    f"bus '{bus_id}' contains unknown key '{bk}'",
+                    "device_map.toml",
+                )
         uri = bcfg.get("uri")
         if not isinstance(uri, str) or not VALID_BUS_URI_RE.match(uri):
             _add(
@@ -266,7 +283,19 @@ def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[
         return bound_domains
 
     if sv == 1:
-        devices = dmap.get("devices", [])
+        for rk in dmap:
+            if rk not in DEVMAP_V1_ROOT_KEYS:
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_UNKNOWN_ROOT_KEY",
+                    f"disallowed root key '{rk}' in device_map schema_version=1",
+                    "device_map.toml",
+                )
+        if "devices" not in dmap:
+            _add(report, "ERROR", "DEVMAP_MISSING_DEVICES", "device_map v1 requires [[devices]] list", "device_map.toml")
+            return bound_domains
+        devices = dmap["devices"]
         if not isinstance(devices, list):
             _add(report, "ERROR", "DEVMAP_BAD_DEVICES", "[[devices]] must be a list", "device_map.toml")
             return bound_domains
@@ -313,6 +342,15 @@ def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[
         return bound_domains
 
     if sv == 2:
+        for rk in dmap:
+            if rk not in DEVMAP_V2_ROOT_KEYS:
+                _add(
+                    report,
+                    "ERROR",
+                    "DEVMAP_UNKNOWN_ROOT_KEY",
+                    f"disallowed root key '{rk}' in device_map schema_version=2",
+                    "device_map.toml",
+                )
         raw_boards = dmap.get("boards")
         boards: dict[str, dict[str, Any]] = {}
         if raw_boards is not None:
@@ -331,6 +369,15 @@ def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[
                             "device_map.toml",
                         )
                         continue
+                    for bk in brd:
+                        if bk not in DEVMAP_V2_BOARD_KEYS:
+                            _add(
+                                report,
+                                "ERROR",
+                                "DEVMAP_UNKNOWN_BOARD_KEY",
+                                f"board '{board_id}' contains unknown key '{bk}'",
+                                "device_map.toml",
+                            )
                     boards[board_id] = brd
                     bus_id = brd.get("bus_id")
                     if not isinstance(bus_id, str) or not bus_id or bus_id not in buses:
@@ -440,6 +487,15 @@ def _validate_device_map(dmap: dict[str, Any], report: ValidationReport) -> set[
                 continue
             dom = bnd.get("domain_instance")
             label = dom if isinstance(dom, str) and dom.strip() else f"bindings[{idx}]"
+            for bnk in bnd:
+                if bnk not in DEVMAP_V2_BINDING_KEYS:
+                    _add(
+                        report,
+                        "ERROR",
+                        "DEVMAP_UNKNOWN_BINDING_KEY",
+                        f"binding '{label}' contains unknown key '{bnk}'",
+                        "device_map.toml",
+                    )
             if not isinstance(dom, str) or not dom.strip():
                 _add(
                     report,
