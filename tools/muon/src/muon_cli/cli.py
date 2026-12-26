@@ -16,7 +16,7 @@ import sys
 
 import yaml
 
-from . import __version__, agents, deploy, legacy, ops, station_validate, target, worktrees
+from . import __version__, agents, deploy, legacy, ops, remote_verify, station_validate, target, worktrees
 from .workspace import CONFIG_FILE, Workspace, WorkspaceError
 
 IMPL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -45,9 +45,22 @@ def build_parser():
     st = sub.add_parser("status", help="branch, dirty, ahead/behind and pin drift of every repo")
     st.add_argument("repos", nargs="*")
 
-    v = sub.add_parser("verify", help="run each repo's verify command (.muon/repo.yml)")
+    v = sub.add_parser("verify", help="run each repo's verify command (.muon/repo.yml) or offload to remote x86_64 VM")
     v.add_argument("--all", action="store_true", dest="verify_all",
                    help="inside a lane, verify all non-ignored repos instead of only [rw] repos")
+    v.add_argument("--remote", nargs="?", const=remote_verify.DEFAULT_REMOTE_HOST, default=None, metavar="HOST",
+                   help=f"offload build/test (incl. asan/tsan) to remote KVM VM (default: {remote_verify.DEFAULT_REMOTE_HOST})")
+    v.add_argument("--preset", choices=remote_verify.VALID_PRESETS, default=None,
+                   help="CMake preset for --remote (default: dev) or local throttling advisory")
+    v.add_argument("--with-deps", action="store_true", dest="with_deps",
+                   help="with --remote, also verify upstream dependency repos in topological order")
+    v.add_argument("--filter", dest="test_filter", help="with --remote, regex filter on CTest name")
+    v.add_argument("--clean", action="store_true", help="with --remote, wipe remote build/<preset> before configuring")
+    v.add_argument("-j", "--jobs", type=int, default=None, help="with --remote, override parallel build jobs")
+    v.add_argument("--no-suppressions", action="store_true", dest="no_suppressions",
+                   help="with --remote, disable tracked third-party sanitizer suppressions (raw audit)")
+    v.add_argument("--dry-run", action="store_true", dest="dry_run",
+                   help="with --remote, validate host/leases/repos without SSH or rsync")
     v.add_argument("repos", nargs="*")
 
     b = sub.add_parser("branch", help="create or switch to the same branch in several repos")
@@ -69,6 +82,7 @@ def build_parser():
     sy = asub.add_parser("sync", help="generate shims, skill links and tool adapters")
     sy.add_argument("--check", action="store_true", help="exit non-zero if anything is stale")
     sy.add_argument("--force", action="store_true", help="replace a hand-written root AGENTS.md (kept as .orig)")
+    sy.add_argument("--lanes", action="store_true", help="also sync or check active .worktrees/<lane>/ workspaces")
     asub.add_parser("adapters", help="list per-tool adapter status")
 
     lg = sub.add_parser("legacy", help="legacy references: list, status, build-dir")
@@ -269,7 +283,21 @@ def main(argv=None):
             print(ops.format_workspace_status(ws, args.repos))
             return 0
         if args.cmd == "verify":
-            return 0 if ops.verify_workspace(ws, args.repos, verify_all=args.verify_all) else 1
+            if args.remote is not None:
+                ok = remote_verify.remote_verify(
+                    ws,
+                    args.repos,
+                    host_alias=args.remote,
+                    preset=args.preset or "dev",
+                    include_deps=args.with_deps,
+                    test_filter=args.test_filter,
+                    clean=args.clean,
+                    jobs=args.jobs,
+                    suppressions=not args.no_suppressions,
+                    dry_run=args.dry_run,
+                )
+                return 0 if ok else 1
+            return 0 if ops.verify_workspace(ws, args.repos, verify_all=args.verify_all, preset=args.preset) else 1
         if args.cmd == "branch":
             repos = ws.select(args.repos)
             ws.require_isolated(repos)
@@ -304,6 +332,15 @@ def main(argv=None):
             if not args.check and not ws.is_lane:
                 ws.require_isolated()
             stale = agents.run(agents.build_plan(ws), check=args.check, force=args.force)
+            if args.lanes and not ws.is_lane:
+                for lane_info in worktrees.summarize_lanes(ws):
+                    if lane_info.get("broken"):
+                        continue
+                    lpath = worktrees.lane_dir(ws.topdir, lane_info["name"])
+                    if os.path.isfile(os.path.join(lpath, "platform", "repos", "workspace.repos")):
+                        lws = Workspace(start=lpath, topdir=lpath)
+                        lstale = agents.run(agents.build_plan(lws), check=args.check, force=args.force)
+                        stale.extend(f"[lane:{lane_info['name']}] {s}" for s in lstale)
             if args.check and stale:
                 print("agent configuration needs attention:\n  " + "\n  ".join(stale)
                       + "\n(run `muon agents sync`; missing rules and custom configurations need manual changes)")

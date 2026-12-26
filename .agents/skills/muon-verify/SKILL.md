@@ -20,10 +20,10 @@ description: Use before claiming any task in the muon workspace is done. Runs mu
    - `muon status` shows no unexpected dirty repository or branch.
 4. Report faithfully: what passed, what was skipped, and which hardware validation was not performed.
 
-## Tiered Build & Sanitizer Discipline (Teamwork / Lanes)
+## Tiered Build & Sanitizer Discipline (`/boost`, `/teamwork`, `/swarm`, Lanes)
 
-Avoid redundant full rebuilds and sanitizer runs while preserving full verification coverage:
+Shared across all multi-agent and high-rigor workflows (see `muon-orchestration` for subagent dispatch briefs, 3–5 round `P0`/`P1` SVL/audit circuit breakers, and the 5-part human review report):
 
 - **T1 — Worker inner loop:** Reuse persistent `build/dev` with `ccache` (enabled by `MuonCompileOptions.cmake`) and run targeted tests (`ctest --preset dev -R <id>`). Do not wipe build directories unnecessarily.
 - **T2 — Worker handoff / lane merge:** Run `muon verify <changed-repos>` (incremental `dev` preset + parallel `ctest`). Include downstream repos only when contracts or public APIs changed. Do **not** create `build/asan` or `build/tsan` inside temporary worker worktrees.
-- **T3 — Milestone / final audit gates (and concurrency/memory-ownership/WAL changes):** Run `cmake --preset asan && cmake --build --preset asan -j && ctest --preset asan` and `cmake --preset tsan && cmake --build --preset tsan -j && ctest --preset tsan` using persistent `build/asan` and `build/tsan` directories in the integrator lane only.
+- **T3 — Milestone / final audit gates (and concurrency/memory-ownership/WAL changes):** Offload `asan` and `tsan` to the dedicated `jw-x86-verify` KVM VM via `muon verify --remote --preset asan <changed-and-downstream-repos>` and `muon verify --remote --preset tsan <changed-and-downstream-repos>` (`platform/governance/x86_64_remote_verify.md`), reusing remote persistent `build/{asan,tsan}` and shared `ccache`. Scope strictly to changed repos and affected downstream consumers. Pass `--no-suppressions` for raw third-party audits. If forced to run locally, keep parallelism bounded (local `muon verify` auto-throttles via `MemAvailable` + `nice/ionice`). Always set explicit progress timeouts (`20–30 min` `NotificationTimeoutSeconds`) on heavy build/test jobs and inspect `free -h`/`uptime` immediately on stall—never wait blindly overnight.

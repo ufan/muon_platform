@@ -1,0 +1,7 @@
+# Tracked third-party LSan suppressions for Muon x86_64 verification.
+# Strictly scoped to verified upstream non-Muon runtime/sanitizer buffers.
+# Pass `--no-suppressions` to `muon verify --remote` for raw unsuppressed audits.
+
+# GCC libubsan demangler allocates an internal 32-byte buffer per diagnostic.
+leak:__ubsan::
+leak:__cxa_demangle

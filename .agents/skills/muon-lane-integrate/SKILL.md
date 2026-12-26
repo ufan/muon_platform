@@ -79,13 +79,18 @@ Before advancing trunk to `<integration-branch>`:
 1. **T1 Native & Governance Gate**: Run `muon verify` across all modified **and** downstream
    consumer repositories, strict spec validation where configured, `muon doctor`, and
    `muon agents sync --check`.
-2. **T3 Milestone Sanitizer Gate**: Run `asan` and `tsan` presets across merged native concurrency,
-   IPC, memory-ownership, and plugin-boundary repositories (`muon-verify`).
+2. **T3 Milestone Sanitizer Gate**: Offload `asan` and `tsan` verification for merged native
+   concurrency, IPC, memory-ownership, and plugin-boundary repositories to `jw-x86-verify` via
+   `muon verify --remote --preset asan|tsan <repos...>` (`muon-verify`,
+   `platform/governance/x86_64_remote_verify.md`).
 3. **Cross-Target Gate**: When native product repositories change, run cross-target build and
    target verification via `muon-cross-target` (honoring `.muon/bench/leases.yml`).
 4. **Independent Non-Author Review (`platform/work/lanes.md` §6)**: Run a separate read-only
    reviewer agent over `git diff <trunk>..<integration-branch>` across every touched repository,
-   checking specifically for Tier 2 semantic drift and Tier 3 leftover predated code.
-5. **Owner Gate**: Present the per-repository summary, semantic/architectural syntheses applied,
-   and verification results; fast-forward trunk and retire lanes (`muon wt rm`) only after explicit
-   user confirmation.
+   checking specifically for Tier 2 semantic drift and Tier 3 leftover predated code. Cap
+   adversarial audit-fix loops at 3–5 rounds before escalating unresolved items.
+5. **Owner Gate**: Present the **5-part Human-Readable Review Report** (`muon-orchestration`,
+   `platform/governance/engineering_process.md` §7) summarizing conclusion/decisions, plain-language
+   module changes, verification scorecard & defects fixed, known limits/risks, and a bottom
+   machine provenance appendix; fast-forward trunk and retire lanes (`muon wt rm`) only after
+   explicit user confirmation.

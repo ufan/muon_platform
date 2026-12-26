@@ -16,7 +16,7 @@ from datetime import date
 
 import yaml
 
-from . import __version__, agents, legacy, worktrees
+from . import __version__, agents, legacy, remote_verify, worktrees
 from .workspace import CONFIG_FILE, REPOS_FILES
 
 VERIFY_ENV_ALLOWLIST = frozenset({"MUON_DATA_ROOT", "MUON_CODEGEN_PREGENERATED_DIR"})
@@ -163,9 +163,24 @@ def _build_verify_env(ws=None):
     return env
 
 
-def verify(repos, log=print, ws=None):
+def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
     results = []
     verify_env = _build_verify_env(ws)
+    eff_preset = preset or "dev"
+    if throttle_local:
+        bj, tj = remote_verify.compute_safe_local_jobs(eff_preset)
+        verify_env.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", str(bj))
+        verify_env.setdefault("CTEST_PARALLEL_LEVEL", str(tj))
+        if eff_preset in ("asan", "tsan"):
+            log(
+                f"=== [advisory] local {eff_preset} build throttled to -j {bj} / ctest -j {tj}; "
+                f"prefer `muon verify --remote --preset {eff_preset}` to offload to jw-x86-verify"
+            )
+    nice_prefix = []
+    if throttle_local and shutil.which("nice"):
+        nice_prefix = ["nice", "-n", "10"]
+        if shutil.which("ionice"):
+            nice_prefix.extend(["ionice", "-c", "3"])
     for r in repos:
         if not r.cloned:
             results.append((r.path, "MISSING"))
@@ -176,13 +191,17 @@ def verify(repos, log=print, ws=None):
             results.append((r.path, "NO-VERIFY"))
             log(f"=== {r.path}: no repository-owned verify command configured")
             continue
+        if throttle_local and eff_preset == "dev":
+            # Replace unbounded `-j` (without number) in repo verify commands with safe cap.
+            cmd = re.sub(r"(--build\b[^;&|]*?)\s-j(?=\s|$|&&|;|\|)", rf"\1 -j {bj}", cmd)
         branch = git(r.abspath, "branch", "--show-current") or "detached"
         head = git(r.abspath, "rev-parse", "--short", "HEAD") or "unknown"
         dirty = ", dirty" if git(r.abspath, "status", "--porcelain") else ""
         log(f"=== checkout {r.abspath} ({branch} @ {head}{dirty})")
         log(f"=== verify {r.path}: {cmd}")
         sys.stdout.flush()
-        rc = subprocess.run(cmd, shell=True, cwd=r.abspath, env=verify_env).returncode
+        run_cmd = [*nice_prefix, "sh", "-c", cmd] if nice_prefix else cmd
+        rc = subprocess.run(run_cmd, shell=not nice_prefix, cwd=r.abspath, env=verify_env).returncode
         results.append((r.path, "PASS" if rc == 0 else f"FAIL({rc})"))
     log("=== summary")
     for path, status in results:
@@ -190,7 +209,7 @@ def verify(repos, log=print, ws=None):
     return bool(results) and all(s == "PASS" for _, s in results)
 
 
-def verify_workspace(ws, repo_keys=(), verify_all=False, log=print):
+def verify_workspace(ws, repo_keys=(), verify_all=False, log=print, *, preset=None):
     is_lane = getattr(ws, "is_lane", False)
     if is_lane:
         ro_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
@@ -207,7 +226,7 @@ def verify_workspace(ws, repo_keys=(), verify_all=False, log=print):
                     "([ro] integrity OK; pass `--all` or `<repo>` to run verification)"
                 )
                 return True
-            ok = verify(targets, log=log, ws=ws)
+            ok = verify(targets, log=log, ws=ws, preset=preset)
             post_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
             if post_issues:
                 log("=== [!!] lane [ro] worktree modified during verification:")
@@ -218,7 +237,7 @@ def verify_workspace(ws, repo_keys=(), verify_all=False, log=print):
     repos = ws.select(repo_keys)
     if not repo_keys:
         repos = [r for r in repos if not r.meta.get("verify_ignore")]
-    ok = verify(repos, log=log, ws=ws)
+    ok = verify(repos, log=log, ws=ws, preset=preset)
     if is_lane:
         post_issues = worktrees.check_ro_integrity(ws.topdir, ws.lane)
         if post_issues:

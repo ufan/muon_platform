@@ -54,3 +54,4 @@ description: Orient and hand off muon workspace sessions, including discussion, 
    questions and hardware validation limits. Unrelated maintenance needs no iteration update.
 3. Report what was verified and what was not. Push only with the user's confirmation.
 4. Tool-specific memory is a cache, not the only durable record of decisions or implementation work.
+5. **Orchestrated & high-rigor runs (`/teamwork`, `/boost` SVL, `/swarm`, `/goal`):** Load and enforce skill `muon-orchestration` (`engineering_process.md` §7) — inject T1/T2/T3 + remote-offload briefs into every subagent (`DeepCoder`, `DeepInvestigator`, `Worker`, `Verifier`), cap SVL/adversarial loops at **3–5 `P0`/`P1`-only rounds**, enforce **20–30 min** command timeouts, and deliver final Owner summaries in the **5-part Human-Readable Review Report** format.

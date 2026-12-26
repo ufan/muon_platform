@@ -1,0 +1,17 @@
+# Tracked third-party TSan suppressions for Muon x86_64 verification.
+# Strictly scoped to verified upstream uninstrumented or quarantined libraries.
+# NEVER add `muon::` or Muon product source paths here.
+# Pass `--no-suppressions` to `muon verify --remote` for raw unsuppressed audits.
+
+# Uninstrumented Ubuntu system libtbb12 (2021.11.0) barrier blindness.
+called_from_lib:libtbb.so
+race:libtbb.so
+race:oneapi/tbb/
+race:tbb::
+race:rml::
+
+# Quarantined third-party HTTP/event-loop library (ADR-019; gateway-only).
+race:third_party/libhv/
+
+# Vendored Quill v9 logger backend worker wakeup notification.
+race:quill/backend/BackendWorker.h

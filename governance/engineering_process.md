@@ -299,3 +299,41 @@ may hold several roles. With multiple agents, each assignment names its role (`w
 - **Never delegated:** hard stops (push, merge to `main`, spec archive, golden-data import, strangler
   switch, retire), new iterations, requirements, ADRs, governance and the delegation policy itself.
 - **Approval record:** `Status: approved — <approver>, human|agent:<tool/model>, <date>, authority: owner|delegation <id>`.
+
+### Multi-agent & high-rigor execution guardrails (`/teamwork`, `/boost`, `/swarm`)
+
+Shared across `/teamwork`, `/boost` (Solve-Verify Loop / `DeepCoder` / `DeepInvestigator`),
+`/swarm`, `/goal`, and subagent delegation via skill `muon-orchestration`:
+
+- **Tiered compute offload & subagent briefs:** Inner coding/SVL remediation loops (`T1`) reuse
+  persistent `build/dev` (`ccache` + `mold`, never `/tmp` clean rebuilds); intermediate review/SVL
+  verification rounds (`T2`) run `muon verify <changed-repos>`; heavy `asan`/`tsan` gates (`T3`) run
+  **once** at final convergence on `jw-x86-verify` via `muon verify --remote --preset asan|tsan`
+  ([`x86_64_remote_verify.md`](x86_64_remote_verify.md)), scoped to changed and affected downstream
+  repositories. Every subagent dispatch prompt MUST state the active tier (`T1`/`T2`/`T3`). Local
+  `muon verify` enforces `MemAvailable`-based parallelism caps plus `nice`/`ionice` as a fallback.
+- **Circuit breakers (prevent unbounded loops & hangs):**
+  - *Adversarial audit & SVL loops:* Cap automated `Auditor <-> Fixer` and `DeepCoder <->
+    DeepInvestigator` cycles at **3–5 rounds** by default, triggered strictly by `P0`/`P1` defects
+    (never spin a new round + rebuild cycle solely for `P2`/`LOW` polish). If `P0`/`P1` findings
+    oscillate or remain after the cap, stop automatically and escalate the prioritized list for
+    Owner triage.
+  - *Build/verification timeouts:* Every heavy build or test invocation MUST carry an explicit
+    timeout/notification window (**20–30 minutes**). On stall or timeout, inspect `free -h`/`uptime`,
+    `run-job.sh status`, and active locks immediately instead of waiting blindly overnight.
+- **Mandatory 5-part Human-Readable Review Report:** Every orchestrated or high-rigor delivery
+  (`/teamwork`, `/boost`, `/swarm`, `/goal`, or integration sign-off) addressed to the Owner MUST
+  use this structure in plain domain/architecture language (subagent UUIDs, orchestration terms such
+  as `Executing Delegation Routine`/`DeepCoder`/`DeepInvestigator`/`Sentinel`/`Cron`/`Shard`, raw
+  hex/register dumps without explanation, and unexplained internal codes such as `S-3`/`M-R2.1`/
+  `M1`/`[LOW-2]`/`R19-P2-5` are forbidden in main prose):
+  1. **结论与待拍板事项 (Verdict & Decisions):** One-line readiness status plus 1–3 explicit items
+     awaiting Owner sign-off.
+  2. **本次实质变更 (Plain-Language Changes by Module):** What changed and why, grouped by
+     module/capability without internal shorthand.
+  3. **验证看板 (Verification Scorecard):** Concise table covering functional, ASan/TSan,
+     cross-target, and bench checks, highlighting real defects caught and fixed.
+  4. **已知限制与剩余风险 (Limits & Risks):** Untested hardware/scenarios, third-party
+     suppressions, and practical runtime impact in plain words.
+  5. **机器溯源附录 (Machine Provenance Appendix):** Full commit SHAs, test-log paths, and job IDs
+     collected strictly at the bottom for audit lookup.

@@ -1,0 +1,6 @@
+# Tracked third-party UBSan suppressions for Muon x86_64 verification.
+# Strictly scoped to verified upstream non-Muon library diagnostics.
+# Pass `--no-suppressions` to `muon verify --remote` for raw unsuppressed audits.
+
+# Ubuntu system libtbb12 (2021.11.0) flow_graph internal downcast.
+vptr_check:oneapi/tbb/detail/_flow_graph_impl.h

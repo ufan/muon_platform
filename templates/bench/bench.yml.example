@@ -35,6 +35,18 @@ hosts:
     constraints:
       - "Serialize BSP builds on the shared SDK tree; keep vendor reference VM powered off."
 
+  x86_verify_vm:
+    ssh_alias: "<x86-verify-ssh-alias>"
+    jump_host: "<vm-host-ssh-alias>"
+    vm_domain: "<libvirt-domain>"
+    guest_ip: "<guest-ip>"
+    role: "Dedicated x86_64 Ubuntu 24.04 KVM VM for heavy ASan/UBSan/TSan and remote verification builds"
+    remote_root: "/home/muon/work/muon-x86_64"
+    job_runner: "/home/muon/dev-env/run-job.sh"
+    constraints:
+      - "Store active disk in an independent SSD libvirt pool and cold baselines in an independent cold pool."
+      - "Serialize remote sanitizer jobs via run-job.sh and .muon/bench/leases.yml."
+
   ok3568_dev_board:
     ssh_alias: "<dev-board-ssh-alias>"
     eth0_mac: "<mac>"
