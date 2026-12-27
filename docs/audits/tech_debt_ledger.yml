@@ -355,13 +355,19 @@ items:
     severity: ARCH
     failure_class: deploy_build_drift
     phase: phase-2
-    status: open
+    status: resolved
+    resolved_commit: "contracts:38209aa, backbone:ab6fb76, core:f493a52, daq:f158890, gateway:3194e53, instrument:b8568a0, ui:838a0dd"
     repos: [platform, contracts, backbone, gateway, core, daq, instrument, ui]
     title: "Replace 6 configure-time execute_process(--build) blocks with platform CMake Superbuild and collapse 13 Proto .so into ContractsEnvelope + ContractsProto (ADR-031)"
     evidence:
       - platform/docs/audits/2026-12-27-post-4lane-system-audit.md
-    quarantined_checks:
-      - "INV-GOV-03:unlanded:system-stabilization-iteration-1/SS-2"
+      - platform/docs/adr/ADR-031_cmake_superbuild_and_proto_consolidation.md
+    quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-05"
+      verification: "muon doctor (INV-ARCH-05 [ok]) + muon build (0.23s zero-change Ninja no-op, 6/6 WS-004 package_consumer) + 8-repo muon verify + jw-x86-verify asan/tsan + jw-ok3568-dev ARM64 cross-build"
+      lesson: "Forbid configure-time execute_process(... --build ...) and personal /home/<user>/ paths in CMake via INV-ARCH-05; drive full-workspace builds through a pure-CMake top-level Superbuild and standalone single-repo builds through a shared stage prefix."
 
   - id: TD-ARCH-3A
     severity: ARCH

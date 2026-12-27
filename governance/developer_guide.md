@@ -91,9 +91,17 @@ Discussion needs no writes. For changes, inspect workspace status, work within t
 verify affected repositories and commit scoped changes. Hand off to the relevant task or integrator;
 only iteration work updates that iteration's pending actions. Pushing needs the owner's confirmation.
 
-Commands: `muon status`, `muon verify [--all] [repo…]`, `muon wt <create|add-repo|sync-ro|list|env|lease|release|rm> …`,
+Commands: `muon status`, `muon build [--preset dev|release|asan|tsan] [--test] [targets…]`,
+`muon verify [--all] [repo…]`, `muon wt <create|add-repo|sync-ro|list|env|lease|release|rm> …`,
 `muon station validate <config-dir> [--strict] [--json]`, `muon branch <name> <repo…>`, `muon ws sync [--update]`,
 `muon freeze`, `muon doctor`, `muon testdata …`.
+
+**Single-graph workspace Superbuild (`ADR-031`).** `muon build` drives the pure-CMake Superbuild in
+`platform/cmake/superbuild/` (`build/superbuild/<preset>`) so all 7 native/web repos share one Ninja
+graph (`< 1 s` zero-change rebuild) with uniform sanitizer/compiler flags. Standalone single-repo
+builds remain first-class: `muon verify` stages upstream dependencies into the shared workspace
+prefix `build/stage/<preset>` (no configure-time `_deps/` nested sub-builds) while preserving
+`find_package(Muon... CONFIG REQUIRED)` and `WS-004` `package_consumer` relocation checks.
 
 **Verification belongs to each repository.** Its `.muon/repo.yml` supplies a plain shell command;
 the repository chooses the checks appropriate to its domain and current stage, and improves them as

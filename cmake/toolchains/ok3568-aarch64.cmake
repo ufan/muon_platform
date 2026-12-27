@@ -52,7 +52,7 @@ if(NOT DEFINED OK3568_BSP_ROOT OR "${OK3568_BSP_ROOT}" STREQUAL "")
   if(DEFINED ENV{OK3568_BSP_ROOT} AND NOT "$ENV{OK3568_BSP_ROOT}" STREQUAL "")
     set(OK3568_BSP_ROOT "$ENV{OK3568_BSP_ROOT}")
   else()
-    set(OK3568_BSP_ROOT "/home/yong/backup/forlinx/bsp/linux-6.1.118/OK3568-linux-source")
+    set(OK3568_BSP_ROOT "$ENV{HOME}/backup/forlinx/bsp/linux-6.1.118/OK3568-linux-source")
   endif()
 endif()
 

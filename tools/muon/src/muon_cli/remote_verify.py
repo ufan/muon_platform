@@ -205,9 +205,11 @@ def _build_remote_script(
     clean=False,
     suppressions=True,
     has_data_root=False,
+    sync_repos=(),
 ):
     remote_root = host_entry["remote_root"]
     src_dir = f"{remote_root}/src"
+    stage_dir = f"{remote_root}/stage/{preset}"
     bj = jobs if jobs is not None else REMOTE_DEFAULT_BUILD_JOBS[preset]
     tj = test_jobs if test_jobs is not None else REMOTE_DEFAULT_TEST_JOBS[preset]
     san_env = build_sanitizer_env(preset, src_dir, suppressions=suppressions)
@@ -216,12 +218,17 @@ def _build_remote_script(
         "#!/usr/bin/env bash",
         "set -uo pipefail",
         f"SRC={shlex.quote(src_dir)}",
+        f"STAGE_DIR={shlex.quote(stage_dir)}",
         f"PRESET={shlex.quote(preset)}",
         f"BUILD_JOBS={bj}",
         f"TEST_JOBS={tj}",
         'export CCACHE_CONFIGPATH="$HOME/.config/ccache/ccache.conf"',
         'export PATH="/usr/local/bin:$PATH"',
+        'export CMAKE_PREFIX_PATH="$STAGE_DIR${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"',
     ]
+    if clean and set(build_repos) == set(NATIVE_REPO_ORDER):
+        lines.append('rm -rf "$STAGE_DIR"')
+    lines.append('mkdir -p "$STAGE_DIR"')
     if has_data_root:
         lines.append('export MUON_DATA_ROOT="$SRC/testdata/golden"')
     for k, v in sorted(san_env.items()):
@@ -233,18 +240,11 @@ def _build_remote_script(
         "FAILURES=()",
         "PASSED=()",
         "",
-        "run_repo() {",
+        "configure_repo() {",
         '  local repo="$1"',
         '  local rdir="$SRC/$repo"',
         '  local bdir="$rdir/build/$PRESET"',
-        '  local t_start t_end rc',
-        '  t_start="$(date +%s)"',
-        '  echo ""',
-        '  echo ">>> [$repo] preset=$PRESET build_jobs=$BUILD_JOBS test_jobs=$TEST_JOBS"',
-    ])
-    if clean:
-        lines.append('  rm -rf "$bdir"')
-    lines.extend([
+        '  rm -rf "$bdir/_deps"',
         '  if [[ -f "$bdir/CMakeCache.txt" ]] && ! grep -q "^CMAKE_HOME_DIRECTORY:INTERNAL=${rdir}$" "$bdir/CMakeCache.txt"; then',
         '    echo "    (source path changed; resetting $bdir)"',
         '    rm -rf "$bdir"',
@@ -272,7 +272,33 @@ def _build_remote_script(
         '    cmake -S "$rdir" -B "$bdir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \\',
         '      -DMUON_ENABLE_CCACHE=ON -DMUON_ENABLE_FAST_LINKER=ON || return $?',
         '  fi',
+        "}",
+        "",
+        "stage_dep_repo() {",
+        '  local repo="$1"',
+        '  local bdir="$SRC/$repo/build/$PRESET"',
+        '  echo ">>> [stage $repo] preset=$PRESET -> $STAGE_DIR"',
+        '  configure_repo "$repo" || return $?',
         '  cmake --build "$bdir" -j "$BUILD_JOBS" || return $?',
+        '  cmake --install "$bdir" --prefix "$STAGE_DIR" >/dev/null || return $?',
+        "}",
+        "",
+        "run_repo() {",
+        '  local repo="$1"',
+        '  local bdir="$SRC/$repo/build/$PRESET"',
+        '  local t_start t_end rc',
+        '  t_start="$(date +%s)"',
+        '  echo ""',
+        '  echo ">>> [$repo] preset=$PRESET build_jobs=$BUILD_JOBS test_jobs=$TEST_JOBS"',
+    ])
+    if clean:
+        lines.append('  rm -rf "$bdir"')
+    lines.extend([
+        '  configure_repo "$repo" || return $?',
+        '  cmake --build "$bdir" -j "$BUILD_JOBS" || return $?',
+        '  if [[ "$repo" != "ui" ]]; then',
+        '    cmake --install "$bdir" --prefix "$STAGE_DIR" >/dev/null || return $?',
+        '  fi',
         '  local ctest_args=(--test-dir "$bdir" --output-on-failure -j "$TEST_JOBS")',
     ])
     if test_filter:
@@ -286,6 +312,17 @@ def _build_remote_script(
         "}",
         "",
     ])
+
+    stage_only = [r for r in sync_repos if r != "platform" and r != "ui" and r not in build_repos]
+    for dep in stage_only:
+        lines.extend([
+            f"if ! stage_dep_repo {shlex.quote(dep)}; then",
+            f"  FAILURES+=(stage:{shlex.quote(dep)})",
+            "  echo \"=== Remote summary (preset=$PRESET) ===\"",
+            '  for r in "${FAILURES[@]}"; do echo "  FAIL       $r"; done',
+            "  exit 1",
+            "fi",
+        ])
 
     for repo in build_repos:
         if repo == "contracts" and not test_filter:
@@ -451,6 +488,7 @@ def remote_verify(
             clean=clean,
             suppressions=suppressions,
             has_data_root=has_data_root,
+            sync_repos=sync_repos,
         )
         job_name = f"muon-verify-{preset}"
         unit, logs = target._run_remote_job(

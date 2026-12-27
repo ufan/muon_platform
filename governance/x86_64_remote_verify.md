@@ -24,7 +24,7 @@ muon verify --remote --preset asan --no-suppressions <repos...>  # raw unsuppres
 muon verify --remote --preset asan --dry-run <repos...>          # validate host/leases/DAG without SSH
 ```
 
-- **Scoped verification:** Pass only changed repositories (and downstream consumers when contracts/public APIs changed). `muon verify --remote` automatically syncs `platform` and upstream sibling repos so CMake sibling staging resolves cleanly, while preserving remote persistent `build/<preset>/` directories and shared `ccache` (`25 GiB`, `/home/muon/.config/ccache/ccache.conf`).
+- **Scoped verification:** Pass only changed repositories (and downstream consumers when contracts/public APIs changed). `muon verify --remote` automatically syncs `platform` and upstream sibling repos, incrementally installs upstream packages into the shared remote stage prefix `$REMOTE_ROOT/stage/$PRESET` (`ADR-031`, zero configure-time `_deps/` nested builds), and preserves remote persistent `build/<preset>/` directories and shared `ccache` (`25 GiB`, `/home/muon/.config/ccache/ccache.conf`).
 - **Auto-wake:** If `muon-verify-noble` is `shut off`, `muon verify --remote` starts it automatically via `jw-srv-dev`.
 - **Missing repo presets:** Repos without `asan`/`tsan`/`release` entries in `CMakePresets.json` (e.g., `contracts`, `ui`) are configured automatically with matching Ninja sanitizer/release flags.
 

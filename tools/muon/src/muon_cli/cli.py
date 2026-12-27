@@ -67,6 +67,14 @@ def build_parser():
     b.add_argument("name")
     b.add_argument("repos", nargs="+")
 
+    bld = sub.add_parser("build", help="build (and optionally test) the workspace CMake Superbuild (ADR-031)")
+    bld.add_argument("--preset", choices=remote_verify.VALID_PRESETS, default="dev",
+                     help="Superbuild CMake preset (default: dev)")
+    bld.add_argument("--test", action="store_true", help="run CTest on the Superbuild after building")
+    bld.add_argument("--clean", action="store_true", help="wipe build/superbuild/<preset> before configuring")
+    bld.add_argument("-j", "--jobs", type=int, default=None, help="override parallel build jobs")
+    bld.add_argument("targets", nargs="*", help="optional CMake target(s) to build")
+
     f = sub.add_parser("freeze", help="print exact SHAs of all repos (vcs2l format)")
     f.add_argument("-o", "--output")
     f.add_argument("--legacy", action="store_true", help="include legacy references")
@@ -306,6 +314,15 @@ def main(argv=None):
             else:
                 ops.branch(repos, args.name, ws=ws)
             return 0
+        if args.cmd == "build":
+            return 0 if ops.build_superbuild(
+                ws,
+                args.targets,
+                preset=args.preset,
+                test=args.test,
+                clean=args.clean,
+                jobs=args.jobs,
+            ) else 1
         if args.cmd == "freeze":
             text = ops.freeze(ws, ws.select(include_legacy=args.legacy))
             if args.output:

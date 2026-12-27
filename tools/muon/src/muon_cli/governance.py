@@ -14,6 +14,9 @@ programmatic checks:
   - INV-ARCH-03: No fake track/MC synthesis (`EnsureNonEmptyTracks`, `std::mt19937*`) inside
                  non-simulator runtime paths (`daq/src`, `gateway/src`, `instrument/online_pipe`,
                  `ui/desktop/src`).
+  - INV-ARCH-04: CMakePresets.json matrix parity across C++ product repos.
+  - INV-ARCH-05: No configure-time nested `execute_process(... --build ...)` or hardcoded developer
+                 `/home/<user>/` paths inside CMake build files (excluding `tests/` and VM users).
 
 Baseline items listed in `tech_debt_ledger.yml` (`status: open | in_progress`) with matching
 `quarantined_checks` keys surface visibly as `[--]` advisories without masking ANY new regression,
@@ -63,6 +66,8 @@ RE_SANITIZER_TAMPER = re.compile(
     r"\b(?:__(?:tsan|asan|ubsan|lsan)_default_(?:options|suppressions)|__tsan_(?:acquire|release))\b"
 )
 RE_FAKE_DATA = re.compile(r"\b(?:EnsureNonEmptyTracks|std::mt19937(?:_64)?)\b")
+RE_CMAKE_NESTED_BUILD = re.compile(r"\bexecute_process\s*\([^)]*--build\b", re.S)
+RE_CMAKE_USER_HOME = re.compile(r"/home/(?!forlinx\b|muon\b)[A-Za-z0-9_.-]+/")
 
 
 def _git_branch(path):
@@ -472,6 +477,56 @@ def _check_fake_data_shortcuts(ws, quarantines):
     return findings
 
 
+def _check_cmake_hygiene(ws, quarantines):
+    """INV-ARCH-05: forbid configure-time nested builds and personal /home/<user>/ paths in CMake."""
+    roots = []
+    if ws.hub:
+        pc = os.path.join(ws.hub.abspath, "cmake")
+        if os.path.isdir(pc):
+            roots.append(pc)
+    for r in ws.repos:
+        if r.is_dev and r.cloned and r.path in CPP_PRODUCT_REPOS:
+            roots.append(r.abspath)
+    if not roots:
+        return [], False
+
+    findings = []
+    for root in roots:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [
+                d for d in dirnames
+                if not _should_skip_dir(d) and d not in ("tests", "test", "testing")
+            ]
+            for fn in sorted(filenames):
+                if fn != "CMakeLists.txt" and not fn.endswith((".cmake", ".cmake.in")):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                if _has_test_segment(rel.split("/")):
+                    continue
+                try:
+                    raw = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                stripped = "\n".join(line.split("#", 1)[0] for line in raw.splitlines())
+                if RE_CMAKE_NESTED_BUILD.search(stripped):
+                    findings.append(_finding(
+                        f"INV-ARCH-05:nested_build:{rel}", "INV-ARCH-05",
+                        f"configure-time nested `execute_process(... --build ...)` in {rel}",
+                        "remove _deps nested builds; use platform/cmake/superbuild or shared stage prefix (ADR-031)",
+                        quarantines,
+                    ))
+                m_home = RE_CMAKE_USER_HOME.search(stripped)
+                if m_home:
+                    findings.append(_finding(
+                        f"INV-ARCH-05:home_path:{rel}", "INV-ARCH-05",
+                        f"hardcoded developer path `{m_home.group(0)}` in {rel}",
+                        "use $ENV{HOME}, relative paths, or cache/env overrides instead of personal /home/<user>/ paths",
+                        quarantines,
+                    ))
+    return findings, True
+
+
 def run_doctor_checks(ws, check, advise):
     """Run all governance & architecture invariants and report through `muon doctor` callbacks."""
     quarantines, ledger_errors, ledger_present = load_ledger(ws)
@@ -493,6 +548,7 @@ def run_doctor_checks(ws, check, advise):
     f_arch2 = _check_sanitizer_tamper(ws, quarantines)
     f_arch3 = _check_fake_data_shortcuts(ws, quarantines)
     f_arch4, arch4_ran = _check_cmake_presets(ws, quarantines)
+    f_arch5, arch5_ran = _check_cmake_hygiene(ws, quarantines)
 
     groups = [
         ("INV-GOV-01", "OpenSpec trunk & dependency integrity", f_gov1, True),
@@ -502,6 +558,7 @@ def run_doctor_checks(ws, check, advise):
         ("INV-ARCH-02", "no inline sanitizer suppression/sync hooks in production code", f_arch2, True),
         ("INV-ARCH-03", "no synthetic RNG/fake tracks in non-simulator runtime paths", f_arch3, True),
         ("INV-ARCH-04", "CMakePresets.json matrix parity across C++ repos", f_arch4, arch4_ran),
+        ("INV-ARCH-05", "no configure-time nested builds or hardcoded developer paths in CMake", f_arch5, arch5_ran),
     ]
     for inv_id, label, items, ran in groups:
         if not ran:

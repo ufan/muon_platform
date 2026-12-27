@@ -163,6 +163,7 @@ function(muon_add_proto_library target_name)
     _muon_verify_proto_pregen("${_pregen_dir}" "${ARG_IMPORT_ROOT}" ${_abs_protos} ${_abs_proto_deps})
   endif()
 
+  set_source_files_properties(${_gen_srcs} PROPERTIES OBJECT_DEPENDS "${_gen_hdrs}")
   add_library(${target_name} ${_lib_kind} ${_gen_srcs})
   target_include_directories(${target_name} PUBLIC
     $<BUILD_INTERFACE:${ARG_OUT_DIR}>
@@ -246,9 +247,12 @@ function(muon_add_proto_descriptor_set target_name)
   if(_pregen_dir)
     _muon_verify_proto_pregen("${_pregen_dir}" "${ARG_IMPORT_ROOT}" ${_abs_protos})
     get_filename_component(_desc_name "${ARG_OUT_FILE}" NAME)
-    set(_pregen_desc "${_pregen_dir}/${_desc_name}")
-    if(NOT EXISTS "${_pregen_desc}")
-      message(FATAL_ERROR "MuonProtoCodegen: missing pre-generated descriptor ${_pregen_desc}")
+    if(EXISTS "${_pregen_dir}/contracts.d/${_desc_name}")
+      set(_pregen_desc "${_pregen_dir}/contracts.d/${_desc_name}")
+    elseif(EXISTS "${_pregen_dir}/${_desc_name}")
+      set(_pregen_desc "${_pregen_dir}/${_desc_name}")
+    else()
+      message(FATAL_ERROR "MuonProtoCodegen: missing pre-generated descriptor '${_desc_name}' in ${_pregen_dir}")
     endif()
     add_custom_command(
       OUTPUT "${ARG_OUT_FILE}"

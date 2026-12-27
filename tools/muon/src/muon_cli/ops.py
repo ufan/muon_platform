@@ -163,10 +163,107 @@ def _build_verify_env(ws=None):
     return env
 
 
+def _upstream_deps_closure(repo_name):
+    """Return upstream repos in topological order excluding `repo_name` itself."""
+    needed = set()
+    stack = list(remote_verify.NATIVE_REPO_DEPS.get(repo_name, ()))
+    while stack:
+        cur = stack.pop()
+        if cur not in needed:
+            needed.add(cur)
+            stack.extend(remote_verify.NATIVE_REPO_DEPS.get(cur, ()))
+    return [r for r in remote_verify.NATIVE_REPO_ORDER if r in needed]
+
+
+def _stage_repo_to_prefix(repo, eff_preset, stage_dir, verify_env, bj, nice_prefix, log=print):
+    """Incrementally configure, build, and install a standalone repo into the shared stage prefix."""
+    bdir = os.path.join(repo.abspath, "build", eff_preset)
+    cmd = (
+        f"cmake -S . -B {json.dumps(bdir)} --preset {eff_preset} && "
+        f"cmake --build {json.dumps(bdir)} -j {bj} && "
+        f"cmake --install {json.dumps(bdir)} --prefix {json.dumps(stage_dir)} >/dev/null"
+    )
+    log(f"=== stage upstream {repo.path} ({eff_preset}) -> {stage_dir}")
+    sys.stdout.flush()
+    run_cmd = [*nice_prefix, "sh", "-c", cmd] if nice_prefix else cmd
+    return subprocess.run(run_cmd, shell=not nice_prefix, cwd=repo.abspath, env=verify_env).returncode == 0
+
+
+def _install_repo_to_prefix(repo, eff_preset, stage_dir, verify_env, nice_prefix, log=print):
+    bdir = os.path.join(repo.abspath, "build", eff_preset)
+    if not os.path.isfile(os.path.join(bdir, "cmake_install.cmake")):
+        return True
+    cmd = f"cmake --install {json.dumps(bdir)} --prefix {json.dumps(stage_dir)} >/dev/null"
+    log(f"=== install {repo.path} ({eff_preset}) -> {stage_dir}")
+    sys.stdout.flush()
+    run_cmd = [*nice_prefix, "sh", "-c", cmd] if nice_prefix else cmd
+    return subprocess.run(run_cmd, shell=not nice_prefix, cwd=repo.abspath, env=verify_env).returncode == 0
+
+
+def build_superbuild(ws, targets=(), *, preset="dev", test=False, clean=False, jobs=None, log=print):
+    """Build (and optionally test) the unified pure-CMake workspace Superbuild (ADR-031)."""
+    if preset not in remote_verify.VALID_PRESETS:
+        raise ValueError(f"unsupported preset '{preset}' (valid: {', '.join(remote_verify.VALID_PRESETS)})")
+    sb_src = os.path.join(ws.platform_dir, "cmake", "superbuild")
+    if not os.path.isfile(os.path.join(sb_src, "CMakeLists.txt")):
+        raise RuntimeError(f"Superbuild CMakeLists.txt not found at {sb_src}")
+    sb_bld = os.path.join(ws.topdir, "build", "superbuild", preset)
+    bj, tj = remote_verify.compute_safe_local_jobs(preset)
+    if jobs is not None:
+        bj = max(1, int(jobs))
+
+    build_env = _build_verify_env(ws)
+    build_env.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", str(bj))
+    build_env.setdefault("CTEST_PARALLEL_LEVEL", str(tj))
+    if preset in ("asan", "tsan"):
+        for ek, ev in remote_verify.build_sanitizer_env(preset, ws.topdir).items():
+            build_env.setdefault(ek, ev)
+        log(
+            f"=== [advisory] local superbuild {preset} throttled to -j {bj} / ctest -j {tj}; "
+            f"prefer `muon verify --remote --preset {preset}` to offload to jw-x86-verify"
+        )
+
+    nice_prefix = []
+    if shutil.which("nice"):
+        nice_prefix = ["nice", "-n", "10"]
+        if shutil.which("ionice"):
+            nice_prefix.extend(["ionice", "-c", "3"])
+
+    if clean and os.path.isdir(sb_bld):
+        log(f"=== cleaning {sb_bld}")
+        shutil.rmtree(sb_bld)
+
+    cfg_cmd = [
+        *nice_prefix, "cmake", "-S", sb_src, "-B", sb_bld,
+        "--preset", preset, f"-DMUON_WS_ROOT={ws.topdir}",
+    ]
+    log(f"=== superbuild configure ({preset}): {sb_bld}")
+    sys.stdout.flush()
+    if subprocess.run(cfg_cmd, env=build_env).returncode != 0:
+        return False
+
+    bld_cmd = [*nice_prefix, "cmake", "--build", sb_bld, "-j", str(bj)]
+    if targets:
+        bld_cmd.extend(["--target", *targets])
+    log(f"=== superbuild build ({preset}, -j {bj})")
+    sys.stdout.flush()
+    if subprocess.run(bld_cmd, env=build_env).returncode != 0:
+        return False
+
+    if test:
+        tst_cmd = [*nice_prefix, "ctest", "--test-dir", sb_bld, "--output-on-failure", "-j", str(tj)]
+        log(f"=== superbuild test ({preset}, -j {tj})")
+        sys.stdout.flush()
+        if subprocess.run(tst_cmd, env=build_env).returncode != 0:
+            return False
+    return True
+
+
 def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
     results = []
     verify_env = _build_verify_env(ws)
     eff_preset = preset or "dev"
+    bj = tj = 1
     if throttle_local:
         bj, tj = remote_verify.compute_safe_local_jobs(eff_preset)
         verify_env.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", str(bj))
@@ -179,11 +276,16 @@ def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
                 f"=== [advisory] local {eff_preset} build throttled to -j {bj} / ctest -j {tj}; "
                 f"prefer `muon verify --remote --preset {eff_preset}` to offload to jw-x86-verify"
             )
+    else:
+        bj, tj = remote_verify.compute_safe_local_jobs(eff_preset)
     nice_prefix = []
     if throttle_local and shutil.which("nice"):
         nice_prefix = ["nice", "-n", "10"]
         if shutil.which("ionice"):
             nice_prefix.extend(["ionice", "-c", "3"])
+
+    stage_dir = os.path.join(ws.topdir, "build", "stage", eff_preset) if ws is not None else None
+    staged_in_run = set()
     for r in repos:
         if not r.cloned:
             results.append((r.path, "MISSING"))
@@ -194,6 +296,32 @@ def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
             results.append((r.path, "NO-VERIFY"))
             log(f"=== {r.path}: no repository-owned verify command configured")
             continue
+        is_native_cmake = (
+            stage_dir is not None
+            and r.path in remote_verify.NATIVE_REPO_ORDER
+            and os.path.isfile(os.path.join(r.abspath, "CMakeLists.txt"))
+        )
+        repo_env = dict(verify_env)
+        if is_native_cmake:
+            os.makedirs(stage_dir, exist_ok=True)
+            prev_pfx = repo_env.get("CMAKE_PREFIX_PATH", "")
+            repo_env["CMAKE_PREFIX_PATH"] = f"{stage_dir}:{prev_pfx}" if prev_pfx else stage_dir
+            deps_ok = True
+            for dep_name in _upstream_deps_closure(r.path):
+                if dep_name in staged_in_run or dep_name == "ui":
+                    continue
+                dep_repo = ws.get(dep_name)
+                if dep_repo is None or not dep_repo.cloned:
+                    continue
+                if not os.path.isfile(os.path.join(dep_repo.abspath, "CMakeLists.txt")):
+                    continue
+                if not _stage_repo_to_prefix(dep_repo, eff_preset, stage_dir, repo_env, bj, nice_prefix, log=log):
+                    results.append((r.path, f"FAIL(stage:{dep_name})"))
+                    deps_ok = False
+                    break
+                staged_in_run.add(dep_name)
+            if not deps_ok:
+                continue
         if eff_preset != "dev":
             cmd = re.sub(r"(--preset(?:\s+|=))dev\b", rf"\g<1>{eff_preset}", cmd)
         if throttle_local:
@@ -206,7 +334,12 @@ def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
         log(f"=== verify {r.path}: {cmd}")
         sys.stdout.flush()
         run_cmd = [*nice_prefix, "sh", "-c", cmd] if nice_prefix else cmd
-        rc = subprocess.run(run_cmd, shell=not nice_prefix, cwd=r.abspath, env=verify_env).returncode
+        rc = subprocess.run(run_cmd, shell=not nice_prefix, cwd=r.abspath, env=repo_env).returncode
+        if rc == 0 and is_native_cmake and r.path != "ui":
+            if not _install_repo_to_prefix(r, eff_preset, stage_dir, repo_env, nice_prefix, log=log):
+                rc = 1
+            else:
+                staged_in_run.add(r.path)
         results.append((r.path, "PASS" if rc == 0 else f"FAIL({rc})"))
     log("=== summary")
     for path, status in results:

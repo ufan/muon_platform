@@ -1,5 +1,6 @@
 # Entry module for MuonCMake (platform/cmake/)
 if(DEFINED _MUON_CMAKE_LOADED)
+  muon_setup_package_discovery()
   return()
 endif()
 set(_MUON_CMAKE_LOADED TRUE)
@@ -12,3 +13,5 @@ include("${MUON_CMAKE_DIR}/MuonDependencies.cmake")
 include("${MUON_CMAKE_DIR}/MuonCommsDslCodegen.cmake")
 include("${MUON_CMAKE_DIR}/MuonProtoCodegen.cmake")
 include("${MUON_CMAKE_DIR}/MuonPackageHelpers.cmake")
+
+muon_setup_package_discovery()

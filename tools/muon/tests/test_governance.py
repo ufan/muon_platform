@@ -128,6 +128,22 @@ def test_unquarantined_violations_fail_each_invariant(tmp_path):
     _write(str(top / "core" / "src" / "hook.cc"), 'extern "C" const char* __tsan_default_options() { return ""; }\n')
     # INV-ARCH-03: fake RNG in ui/desktop/src
     _write(str(top / "ui" / "desktop" / "src" / "fake.cc"), "std::mt19937_64 rng(123ULL);\n")
+    # INV-ARCH-05: nested build & hardcoded developer path (tests/ and /home/forlinx/ allowed)
+    _write(
+        str(top / "core" / "CMakeLists.txt"),
+        "add_executable(muon-pipe main.cc)\n"
+        "execute_process(COMMAND cmake --build foo)\n"
+        'set(CACHE_DIR "/home/alice/.cache/foo")\n',
+    )
+    _write(
+        str(top / "core" / "tests" / "package_consumer.cmake"),
+        "execute_process(COMMAND cmake --build bar)\n",
+    )
+    _write(
+        str(top / "platform" / "cmake" / "vm_ok.cmake"),
+        'set(SDK_DIR "/home/forlinx/app-sdk")\n'
+        "# execute_process(COMMAND cmake --build ignored_comment)\n",
+    )
 
     oks, _ = _run_checks(ws)
     failed = [m for ok, m, _ in oks if not ok]
@@ -141,6 +157,9 @@ def test_unquarantined_violations_fail_each_invariant(tmp_path):
     assert any("INV-ARCH-04: core/CMakePresets.json missing preset(s):" in m for m in failed)
     assert any("INV-ARCH-02: production code injects sanitizer hook `__tsan_default_options`" in m for m in failed)
     assert any("INV-ARCH-03: non-simulator runtime contains synthetic data/RNG symbol `std::mt19937_64`" in m for m in failed)
+    assert any("INV-ARCH-05: configure-time nested `execute_process(... --build ...)` in core/CMakeLists.txt" in m for m in failed)
+    assert any("INV-ARCH-05: hardcoded developer path `/home/alice/` in core/CMakeLists.txt" in m for m in failed)
+    assert not any("package_consumer.cmake" in m or "vm_ok.cmake" in m for m in failed)
 
 
 def test_ratchet_quarantine_and_resolution_lifecycle(tmp_path):

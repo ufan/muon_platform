@@ -1,10 +1,74 @@
-# Package export and relocation helpers for all Muon repositories.
+# Package export, discovery, and relocation helpers for all Muon repositories.
 if(COMMAND muon_install_package_config)
   return()
 endif()
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+
+# Normalize standalone sibling-package discovery (ADR-031):
+#  1. Purge stale cached `*_DIR` entries pointing at retired `_deps/` staging or deleted paths.
+#  2. In standalone workspace builds, append sibling `../build/stage/<preset>` to CMAKE_PREFIX_PATH.
+#  3. On Linux, propagate existing `<pfx>/lib` directories into CMAKE_BUILD_RPATH so tests run
+#     without manual LD_LIBRARY_PATH exports.
+macro(muon_setup_package_discovery)
+  foreach(_muon_pkg_dir_var IN ITEMS
+      MuonContracts_DIR MuonBackbone_DIR MuonCore_DIR
+      MuonDaq_DIR MuonGateway_DIR MuonInstrument_DIR)
+    if(DEFINED ${_muon_pkg_dir_var} AND "${${_muon_pkg_dir_var}}" MATCHES "/_deps/")
+      unset(${_muon_pkg_dir_var} CACHE)
+    elseif(DEFINED ${_muon_pkg_dir_var} AND NOT "${${_muon_pkg_dir_var}}" STREQUAL ""
+           AND NOT "${${_muon_pkg_dir_var}}" MATCHES "-NOTFOUND$"
+           AND NOT EXISTS "${${_muon_pkg_dir_var}}")
+      unset(${_muon_pkg_dir_var} CACHE)
+    endif()
+  endforeach()
+  unset(_muon_pkg_dir_var)
+
+  if(EXISTS "${CMAKE_CURRENT_BINARY_DIR}/_deps")
+    file(REMOVE_RECURSE "${CMAKE_CURRENT_BINARY_DIR}/_deps")
+  endif()
+
+  if(NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_PROJECT_NAME STREQUAL "MuonWorkspaceSuperbuild")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../platform/cmake/MuonCMake.cmake")
+      get_filename_component(_muon_preset_name "${CMAKE_CURRENT_BINARY_DIR}" NAME)
+      set(_muon_ws_stage_dir "${CMAKE_CURRENT_SOURCE_DIR}/../build/stage/${_muon_preset_name}")
+      if(EXISTS "${_muon_ws_stage_dir}")
+        get_filename_component(_muon_ws_stage_real "${_muon_ws_stage_dir}" REALPATH)
+        list(FIND CMAKE_PREFIX_PATH "${_muon_ws_stage_real}" _muon_stage_idx)
+        if(_muon_stage_idx EQUAL -1)
+          list(APPEND CMAKE_PREFIX_PATH "${_muon_ws_stage_real}")
+        endif()
+        unset(_muon_stage_idx)
+        unset(_muon_ws_stage_real)
+      endif()
+      unset(_muon_ws_stage_dir)
+      unset(_muon_preset_name)
+    endif()
+  endif()
+
+  if(UNIX AND NOT APPLE)
+    set(_muon_rpath_prefixes ${CMAKE_PREFIX_PATH})
+    if(DEFINED ENV{CMAKE_PREFIX_PATH} AND NOT "$ENV{CMAKE_PREFIX_PATH}" STREQUAL "")
+      string(REPLACE ":" ";" _muon_env_pfxs "$ENV{CMAKE_PREFIX_PATH}")
+      list(APPEND _muon_rpath_prefixes ${_muon_env_pfxs})
+      unset(_muon_env_pfxs)
+    endif()
+    foreach(_muon_pfx IN LISTS _muon_rpath_prefixes)
+      if(_muon_pfx AND EXISTS "${_muon_pfx}/lib")
+        list(APPEND CMAKE_BUILD_RPATH "${_muon_pfx}/lib")
+      endif()
+      if(_muon_pfx AND EXISTS "${_muon_pfx}/lib64")
+        list(APPEND CMAKE_BUILD_RPATH "${_muon_pfx}/lib64")
+      endif()
+    endforeach()
+    if(CMAKE_BUILD_RPATH)
+      list(REMOVE_DUPLICATES CMAKE_BUILD_RPATH)
+    endif()
+    unset(_muon_pfx)
+    unset(_muon_rpath_prefixes)
+  endif()
+endmacro()
 
 function(muon_install_package_config)
   cmake_parse_arguments(ARG "" "PACKAGE_NAME;VERSION;CONFIG_IN;NAMESPACE;COMPATIBILITY" "TARGETS" ${ARGN})
