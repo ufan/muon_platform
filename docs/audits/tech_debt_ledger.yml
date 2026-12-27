@@ -40,22 +40,27 @@ items:
     severity: P0
     failure_class: fake_data_shortcut
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "ui:1d8c1ba"
     repos: [ui]
     title: "ui/desktop injects 80 Hz MC muons on fx3_usb3 and fabricates tracks/MCAP in EnsureNonEmptyTracks"
     evidence:
       - ui/desktop/src/desktop_engine.cc:1716-1755
       - ui/desktop/src/export_writers.cc:51-116
       - ui/desktop/src/export_writers.cc:1329-1352
-    quarantined_checks:
-      - "INV-ARCH-03:ui/desktop/src/desktop_engine.cc"
-      - "INV-ARCH-03:ui/desktop/src/export_writers.cc"
+    quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-03"
+      verification: "muon doctor (export_writers.cc quarantine lifted) + ui_desktop_self_test cold-empty CSV/MCAP assertions"
+      lesson: "Real-hardware paths must never fall through into MC generators and empty exports must emit 0 rows / fail honestly; bench_simulator RNG in desktop_engine.cc remains quarantined under TD-ARCH-3B until Phase 3B removes the shadow engine."
 
   - id: TD-P0-03
     severity: P0
     failure_class: strangler_incomplete
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "ui:1d8c1ba, gateway:0ba9427"
     repos: [ui, gateway]
     title: "ui/desktop Case 1 (--connect) calls quarantined /api/v1/rpc/{daq,hv}/* HTTP 403 and drops errors"
     evidence:
@@ -63,24 +68,36 @@ items:
       - ui/desktop/src/desktop_engine.cc:2890-2941
       - gateway/src/edge_gateway.cc:2597-2608
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "ui/desktop/tests/test_loopback_http.py:MockSbcGatewayServer"
+      verification: "muon verify ui (ui_desktop_loopback_http_test enforces HTTP 403 on /rpc/{daq,hv}/*, verifies 4-channel DomainCommand HV routing and HTTP 502 error propagation)"
+      lesson: "Case 1 remote clients must route through InstrumentControlService/DomainCommand per ADR-025 and propagate non-2xx transport/RPC errors rather than discarding return values."
 
   - id: TD-P0-04
     severity: P0
     failure_class: strangler_incomplete
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "instrument:0ba3131"
     repos: [instrument]
     title: "SafetySupervisorService::AssessHazards and ConfigService HV lock ignore extra_* N-instance domains"
     evidence:
       - instrument/src/safety_supervisor_service.cc:97-207
       - instrument/src/station_host.cc:1619-1632
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/config_service/tests/config_service_test.cc + instrument/tests/instrument_e2e_test.cc"
+      verification: "muon verify instrument + remote jw-x86-verify ASan/TSan (22/22 passed)"
+      lesson: "Safety hazard checks, staleness rules, and PublishApprovedProfile safety locks must iterate all N-instance extra_* domain maps and daq/*/status + domains/hv/*/status topics."
 
   - id: TD-P0-05
     severity: P0
     failure_class: strangler_incomplete
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "instrument:0ba3131, daq:3d00e38"
     repos: [instrument, daq]
     title: "stationd -> muon_daqd omits threshold_convention/chips_per_adm_list/adm_enable_mask and calls non-idempotent Connect"
     evidence:
@@ -88,24 +105,36 @@ items:
       - instrument/instrument_core/include/muon/instrument_core/ports.hh:46-57
       - daq/src/hardware/fx3/fx3_config_support.cc:1430-1445
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/tests/instrument_e2e_test.cc + instrument/tests/conditions_v3_s3_w9_test.cc"
+      verification: "muon verify instrument + remote jw-x86-verify ASan/TSan (22/22 passed)"
+      lesson: "Client wrappers must use idempotent Prepare (with 404 Connect fallback) and pass validated top-level proto fields (detector_id/site_id, threshold_convention, chips_per_adm_list, adm_enable_mask) instead of unaccepted extra_params keys."
 
   - id: TD-P0-06
     severity: P0
     failure_class: fake_data_shortcut
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "instrument:0ba3131"
     repos: [instrument]
     title: "WorkbenchReplayService and BackboneSlabSource overwrite historical MCAP /daq/clock_corr with system_clock::now()"
     evidence:
       - instrument/workbench_replay/src/workbench_replay_service.cc:1196-1231
       - instrument/online_pipe/src/backbone_slab_source.cc:430-436
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/online_pipe/tests/online_pipe_test.cc + instrument/workbench_replay"
+      verification: "muon verify instrument (online_pipe_test + workbench_replay_test + remote ASan/TSan)"
+      lesson: "Historical replay paths must propagate authoritative recorded UTC timestamps (>= 2000-01-01) from MCAP chunks to BatchFrame::timestamp_ns so conditions IOV resolution stays deterministic."
 
   - id: TD-P0-07
     severity: P0
     failure_class: sanitizer_blindness
     phase: phase-1
-    status: in_progress
+    status: resolved
+    resolved_commit: "backbone:821227f, instrument:0ba3131"
     repos: [backbone, instrument]
     title: "backbone injects weak __tsan_default_* overrides and global g_tsan_zmq_sync_anchor; unbounded queues and EINTR gaps"
     evidence:
@@ -113,20 +142,30 @@ items:
       - backbone/src/context.cc:19-97
       - instrument/src/station_host.cc:497-512
     quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-02"
+      verification: "muon doctor + remote jw-x86-verify unmasked TSan on backbone/gateway/instrument (0 warnings; eliminated 338 hidden races & shutdown UAFs)"
+      lesson: "Never inject inline sanitizer suppressions or global fake happens-before anchors into production libraries; bound IPC queues/LVC maps, retry EINTR, and isolate verified third-party frames strictly in platform/cmake/sanitizers/tsan.supp."
 
   - id: TD-P0-08
     severity: P0
     failure_class: sanitizer_blindness
     phase: phase-1
-    status: in_progress
-    repos: [platform, instrument, backbone, ui]
+    status: resolved
+    resolved_commit: "platform:572ca26, platform:0b69ab7, contracts:5cdef6d, backbone:821227f, gateway:0ba9427, instrument:0ba3131, ui:1d8c1ba"
+    repos: [platform, contracts, backbone, gateway, instrument, ui]
     title: "ops.py local --preset asan|tsan falls back to dev; remote_verify ui deps omit backbone/core/instrument; hardcoded build/dev test paths"
     evidence:
       - platform/tools/muon/src/muon_cli/ops.py:169-203
       - platform/tools/muon/src/muon_cli/remote_verify.py:21-30
       - instrument/tests/conditions_v3_s3_w9_test.cc:1605
-    quarantined_checks:
-      - "INV-ARCH-04:ui"
+    quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-04"
+      verification: "muon doctor (INV-ARCH-04 clean across all 7 C++ repos) + remote_verify unit tests + preset-aware sibling hints"
+      lesson: "Enforce uniform {dev,release,asan,tsan,cross} CMakePresets parity via INV-ARCH-04, propagate sanitizer flags via .muon_stage_flags into _deps builds, and derive test sibling binary hints from active build preset dirs."
 
   # ---------------------------------------------------------------------------
   # Phase 1: P1 7x24 Operations & Cross-Repo Hardening
@@ -135,70 +174,105 @@ items:
     severity: P1
     failure_class: deploy_build_drift
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "daq:3d00e38, instrument:0ba3131"
     repos: [daq, instrument]
     title: "7x24 eMMC wear/leaks: conditions.cond.db.zst blocks run-dir prune, RegimeStore unpruned WAL, BackboneTrackSink resets segment index"
     evidence:
       - daq/src/core/daq_daemon.cc:2019-2035
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/regime/tests/regime_engine_test.cc + instrument/online_pipe/tests/online_pipe_test.cc + daq_daemon_e2e_test"
+      verification: "muon verify daq instrument + remote ASan/TSan (Test 5 automatic RegimeStore retention pruning + WAL truncate)"
+      lesson: "Every persistent ring/run-dir writer on embedded eMMC must clean companion artifacts, enforce periodic row pruning + wal_checkpoint(TRUNCATE), and resume segment numbering from disk on restart."
 
   - id: TD-P1-02
     severity: P1
     failure_class: deploy_build_drift
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "platform:572ca26, daq:3d00e38, instrument:0ba3131"
     repos: [platform, daq, instrument]
     title: "systemd (/run/muon/*.sock) vs CLI (/tmp/muon_*.ipc) split, missing plugdev/dialout groups, default shentie device IDs"
     evidence:
       - platform/templates/systemd/muon-stationd.service
       - platform/templates/systemd/muon-daqd.service
     quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-01"
+      verification: "muon doctor + test_systemd_installer.py + instrument/tests/muonctl_tunnel_tui_test.cc"
+      lesson: "Unify systemd and CLI socket auto-discovery via MUON_IPC_DIR / /run/muon/*.sock, grant SupplementaryGroups=plugdev dialout, and forbid retired shentie-device-{3,4} defaults in deployment templates."
 
   - id: TD-P1-03
     severity: P1
     failure_class: openspec_bypass
     phase: phase-1
-    status: open
-    repos: [gateway, ui]
+    status: resolved
+    resolved_commit: "gateway:0ba9427, instrument:0ba3131"
+    repos: [gateway, instrument]
     title: "gateway /api/v1/conditions/bundle buffers full RAM and passes local path over RPC; X-Muon-Surface downgrade bypass; index.html install collision"
     evidence:
       - gateway/src/security_token.cc:77-115
       - gateway/src/edge_gateway.cc
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "gateway/tests/gateway_tests.cc:[GW-SEC][TD-P1-03],[GW-COND][TD-P1-03]"
+      verification: "muon verify gateway + MUON_ENABLE_SECURITY=ON (8/8) + remote ASan/TSan (8/8)"
+      lesson: "Separate operator/engineer credentials with constant-time compare instead of trusting client surface headers, run bundle export/import asynchronously with inline_bytes=true and RAII cleanup, and preserve co-installed MuonUI web bundles."
 
   - id: TD-P1-04
     severity: P1
     failure_class: strangler_incomplete
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "instrument:0ba3131"
     repos: [instrument]
     title: "ConditionsBridge omits std::abs() on negative Micromegas HV voltages"
     evidence:
       - instrument/src/conditions_bridge.cc:776
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/config_service/tests/config_service_test.cc"
+      verification: "muon verify instrument + remote ASan/TSan (negative HV normalized to non-negative contract schema bounds)"
+      lesson: "Normalize negative-polarity Micromegas HV magnitudes via std::abs() at the ConditionsBridge boundary to uphold gas.operating_state.v1.schema.json minimum: 0."
 
   - id: TD-P1-05
     severity: P1
     failure_class: strangler_incomplete
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "ui:1d8c1ba"
     repos: [ui]
     title: "theme-tokens.generated.css data-theme selector mismatch (0% hit) and operator-projections.ts gauge pressure -101.325 kPa bug"
     evidence:
       - ui/web/apps/operator/src/operator-projections.ts:119-121
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "ui/doc/design-system/tools/validate.py + ui/web/tests/ops-apps.test.ts"
+      verification: "muon verify ui (ui_design_system_validation + ui_web_vitest asserting box_pressure_kpa 0.25 -> 2.5 mbar)"
+      lesson: "Emit generated CSS selector aliases from build.py (checked by validate.py) and verify physical unit/gauge-vs-absolute conversions with explicit Vitest assertions."
 
   - id: TD-P1-06
     severity: P1
     failure_class: deploy_build_drift
     phase: phase-1
-    status: open
-    repos: [platform, contracts, core, daq, instrument]
+    status: resolved
+    resolved_commit: "platform:572ca26, core:4527749"
+    repos: [platform, core]
     title: "ok3568 Buildroot fragment retains dead libsodium/spdlog/fmt and stale SPEC/architecture doc drift"
     evidence:
       - platform/docs/architecture/system_architecture.md:48-87
-    quarantined_checks:
-      - "INV-GOV-03:unlanded:system-stabilization-iteration-1/SS-1"
+    quarantined_checks: []
+    mechanized_as:
+      kind: adr_or_process
+      target: "platform/docs/architecture/system_architecture.md + core/SPEC.md + core/README.md + platform/tools/muon/src/muon_cli/governance.py:INV-GOV-03"
+      verification: "muon verify platform + muon doctor (INV-GOV-03 clean for SS-1) + ok3568 Buildroot fragment cleanup"
+      lesson: "Prune dead target BSP packages alongside dependency removals and keep architecture/SPEC docs aligned with current CLI binaries and 4-region InstrumentCore."
 
   # ---------------------------------------------------------------------------
   # Governance & OpenSpec Baseline Debt
@@ -207,21 +281,21 @@ items:
     severity: P1
     failure_class: openspec_bypass
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "daq:e9d0492, gateway:0ba9427, instrument:0ba3131, ui:1d8c1ba"
     repos: [daq, gateway, instrument, ui, contracts]
     title: "4 unarchived 2026-12-conditions-v3 OpenSpec changes on main and dangling contracts/2026-12-conditions-v3 references"
     evidence:
-      - daq/openspec/changes/2026-12-conditions-v3/proposal.md:9
-      - gateway/openspec/changes/2026-12-conditions-v3/proposal.md:9
-      - instrument/openspec/changes/2026-12-conditions-v3/proposal.md:9
-      - ui/openspec/changes/2026-12-conditions-v3/proposal.md:9
-    quarantined_checks:
-      - "INV-GOV-01:unarchived:daq/2026-12-conditions-v3"
-      - "INV-GOV-01:unarchived:gateway/2026-12-conditions-v3"
-      - "INV-GOV-01:unarchived:instrument/2026-12-conditions-v3"
-      - "INV-GOV-01:unarchived:ui/2026-12-conditions-v3"
-      - "INV-GOV-01:dangling_dep:daq/2026-12-conditions-v3->contracts/2026-12-conditions-v3"
-      - "INV-GOV-01:dangling_dep:gateway/2026-12-conditions-v3->contracts/2026-12-conditions-v3"
+      - daq/openspec/changes/archive/2026-12-27-2026-12-conditions-v3/proposal.md
+      - gateway/openspec/changes/archive/2026-12-27-2026-12-conditions-v3/proposal.md
+      - instrument/openspec/changes/archive/2026-12-27-2026-12-conditions-v3/proposal.md
+      - ui/openspec/changes/archive/2026-12-27-2026-12-conditions-v3/proposal.md
+    quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-GOV-01"
+      verification: "openspec validate --all --strict (21/21 passed across core/daq/gateway/instrument/ui) + muon doctor (only Phase 3A TD-GOV-02 remains)"
+      lesson: "Enforce OpenSpec archive completion and valid Depends on references mechanically via INV-GOV-01 before merging controlled capability changes."
 
   - id: TD-GOV-02
     severity: P1
@@ -261,19 +335,18 @@ items:
     severity: P1
     failure_class: openspec_bypass
     phase: phase-1
-    status: open
+    status: resolved
+    resolved_commit: "contracts:5cdef6d, core:bd14a5f, daq:e9d0492, gateway:0ba9427, instrument:0ba3131, ui:1d8c1ba"
     repos: [platform]
     title: "conditions-iteration-1 COND-6..12 remain approved (unlanded) pending Phase 1 reconciliation & archive"
     evidence:
       - platform/iterations/2026-12-conditions-iteration-1/proposal.md:60-66
-    quarantined_checks:
-      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-6"
-      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-7"
-      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-8"
-      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-9"
-      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-10"
-      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-11"
-      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-12"
+    quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-GOV-03"
+      verification: "muon doctor (INV-GOV-03 clean for conditions-iteration-1/COND-6..12) + work/index.yml status=completed"
+      lesson: "Require every approved decision request to record real landed commit SHAs and close completed iterations via INV-GOV-03."
 
   # ---------------------------------------------------------------------------
   # Phase 2, 3A, 3B: Approved Architectural Simplifications
@@ -311,4 +384,5 @@ items:
     title: "Add Muon::Imaging and streaming McapFileSource + standard Muon::Io exports in core/; strip DesktopEngine shadow engine and 1372-LOC DIY Parquet/ROOT writers"
     evidence:
       - platform/docs/audits/2026-12-27-post-4lane-system-audit.md
-    quarantined_checks: []
+    quarantined_checks:
+      - "INV-ARCH-03:ui/desktop/src/desktop_engine.cc"

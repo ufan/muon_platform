@@ -45,8 +45,8 @@ HV / gas / LV / pose / environment / vibration -> domain services -> instrument 
 | Pose | Detector orientation (3-axis inclinometer) and optional outdoor GNSS position + lever-arm fusion. Active motion control is not required. |
 | Environment | Internal (`env/internal`) and external (`env/external`) temperature, humidity and optional barometric pressure. |
 | Vibration | Internal (`vibration/internal` detector-box shock/microphonics) and external (`vibration/external` ambient/TBM rock) mechanical dynamics (`a`, `v`, `d`, dominant `Hz`). |
-| Instrument | Sole top-level coordinator and runtime boundary in field (`Autonomous`), lab (`ManualHold`) and OEM embedded hosts: 3-region supervision (`SafetySupervisor` × `CampaignLifecycle` × `OperationalContext`), validated/atomic `ConfigService`, daemon-free `inproc://` `Muon::InstrumentSdk` (C++17 + C ABI), optional operational context/ring fusion (`muon_regimed`), deadband `ConditionsBridge` + `ExtrinsicsSynthesizer`, pure-consumer TSDB projection (`muon_telem_tap` + `Fluent Bit`), and dual-plane `muonctl`. |
-| Core | Preprocess (`DecodedBoardFrame` + shared `HitCalibrator`), pure muon-intrinsic DQM/QC (`muon_dqm`, `Muon::Qc`), event building, reconstruction, conditions interpretation and multi-backend I/O (`MuonCore`, hardware-free and backbone-free). |
+| Instrument | Sole top-level coordinator and runtime boundary in field (`Autonomous`), lab (`ManualHold`) and OEM embedded hosts: 4-region `InstrumentCore` supervision (`SafetySupervisor` × `CampaignLifecycle` × `Authority` × `OperationalContext`), validated/atomic `ConfigService`, daemon-free `inproc://` `Muon::InstrumentSdk` (C++17 + C ABI), optional operational context/ring fusion (`muon_regimed`), deadband `ConditionsBridge` + `ExtrinsicsSynthesizer`, pure-consumer TSDB projection (`muon_telem_tap` + `Fluent Bit`), and dual-plane `muonctl`. |
+| Core | Standalone hardware-free and backbone-free scientific SDK (`MuonCore`) & `muon-pipe` / `muon-legacy-convert` CLIs: `Preprocess` (`DecodedBoardFrame` + `ConditionsSlice` stages), `Conditions` v3 (`SqliteConditionsStore` + `ConditionDocument`), `Calibration`, `Recon`, `Muon::Qc` data quality control, and multi-backend `Muon::Io`. |
 | UI & Applications | Five persona-separated operator/analyst surfaces (`muon-monitor`, multi-window `muon-operator`, pluggable `muon-workbench` + workstation `Workbench Replay`, dual-plane/2-mode `muonctl`, dual-topology `muon-desktop`), 3-tier external SDKs (`OpenAPI/AsyncAPI`, `@muon/client`, `@muon/elements`), application products (density inversion, anomaly maps, reports) and digital twin ([ADR-007](../adr/ADR-007_digital_twin.md), [ADR-022](../adr/ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md)). |
 
 Cooling and dehumidification are out of scope. Repository boundaries: [repository model](repository_model.md).
@@ -97,15 +97,12 @@ iteration ([engineering process §1](../../governance/engineering_process.md#1-d
  replay ──same raw-stream contract──▶ preprocess …
 ```
 
-daq, preprocess and recon are modules of `core`; the arrows are contracts in
-`core/contracts/science/`. The device ↔ host wire protocol belongs to the DAQ hardware reference
-(`core/daq/ref/<target>/`). Density inversion and other application products are a separate layer
-downstream of imaging (§5.2).
+`daq` lives in `daq/`; `preprocess`, `recon`, `conditions`, `calibration`, and `qc` live in the hardware-free `core/` SDK (`MuonCore`), and shared binary codecs (`WireFx3`), `.proto` IDLs, and JSON Schemas live in `contracts/`. The device ↔ host wire protocol belongs to `contracts/wire/fx3` and the DAQ hardware reference (`daq/doc/`). Density inversion and other application products are a separate layer downstream of imaging (§5.2).
 
 | Module | Responsibility |
 |---|---|
 | daq | Command acquisition hardware via typed `TriggerThresholdConfig` objects (`IBoardAdapter` encodes board-specific registers and echoes `active_threshold_sha256`); produce raw bytes, `/daq/clock_corr`, and 1-hour `.mcap` segments (100% conditions-blind). |
-| preprocess | Decode raw frames into lossless validated `DecodedBoardFrame` records (framing, CRC, malformed or lost frames, feeding unfiltered `muon_dqm`), followed by `CondSlotId`-resolved `ConditionsSlice` stages (pedestal subtraction, `CommonModeFilter`, Townsend `GasGainNormalizer`, `ZeroSuppressor`, and `planar.channel_map` view mapping). Raw bytes never reach event building. |
+| preprocess | Decode raw frames into lossless validated `DecodedBoardFrame` records (framing, CRC, malformed or lost frames, feeding `Muon::Qc` / `muon-pipe`), followed by `CondSlotId`-resolved `ConditionsSlice` stages (pedestal subtraction, `CommonModeFilter`, Townsend `GasGainNormalizer`, `ZeroSuppressor`, and `planar.channel_map` view mapping). Raw bytes never reach event building. |
 | recon | Build events and reconstruct hits, clusters and tracks from validated/calibrated records and `ConditionsSlice` (`Condition Set` × `ConditionsEvalMode`: `step_hold` parity or `bracketed_interp` interpolation). The published event frame is the canonical handoff; diagnostics and metrics are side outputs. The event-builder spec is staged in [daq](../../../daq/doc/specs/event-builder.md) until the recon module exists. |
 | imaging | Compute physics products from tracks and epoch-segmented `ExposureEpochSummary` (`IAcceptanceModel` active-channel/efficiency × live-time acceptance): rates, angular flux, opacity. |
 | analysis | Validate, calibrate and study outputs. |
