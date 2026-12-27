@@ -189,6 +189,37 @@ def _stage_repo_to_prefix(repo, eff_preset, stage_dir, verify_env, bj, nice_pref
     return subprocess.run(run_cmd, shell=not nice_prefix, cwd=repo.abspath, env=verify_env).returncode == 0
 
 
+def _purge_repo_from_stage_prefix(repo, eff_preset, stage_dir):
+    """Remove previously staged shared libraries of `repo` from `stage_dir/lib*` before configuring
+    `repo`, preventing `CMAKE_BUILD_RPATH` from shadowing freshly built in-tree `.so` targets."""
+    prefix_map = {
+        "contracts": ("libmuon_contracts_",),
+        "backbone": ("libmuon_backbone",),
+        "core": ("libmuon_core_",),
+        "daq": ("libmuon_daq",),
+        "gateway": ("libmuon_gateway",),
+        "instrument": ("libmuon_instrument", "libmuon_hal", "libmuon_domains", "libmuon_online_pipe",
+                       "libmuon_config_service", "libmuon_telem_tap", "libmuon_workbench_replay"),
+    }
+    pfxs = prefix_map.get(repo.path, ())
+    if not pfxs:
+        return
+    for lib_sub in ("lib", "lib64"):
+        ldir = os.path.join(stage_dir, lib_sub)
+        if not os.path.isdir(ldir):
+            continue
+        try:
+            names = os.listdir(ldir)
+        except OSError:
+            continue
+        for fn in names:
+            if fn.startswith(pfxs):
+                try:
+                    os.unlink(os.path.join(ldir, fn))
+                except OSError:
+                    pass
+
+
 def _install_repo_to_prefix(repo, eff_preset, stage_dir, verify_env, nice_prefix, log=print):
     bdir = os.path.join(repo.abspath, "build", eff_preset)
     if not os.path.isfile(os.path.join(bdir, "cmake_install.cmake")):
@@ -322,6 +353,7 @@ def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
                 staged_in_run.add(dep_name)
             if not deps_ok:
                 continue
+            _purge_repo_from_stage_prefix(r, eff_preset, stage_dir)
         if eff_preset != "dev":
             cmd = re.sub(r"(--preset(?:\s+|=))dev\b", rf"\g<1>{eff_preset}", cmd)
         if throttle_local:

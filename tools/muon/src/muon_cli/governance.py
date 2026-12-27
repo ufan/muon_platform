@@ -20,6 +20,9 @@ programmatic checks:
   - INV-ARCH-06: Control-plane & contract codegen parity (`.proto` -> `@muon/contracts` `*_pb.ts`
                  + `wire_json_pb.ts`, and permanent retirement of duplicate `protocol/src/types.ts`
                  and `instrument_coordinator` / `station_poller`).
+  - INV-ARCH-07: Single-source `Muon::Observables` & `Muon::Io` Option-A export purity (permanent
+                 retirement of `ui/desktop/src/export_writers.{hh,cc}` and zero DIY Parquet/ROOT
+                 binary container byte-packers outside `core/io/`).
 
 Baseline items listed in `tech_debt_ledger.yml` (`status: open | in_progress`) with matching
 `quarantined_checks` keys surface visibly as `[--]` advisories without masking ANY new regression,
@@ -49,13 +52,37 @@ VALID_MECHANIZED_KINDS = frozenset({
 EXEMPT_OPENSPEC_REPOS = frozenset({"platform", "contracts"})
 CPP_PRODUCT_REPOS = frozenset({"contracts", "backbone", "gateway", "core", "daq", "instrument", "ui"})
 NO_SYNTHETIC_RNG_PREFIXES = (
+    os.path.join("core", "calibration"),
+    os.path.join("core", "io"),
+    os.path.join("core", "monitoring"),
+    os.path.join("core", "observables"),
+    os.path.join("core", "preprocess"),
+    os.path.join("core", "qc"),
     os.path.join("daq", "src"),
     os.path.join("gateway", "src"),
+    os.path.join("instrument", "src"),
     os.path.join("instrument", "online_pipe"),
     os.path.join("ui", "desktop", "src"),
 )
+NO_IMPLICIT_MOCK_PREFIXES = (
+    "core",
+    os.path.join("daq", "src"),
+    os.path.join("gateway", "src"),
+    os.path.join("instrument", "src"),
+    os.path.join("instrument", "online_pipe"),
+    os.path.join("ui", "desktop", "src"),
+    os.path.join("ui", "web", "packages"),
+    os.path.join("ui", "web", "apps"),
+)
+SANCTIONED_SIM_SUBSTRINGS = (
+    "muon-sim",
+    "muon_sim",
+    "mock_fx3_board_adapter",
+    "/devtools/",
+)
 SKIP_DIRS = frozenset({".git", "build", "third_party", "node_modules", "_deps", "dist", "__pycache__"})
 CPP_EXTS = (".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx")
+CODE_EXTS = CPP_EXTS + (".ts", ".tsx")
 
 RE_DEPENDS_LINE = re.compile(r"Depends on:\s*([^\n:]+)", re.I)
 RE_DEP_REF = re.compile(r"(?:^|[\s`(,])([a-z][a-z0-9_-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)(?=$|[\s`),.;:])")
@@ -68,7 +95,17 @@ RE_OUTPUT_NAME = re.compile(r'\bOUTPUT_NAME\s+"?([A-Za-z0-9_.-]+)"?')
 RE_SANITIZER_TAMPER = re.compile(
     r"\b(?:__(?:tsan|asan|ubsan|lsan)_default_(?:options|suppressions)|__tsan_(?:acquire|release))\b"
 )
-RE_FAKE_DATA = re.compile(r"\b(?:EnsureNonEmptyTracks|std::mt19937(?:_64)?)\b")
+RE_FAKE_DATA = re.compile(r"\b(?:EnsureNonEmpty[A-Za-z0-9_]*|std::mt19937(?:_64)?)\b")
+RE_IMPLICIT_MOCK = re.compile(
+    r"\b(?:EnsureNonEmpty[A-Za-z0-9_]*|(?:class|struct)\s+[A-Za-z0-9_]*(?:Mock|Stub|Fake)[A-Za-z0-9_]*)\b"
+)
+RE_DIY_BINARY_CONTAINER = re.compile(
+    r'(?:"StreamerInfo"|\bWriteParquetTrackFile\b|\bWriteRootHistogramFile\b)'
+)
+RETIRED_DESKTOP_EXPORT_FILES = (
+    "ui/desktop/src/export_writers.hh",
+    "ui/desktop/src/export_writers.cc",
+)
 RE_CMAKE_NESTED_BUILD = re.compile(r"\bexecute_process\s*\([^)]*--build\b", re.S)
 RE_CMAKE_USER_HOME = re.compile(r"/home/(?!forlinx\b|muon\b)[A-Za-z0-9_.-]+/")
 RETIRED_CONTROL_PLANE_FILES = (
@@ -457,8 +494,9 @@ def _check_sanitizer_tamper(ws, quarantines):
 
 
 def _check_fake_data_shortcuts(ws, quarantines):
-    """INV-ARCH-03: forbid fake track/MC RNG synthesis in non-simulator runtime paths (ADR-008)."""
+    """INV-ARCH-03: forbid fake track/MC RNG synthesis & implicit mocks in non-simulator runtime paths."""
     findings = []
+    seen_keys = set()
     for rel_prefix in NO_SYNTHETIC_RNG_PREFIXES:
         root = os.path.join(ws.topdir, rel_prefix)
         if not os.path.isdir(root):
@@ -470,7 +508,7 @@ def _check_fake_data_shortcuts(ws, quarantines):
                     continue
                 fp = os.path.join(dirpath, fn)
                 rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
-                if "muon-sim" in rel or "muon_sim" in rel:
+                if _has_test_segment(rel.split("/")) or any(s in rel for s in SANCTIONED_SIM_SUBSTRINGS):
                     continue
                 try:
                     text = open(fp, encoding="utf-8", errors="ignore").read()
@@ -479,10 +517,41 @@ def _check_fake_data_shortcuts(ws, quarantines):
                 m = RE_FAKE_DATA.search(text)
                 if m:
                     key = f"INV-ARCH-03:{rel}"
+                    seen_keys.add(key)
                     findings.append(_finding(
                         key, "INV-ARCH-03",
                         f"non-simulator runtime contains synthetic data/RNG symbol `{m.group(0)}`: {rel}",
-                        "keep simulation exclusively in muon-sim (ADR-008); export real or empty data honestly",
+                        "keep simulation exclusively in muon-sim / explicit boundary mocks (ADR-008); export real or empty data honestly",
+                        quarantines,
+                    ))
+
+    for rel_prefix in NO_IMPLICIT_MOCK_PREFIXES:
+        root = os.path.join(ws.topdir, rel_prefix)
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not _should_skip_dir(d) and d not in ("tests", "test", "testing")]
+            for fn in sorted(filenames):
+                if not fn.endswith(CODE_EXTS):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                if _has_test_segment(rel.split("/")) or any(s in rel for s in SANCTIONED_SIM_SUBSTRINGS):
+                    continue
+                key = f"INV-ARCH-03:{rel}"
+                if key in seen_keys:
+                    continue
+                try:
+                    text = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                m = RE_IMPLICIT_MOCK.search(text)
+                if m:
+                    seen_keys.add(key)
+                    findings.append(_finding(
+                        key, "INV-ARCH-03",
+                        f"production runtime defines unapproved mock/fabrication symbol `{m.group(0)}`: {rel}",
+                        "move mock/stub types to tests/, devtools/, or an explicit ADR-008 simulator boundary with retirement tracking",
                         quarantines,
                     ))
     return findings
@@ -634,6 +703,54 @@ def _check_control_plane_and_contracts_codegen(ws, quarantines):
     return findings, True
 
 
+def _check_observables_and_io_unification(ws, quarantines):
+    """INV-ARCH-07: enforce single-source Muon::Observables/Muon::Io & forbid DIY binary exporters."""
+    findings = []
+    by_path = {r.path: r for r in ws.repos if r.is_dev and r.cloned}
+    ran = bool(by_path.keys() & {"core", "ui"})
+    if not ran:
+        return findings, False
+
+    for rel in RETIRED_DESKTOP_EXPORT_FILES:
+        repo_name = rel.split("/", 1)[0]
+        if repo_name in by_path and os.path.exists(os.path.join(ws.topdir, rel)):
+            findings.append(_finding(
+                f"INV-ARCH-07:retired_file:{rel}",
+                "INV-ARCH-07",
+                f"retired DIY desktop exporter still exists: {rel}",
+                "delegate all dataset exports to Muon::Io::ExportDatasetToFile (ADR-016 §3 Option A)",
+                quarantines,
+            ))
+
+    for repo_name in ("ui", "instrument", "daq", "gateway"):
+        repo = by_path.get(repo_name)
+        if repo is None:
+            continue
+        for dirpath, dirnames, filenames in os.walk(repo.abspath):
+            dirnames[:] = [d for d in dirnames if not _should_skip_dir(d) and d not in ("tests", "test", "testing")]
+            for fn in sorted(filenames):
+                if not fn.endswith(CPP_EXTS):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                if _has_test_segment(rel.split("/")):
+                    continue
+                try:
+                    text = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                m = RE_DIY_BINARY_CONTAINER.search(text)
+                if m:
+                    findings.append(_finding(
+                        f"INV-ARCH-07:diy_encoder:{rel}",
+                        "INV-ARCH-07",
+                        f"DIY Parquet/ROOT binary container encoder `{m.group(0)}` outside Muon::Io: {rel}",
+                        "use Muon::Io::ExportDatasetToFile with official nanoarrow/Parquet/ROOT SDKs (ADR-016 §3)",
+                        quarantines,
+                    ))
+    return findings, True
+
+
 def run_doctor_checks(ws, check, advise):
     """Run all governance & architecture invariants and report through `muon doctor` callbacks."""
     quarantines, ledger_errors, ledger_present = load_ledger(ws)
@@ -657,6 +774,7 @@ def run_doctor_checks(ws, check, advise):
     f_arch4, arch4_ran = _check_cmake_presets(ws, quarantines)
     f_arch5, arch5_ran = _check_cmake_hygiene(ws, quarantines)
     f_arch6, arch6_ran = _check_control_plane_and_contracts_codegen(ws, quarantines)
+    f_arch7, arch7_ran = _check_observables_and_io_unification(ws, quarantines)
 
     groups = [
         ("INV-GOV-01", "OpenSpec trunk & dependency integrity", f_gov1, True),
@@ -664,10 +782,11 @@ def run_doctor_checks(ws, check, advise):
         ("INV-GOV-03", "all-iteration decision landing & lane hygiene", f_gov3, True),
         ("INV-ARCH-01", "systemd/template binary refs match CMake targets", f_arch1, arch1_ran),
         ("INV-ARCH-02", "no inline sanitizer suppression/sync hooks in production code", f_arch2, True),
-        ("INV-ARCH-03", "no synthetic RNG/fake tracks in non-simulator runtime paths", f_arch3, True),
+        ("INV-ARCH-03", "no synthetic RNG/fake tracks or implicit mocks in non-simulator runtime paths", f_arch3, True),
         ("INV-ARCH-04", "CMakePresets.json matrix parity across C++ repos", f_arch4, arch4_ran),
         ("INV-ARCH-05", "no configure-time nested builds or hardcoded developer paths in CMake", f_arch5, arch5_ran),
         ("INV-ARCH-06", "control-plane unification & .proto -> @muon/contracts codegen parity", f_arch6, arch6_ran),
+        ("INV-ARCH-07", "single-source Muon::Observables/Muon::Io & zero DIY binary exporters", f_arch7, arch7_ran),
     ]
     for inv_id, label, items, ran in groups:
         if not ran:
