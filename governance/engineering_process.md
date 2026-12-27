@@ -309,9 +309,13 @@ Shared across `/teamwork`, `/boost` (Solve-Verify Loop / `DeepCoder` / `DeepInve
   persistent `build/dev` (`ccache` + `mold`, never `/tmp` clean rebuilds); intermediate review/SVL
   verification rounds (`T2`) run `muon verify <changed-repos>`; heavy `asan`/`tsan` gates (`T3`) run
   **once** at final convergence on `jw-x86-verify` via `muon verify --remote --preset asan|tsan`
-  ([`x86_64_remote_verify.md`](x86_64_remote_verify.md)), scoped to changed and affected downstream
-  repositories. Every subagent dispatch prompt MUST state the active tier (`T1`/`T2`/`T3`). Local
-  `muon verify` enforces `MemAvailable`-based parallelism caps plus `nice`/`ionice` as a fallback.
+  ([`x86_64_remote_verify.md`](x86_64_remote_verify.md)) **on-demand when changes touch native C/C++
+  concurrency (threads, locks, atomics, reactors, async callbacks), zero-copy/pointer/memory
+  lifetimes, SQLite/WAL or daemon lifecycle, or CMake build/sanitizer flags** (skipping sanitizers
+  in favor of `T2` `muon verify` for pure `ui/web` TypeScript/CSS, docs/specs/ADRs, configs, Python
+  tooling, or concurrency-free glue), scoped to changed and affected downstream repositories. Every
+  subagent dispatch prompt MUST state the active tier (`T1`/`T2`/`T3`). Local `muon verify` enforces
+  `MemAvailable`-based parallelism caps plus `nice`/`ionice` as a fallback.
 - **Circuit breakers (prevent unbounded loops & hangs):**
   - *Adversarial audit & SVL loops:* Cap automated `Auditor <-> Fixer` and `DeepCoder <->
     DeepInvestigator` cycles at **3–5 rounds** by default, triggered strictly by `P0`/`P1` defects
