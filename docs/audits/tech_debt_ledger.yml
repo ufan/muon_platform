@@ -22,13 +22,19 @@ items:
     severity: P0
     failure_class: strangler_incomplete
     phase: phase-1
-    status: in_progress
+    status: resolved
+    resolved_commit: "platform:572ca26"
     repos: [platform]
     title: "systemd/muon-stationd.service passes deleted --calib-bin @PREFIX@/bin/muon_calib"
     evidence:
       - platform/templates/systemd/muon-stationd.service:39
       - platform/tools/muon/tests/test_systemd_installer.py:81
     quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-01"
+      verification: "muon doctor + test_systemd_installer.py + test_governance.py"
+      lesson: "Cross-check all @PREFIX@/bin/<exe> refs in deployment templates against CMake add_executable/OUTPUT_NAME targets and forbid hardcoded retired station IDs."
 
   - id: TD-P0-02
     severity: P0
@@ -237,13 +243,19 @@ items:
     severity: P1
     failure_class: openspec_bypass
     phase: phase-1
-    status: in_progress
+    status: resolved
+    resolved_commit: "core:bd14a5f"
     repos: [core]
     title: "maturity: active repository core has empty core/openspec/specs/"
     evidence:
       - core/.muon/repo.yml
       - core/openspec/specs/.gitkeep
     quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-GOV-02"
+      verification: "openspec validate --all --strict (3 passed) + muon doctor + test_governance.py"
+      lesson: "Require every active/stable component repository (except platform/contracts) to maintain at least one capability spec in openspec/specs/."
 
   - id: TD-GOV-04
     severity: P1
