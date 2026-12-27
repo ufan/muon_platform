@@ -337,3 +337,23 @@ Shared across `/teamwork`, `/boost` (Solve-Verify Loop / `DeepCoder` / `DeepInve
      suppressions, and practical runtime impact in plain words.
   5. **机器溯源附录 (Machine Provenance Appendix):** Full commit SHAs, test-log paths, and job IDs
      collected strictly at the bottom for audit lookup.
+
+## 8. System auditing and institutionalization ratchet
+
+- **Goal-driven open auditing (skill `muon-audit`):** Periodic and on-demand system reviews
+  archive reports in `docs/audits/YYYY-MM-<slug>.md` and track actionable debt in
+  `docs/audits/tech_debt_ledger.yml`. The audit mode stays explicitly open (`Mode A` panoramic
+  zero-debt check, `Mode B` zero-base exploratory architecture critique unbound from existing ADRs,
+  `Mode C` forensic bug investigation, `Mode D` pre-release FMEA red-team, or `Mode X` custom
+  hybrid), routing each intent to its best orchestration tool rather than enforcing a single rigid
+  checklist.
+- **Institutionalization ratchet (`muon doctor` / `governance.py`):** Prose rules that are not
+  mechanically checked drift into dead letters across sessions. Whenever a systemic defect class is
+  found, encode a fast (< 2 s) category-level invariant in `platform/tools/muon/src/muon_cli/governance.py`,
+  a CMake link/target assertion, a schema negative test, or an OpenSpec gate:
+  - Open baseline debt in `docs/audits/tech_debt_ledger.yml` may list `quarantined_checks` so
+    `muon doctor` surfaces it visibly (`[--]`) while failing immediately (`[!!]`) on any **new**
+    violation.
+  - Setting an item to `status: resolved` lifts its quarantine and mechanically requires
+    `resolved_commit` plus `mechanized_as` (`kind`, `target`, `verification`, `lesson`), ensuring
+    every resolved issue graduates into a reusable guardrail instead of a bare point hotfix.

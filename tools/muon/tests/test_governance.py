@@ -1,0 +1,192 @@
+"""Unit tests for category-level governance invariants & ratchet ledger (`governance.py`)."""
+
+import os
+import subprocess
+
+import yaml
+
+from muon_cli import governance
+from muon_cli.workspace import Workspace
+
+
+def _git_init(path, branch="main"):
+    os.makedirs(path, exist_ok=True)
+    subprocess.run(["git", "init", "-q", "-b", branch, path], check=True)
+    subprocess.run(["git", "-C", path, "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", path, "config", "user.name", "t"], check=True)
+    p = os.path.join(path, ".keep")
+    with open(p, "w", encoding="utf-8") as fh:
+        fh.write("ok\n")
+    subprocess.run(["git", "-C", path, "add", "."], check=True)
+    subprocess.run(["git", "-C", path, "commit", "-q", "-m", "init"], check=True)
+
+
+def _write(path, content):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(content)
+
+
+def _make_ws(tmp_path, ledger_items=None):
+    top = tmp_path / "ws"
+    plat = top / "platform"
+    core = top / "core"
+    ui = top / "ui"
+    _git_init(str(plat), "main")
+    _git_init(str(core), "main")
+    _git_init(str(ui), "main")
+
+    _write(
+        str(plat / "repos" / "workspace.repos"),
+        yaml.safe_dump({
+            "repositories": {
+                "platform": {"type": "git", "url": "x", "version": "main"},
+                "core": {"type": "git", "url": "x", "version": "main"},
+                "ui": {"type": "git", "url": "x", "version": "main"},
+            }
+        }),
+    )
+    _write(str(plat / ".muon" / "repo.yml"), "maturity: active\nrole: platform\n")
+    _write(str(core / ".muon" / "repo.yml"), "maturity: active\nrole: core\n")
+    _write(str(ui / ".muon" / "repo.yml"), "maturity: incubating\nrole: ui\n")
+    _write(str(core / "openspec" / "specs" / "edm" / "spec.md"), "# EDM\n")
+    _write(str(plat / "templates" / "systemd" / "app.service"), "ExecStart=@PREFIX@/bin/muon-pipe\n")
+    _write(str(core / "CMakeLists.txt"), "add_executable(muon-pipe main.cc)\n")
+    _write(
+        str(plat / "work" / "index.yml"),
+        yaml.safe_dump({"version": 1, "iterations": []}),
+    )
+    if ledger_items is not None:
+        _write(
+            str(plat / "docs" / "audits" / "tech_debt_ledger.yml"),
+            yaml.safe_dump({"schema_version": 1, "items": ledger_items}),
+        )
+    return Workspace(topdir=str(top))
+
+
+def _run_checks(ws):
+    oks, warns = [], []
+
+    def check(ok, msg, hint=""):
+        oks.append((ok, msg, hint))
+
+    def advise(ok, msg, hint=""):
+        warns.append((ok, msg, hint))
+
+    governance.run_doctor_checks(ws, check, advise)
+    return oks, warns
+
+
+def test_clean_workspace_passes_all_invariants(tmp_path):
+    ws = _make_ws(tmp_path, ledger_items=[])
+    oks, warns = _run_checks(ws)
+    assert oks and all(ok for ok, _, _ in oks), oks
+    assert all(ok for ok, _, _ in warns), warns
+
+
+def test_unquarantined_violations_fail_each_invariant(tmp_path):
+    ws = _make_ws(tmp_path, ledger_items=[])
+    top = tmp_path / "ws"
+
+    # INV-GOV-01: unarchived change on main + dangling Depends on: (prose path ignored)
+    _write(
+        str(top / "core" / "openspec" / "changes" / "2026-12-foo" / "proposal.md"),
+        "`Depends on: ui/2026-12-missing` (see `core/conditions/v3` and `../ui/docs/x.md`)\n\n## Approval\nStatus: approved\n",
+    )
+    # INV-GOV-02: active repo with empty openspec/specs/
+    os.unlink(str(top / "core" / "openspec" / "specs" / "edm" / "spec.md"))
+    # INV-GOV-03: active iteration with unlanded approved decision
+    _write(
+        str(top / "platform" / "work" / "index.yml"),
+        yaml.safe_dump({
+            "version": 1,
+            "iterations": [{
+                "id": "it-1",
+                "status": "active",
+                "proposal": "platform/iterations/it-1/proposal.md",
+            }],
+        }),
+    )
+    _write(
+        str(top / "platform" / "iterations" / "it-1" / "proposal.md"),
+        "## Decision requests\n\n"
+        "| Id | Lands in | Status |\n"
+        "|---|---|---|\n"
+        "| D-1 | docs/adr/ADR-099.md | approved — owner, 2026-12-27 |\n",
+    )
+    # INV-ARCH-01: systemd references missing binary
+    _write(str(top / "platform" / "templates" / "systemd" / "app.service"), "ExecStart=@PREFIX@/bin/ghost_bin\n")
+    # INV-ARCH-02: inline sanitizer hook in production code
+    _write(str(top / "core" / "src" / "hook.cc"), 'extern "C" const char* __tsan_default_options() { return ""; }\n')
+    # INV-ARCH-03: fake RNG in ui/desktop/src
+    _write(str(top / "ui" / "desktop" / "src" / "fake.cc"), "std::mt19937_64 rng(123ULL);\n")
+
+    oks, _ = _run_checks(ws)
+    failed = [m for ok, m, _ in oks if not ok]
+    assert any("INV-GOV-01: unarchived OpenSpec change on `main`: core/2026-12-foo" in m for m in failed)
+    assert any("INV-GOV-01: dangling OpenSpec dependency: core/2026-12-foo -> ui/2026-12-missing" in m for m in failed)
+    assert not any("core/conditions" in m or "ui/docs" in m for m in failed)
+    assert any("INV-GOV-02: maturity `active` repo `core`" in m for m in failed)
+    assert any("INV-GOV-03: approved unlanded decision request: it-1/D-1" in m for m in failed)
+    assert any("INV-ARCH-01: deployment template references missing CMake executable `ghost_bin`" in m for m in failed)
+    assert any("INV-ARCH-02: production code injects sanitizer hook `__tsan_default_options`" in m for m in failed)
+    assert any("INV-ARCH-03: non-simulator runtime contains synthetic data/RNG symbol `std::mt19937_64`" in m for m in failed)
+
+
+def test_ratchet_quarantine_and_resolution_lifecycle(tmp_path):
+    top = tmp_path / "ws"
+    item_base = {
+        "id": "TD-TEST-1",
+        "severity": "P0",
+        "failure_class": "fake_data_shortcut",
+        "phase": "phase-1",
+        "status": "open",
+        "repos": ["ui"],
+        "title": "fake rng",
+        "quarantined_checks": ["INV-ARCH-03:ui/desktop/src/fake.cc"],
+    }
+    ws = _make_ws(tmp_path, ledger_items=[item_base])
+    _write(str(top / "ui" / "desktop" / "src" / "fake.cc"), "std::mt19937_64 rng(1);\n")
+
+    # 1. Quarantined baseline item surfaces as [--] advisory, NOT hard failure.
+    oks, warns = _run_checks(ws)
+    assert all(ok for ok, _, _ in oks), oks
+    assert any((not ok) and "INV-ARCH-03" in m and "quarantined" in m for ok, m, _ in warns), warns
+
+    # 2. A second unquarantined violation in another file fails immediately.
+    _write(str(top / "ui" / "desktop" / "src" / "fake2.cc"), "EnsureNonEmptyTracks();\n")
+    oks, _ = _run_checks(ws)
+    assert any((not ok) and "fake2.cc" in m for ok, m, _ in oks), oks
+    os.unlink(str(top / "ui" / "desktop" / "src" / "fake2.cc"))
+
+    # 3. Resolving WITHOUT mechanized_as fails INV-GOV-04.
+    bad_resolved = dict(item_base, status="resolved", quarantined_checks=[], resolved_commit="abc123")
+    _write(
+        str(top / "platform" / "docs" / "audits" / "tech_debt_ledger.yml"),
+        yaml.safe_dump({"schema_version": 1, "items": [bad_resolved]}),
+    )
+    oks, _ = _run_checks(ws)
+    assert any((not ok) and "INV-GOV-04" in m and "mechanized_as" in m for ok, m, _ in oks), oks
+
+    # 4. Resolving WITH mechanized_as while leaving code broken lifts quarantine and fails INV-ARCH-03.
+    good_resolved = dict(
+        bad_resolved,
+        mechanized_as={
+            "kind": "doctor_invariant",
+            "target": "governance.py:INV-ARCH-03",
+            "verification": "pytest test_governance.py",
+            "lesson": "Forbid synthetic RNG in non-simulator desktop runtime.",
+        },
+    )
+    _write(
+        str(top / "platform" / "docs" / "audits" / "tech_debt_ledger.yml"),
+        yaml.safe_dump({"schema_version": 1, "items": [good_resolved]}),
+    )
+    oks, _ = _run_checks(ws)
+    assert any((not ok) and "INV-ARCH-03" in m and "fake.cc" in m for ok, m, _ in oks), oks
+
+    # 5. Removing the buggy code closes cleanly with all [ok].
+    os.unlink(str(top / "ui" / "desktop" / "src" / "fake.cc"))
+    oks, warns = _run_checks(ws)
+    assert oks and all(ok for ok, _, _ in oks), oks
+    assert all(ok for ok, _, _ in warns), warns

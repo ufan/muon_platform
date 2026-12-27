@@ -17,4 +17,5 @@ Statuses: `todo | draft | provisional | blocked: owner | blocked: external | don
 
 ## Next
 
-- Advance to **M6 (`SDK & HAL parity`)**: embed `Muon::InstrumentCore` in `InstrumentRuntime`, add optional `Muon::InstrumentSdk::Fx3`, evolvable C ABI v1, typed C++ facades, `nanobind` Python bindings (`x86_64` + `aarch64`), and open HAL driver plugin interfaces.
+- **2026-12-27 Post-merge alignment:** Stabilization of post-merge safety/control seams (`TD-P0-03`, `TD-P0-04` `extra_*` safety/HV lock, `TD-P0-05` `stationd -> daqd` config fields) runs first in **`system-stabilization-iteration-1` Phase 1** (`platform/iterations/2026-12-system-stabilization-iteration-1/tasks.md`), followed by **Phase 2 (`Option 2A` Superbuild)**.
+- Advance to **M6 (`SDK & HAL parity`)** inside **`system-stabilization-iteration-1` Phase 3A** (`TD-ARCH-3A`, `TD-GOV-02`): embed `Muon::InstrumentCore` + `DaqCore` (`Muon::InstrumentSdk::Fx3`) in `InstrumentRuntime`, retire `InstrumentCoordinator` + `StationPoller` + stub FSM, wire `ADR-030` UI capabilities, add evolvable C ABI v1 / `nanobind` Python bindings, and archive `2026-12-instrument-control-v2` + `2026-12-client-state-mvi`.

@@ -29,7 +29,8 @@ on 2026-10-26 into the [engineering process](../governance/engineering_process.m
 | 1 | [requirements/](requirements/system_requirements.md) | What the instrument is for (product, applications, deployment modes) and what it must do |
 | 2 | [architecture/](architecture/system_architecture.md) | [System architecture](architecture/system_architecture.md): principles, composition, services, planes, the scientific data path (§5), conditions, deployment; [repository model](architecture/repository_model.md): boundaries and dependencies; [control model glossary](architecture/control_glossary.md): canonical control/authority/lifecycle/MVI terms; [conditions model glossary](architecture/conditions_glossary.md): canonical condition types, documents (`R0..R2`), lifecycle/upgrade classes, timelines, validity windows (IOVs), condition sets, candidate overlays and slices (ADR-026..029); [conditions use cases & user guide](architecture/conditions_use_cases_and_guide.md): end-to-end architectural scenarios, Day-0 genesis & legacy conversion, calibration lifecycle, history viewer/diff, offline editing & set composition, and CLI/SDK recipes (ADR-026..029) |
 | 3 | [ADR topic and status index](adr/README.md) | Decisions that constrain implementation, numbered `ADR-NNN` |
-| 4 | [Notes](#notes) | Proposals, research and historical records; not decisions |
+| 4 | [audits/](audits/README.md) | System & cross-repo audit reports and the machine-checked `tech_debt_ledger.yml` institutionalization ratchet |
+| 5 | [Notes](#notes) | Proposals, research and historical records; not decisions |
 | — | [Work discovery and session scope](../work/README.md) | Active iteration index, explicit assignments, human and batch sessions |
 | — | [governance/](../governance/README.md) | How the project is developed and managed: engineering process, guides, decision log (outside `docs/`) |
 | — | [context.md](context.md) | Short agent primer: product, where to look, invariants |

@@ -16,6 +16,7 @@ description: Use before claiming any task in the muon workspace is done. Runs mu
    - `SPEC.md` or the docs describe the behaviour;
    - contract changes are in `core/contracts/` (or `contracts/` after extraction), not copied;
    - `muon agents sync --check` passes if rules, skills or repos files changed;
+   - `muon doctor` passes with zero `[!!]` errors (and any closed `docs/audits/tech_debt_ledger.yml` item records `resolved_commit` + `mechanized_as` so systemic lessons graduate into reusable checks rather than bare hotfixes);
    - `muon legacy status` shows every legacy reference as LOCKED;
    - `muon status` shows no unexpected dirty repository or branch.
 4. Report faithfully: what passed, what was skipped, and which hardware validation was not performed.

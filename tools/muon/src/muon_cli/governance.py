@@ -1,0 +1,451 @@
+"""Category-level governance & architecture invariants with a ratchet ledger (`muon doctor`).
+
+Converts prose rules in `platform/governance/engineering_process.md` into fast (< 2 s)
+programmatic checks:
+  - INV-GOV-01: OpenSpec trunk hygiene (no unarchived changes on `main`, no dangling `Depends on:`).
+  - INV-GOV-02: Active/stable component repositories carry baseline specs in `openspec/specs/`.
+  - INV-GOV-03: No unlanded `approved` decision requests across ALL iterations, and no leftover
+                clean merged `.worktrees/*` lanes.
+  - INV-GOV-04: Tech-debt & institutionalization ledger (`docs/audits/tech_debt_ledger.yml`) schema
+                validity and mandatory `mechanized_as` closure proof (NEVER quarantines itself).
+  - INV-ARCH-01: Deployment template `@PREFIX@/bin/<exe>` refs resolve to real CMake targets.
+  - INV-ARCH-02: No sanitizer anti-tamper hooks (`__tsan_default_*`, `__tsan_acquire/release`, ...)
+                 in non-test production C/C++ sources or public headers.
+  - INV-ARCH-03: No fake track/MC synthesis (`EnsureNonEmptyTracks`, `std::mt19937*`) inside
+                 non-simulator runtime paths (`daq/src`, `gateway/src`, `instrument/online_pipe`,
+                 `ui/desktop/src`).
+
+Baseline items listed in `tech_debt_ledger.yml` (`status: open | in_progress`) with matching
+`quarantined_checks` keys surface visibly as `[--]` advisories without masking ANY new regression,
+which immediately fails `muon doctor` (`[!!]`).
+"""
+
+import os
+import re
+
+import yaml
+
+from . import worktrees
+
+LEDGER_REL = os.path.join("docs", "audits", "tech_debt_ledger.yml")
+VALID_SEVERITIES = frozenset({"P0", "P1", "P2", "ARCH"})
+VALID_STATUSES = frozenset({"open", "in_progress", "resolved"})
+VALID_MECHANIZED_KINDS = frozenset({
+    "doctor_invariant",
+    "cmake_link_assert",
+    "schema_ci",
+    "openspec_contract",
+    "adr_or_process",
+    "regression_test",
+})
+
+EXEMPT_OPENSPEC_REPOS = frozenset({"platform", "contracts"})
+CPP_PRODUCT_REPOS = frozenset({"contracts", "backbone", "gateway", "core", "daq", "instrument", "ui"})
+NO_SYNTHETIC_RNG_PREFIXES = (
+    os.path.join("daq", "src"),
+    os.path.join("gateway", "src"),
+    os.path.join("instrument", "online_pipe"),
+    os.path.join("ui", "desktop", "src"),
+)
+SKIP_DIRS = frozenset({".git", "build", "third_party", "node_modules", "_deps", "dist", "__pycache__"})
+CPP_EXTS = (".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx")
+
+RE_DEPENDS_LINE = re.compile(r"Depends on:\s*([^\n:]+)", re.I)
+RE_DEP_REF = re.compile(r"(?:^|[\s`(,])([a-z][a-z0-9_-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)(?=$|[\s`),.;:])")
+RE_DEPLOY_BIN = re.compile(r"@PREFIX@/bin/([A-Za-z0-9_.-]+)")
+RE_ADD_EXE = re.compile(r"\badd_executable\s*\(\s*([A-Za-z0-9_.-]+)")
+RE_OUTPUT_NAME = re.compile(r'\bOUTPUT_NAME\s+"?([A-Za-z0-9_.-]+)"?')
+RE_SANITIZER_TAMPER = re.compile(
+    r"\b(?:__(?:tsan|asan|ubsan|lsan)_default_(?:options|suppressions)|__tsan_(?:acquire|release))\b"
+)
+RE_FAKE_DATA = re.compile(r"\b(?:EnsureNonEmptyTracks|std::mt19937(?:_64)?)\b")
+
+
+def _git_branch(path):
+    import subprocess
+
+    r = subprocess.run(["git", "-C", path, "branch", "--show-current"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _should_skip_dir(dirname):
+    return dirname in SKIP_DIRS or dirname.startswith("build-") or dirname.startswith("build_")
+
+
+def _has_test_segment(rel_parts):
+    return any(p in ("tests", "test", "testing") for p in rel_parts)
+
+
+def load_ledger(ws):
+    """Load and validate `platform/docs/audits/tech_debt_ledger.yml`.
+
+    Returns `(active_quarantines, ledger_errors, present)`:
+      - `active_quarantines`: dict mapping check key -> `"<id> (<phase>)"`
+      - `ledger_errors`: list of unquarantinable `INV-GOV-04` error strings
+      - `present`: True if the ledger file exists
+    """
+    if not ws.hub:
+        return {}, [], False
+    path = os.path.join(ws.hub.abspath, LEDGER_REL)
+    if not os.path.isfile(path):
+        return {}, [], False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+    except (OSError, yaml.YAMLError) as exc:
+        return {}, [f"INV-GOV-04:ledger unreadable YAML ({exc})"], True
+    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+        return {}, ["INV-GOV-04:ledger must be a mapping with an `items` list"], True
+
+    quarantines = {}
+    errors = []
+    seen_ids = set()
+    for idx, item in enumerate(doc["items"]):
+        if not isinstance(item, dict):
+            errors.append(f"INV-GOV-04:items[{idx}] must be a mapping")
+            continue
+        item_id = str(item.get("id") or "").strip()
+        if not item_id:
+            errors.append(f"INV-GOV-04:items[{idx}] missing `id`")
+            continue
+        if item_id in seen_ids:
+            errors.append(f"INV-GOV-04:{item_id} duplicate id")
+            continue
+        seen_ids.add(item_id)
+
+        for field in ("severity", "failure_class", "phase", "repos", "status", "title"):
+            val = item.get(field)
+            if val is None or val == "" or (field == "repos" and not isinstance(val, list)):
+                errors.append(f"INV-GOV-04:{item_id} missing or invalid `{field}`")
+        if item.get("severity") not in VALID_SEVERITIES:
+            errors.append(f"INV-GOV-04:{item_id} invalid severity `{item.get('severity')}`")
+        status = item.get("status")
+        if status not in VALID_STATUSES:
+            errors.append(f"INV-GOV-04:{item_id} invalid status `{status}`")
+            continue
+
+        qchecks = item.get("quarantined_checks") or []
+        if not isinstance(qchecks, list) or not all(isinstance(q, str) and q.strip() for q in qchecks):
+            errors.append(f"INV-GOV-04:{item_id} `quarantined_checks` must be a list of non-empty strings")
+            qchecks = []
+
+        if status == "resolved":
+            if qchecks:
+                errors.append(f"INV-GOV-04:{item_id} resolved item must have empty `quarantined_checks`")
+            if not str(item.get("resolved_commit") or "").strip():
+                errors.append(f"INV-GOV-04:{item_id} resolved item requires non-empty `resolved_commit`")
+            mech = item.get("mechanized_as")
+            if not isinstance(mech, dict):
+                errors.append(f"INV-GOV-04:{item_id} resolved item requires `mechanized_as` mapping")
+            else:
+                kind = str(mech.get("kind") or "").strip()
+                if kind not in VALID_MECHANIZED_KINDS:
+                    errors.append(f"INV-GOV-04:{item_id} invalid mechanized_as.kind `{kind}`")
+                for mk in ("target", "verification", "lesson"):
+                    if not str(mech.get(mk) or "").strip():
+                        errors.append(f"INV-GOV-04:{item_id} resolved item missing mechanized_as.{mk}")
+        else:
+            label = f"{item_id} ({item.get('phase', '?')})"
+            for qk in qchecks:
+                quarantines.setdefault(qk.strip(), label)
+
+    return quarantines, errors, True
+
+
+def _finding(key, inv, msg, hint, quarantines):
+    return {
+        "key": key,
+        "invariant": inv,
+        "message": msg,
+        "hint": hint,
+        "quarantined_by": quarantines.get(key),
+    }
+
+
+def _check_openspec(ws, quarantines):
+    """INV-GOV-01 (trunk unarchived & dangling deps) and INV-GOV-02 (active repo baseline specs)."""
+    f1, f2 = [], []
+    by_path = {r.path: r for r in ws.repos if r.cloned}
+    for r in ws.repos:
+        if not (r.is_dev and r.cloned):
+            continue
+        cur_branch = _git_branch(r.abspath)
+        changes_dir = os.path.join(r.abspath, "openspec", "changes")
+        if os.path.isdir(changes_dir):
+            for entry in sorted(os.listdir(changes_dir)):
+                if entry == "archive" or entry.startswith("."):
+                    continue
+                chg_dir = os.path.join(changes_dir, entry)
+                prop = os.path.join(chg_dir, "proposal.md")
+                if not (os.path.isdir(chg_dir) and os.path.isfile(prop)):
+                    continue
+                if cur_branch == "main":
+                    key = f"INV-GOV-01:unarchived:{r.path}/{entry}"
+                    f1.append(_finding(
+                        key, "INV-GOV-01",
+                        f"unarchived OpenSpec change on `main`: {r.path}/{entry}",
+                        "archive via /opsx:archive after approval or keep work on a task branch",
+                        quarantines,
+                    ))
+                try:
+                    text = open(prop, encoding="utf-8").read()
+                except OSError:
+                    continue
+                for line in text.splitlines():
+                    m = RE_DEPENDS_LINE.search(line)
+                    if not m:
+                        continue
+                    for dep_repo, dep_name in RE_DEP_REF.findall(m.group(1)):
+                        target = by_path.get(dep_repo)
+                        if target is None:
+                            continue
+                        live_dep = os.path.isdir(os.path.join(target.abspath, "openspec", "changes", dep_name))
+                        arch_dir = os.path.join(target.abspath, "openspec", "changes", "archive")
+                        arch_dep = False
+                        if os.path.isdir(arch_dir):
+                            arch_dep = any(dep_name in a for a in os.listdir(arch_dir))
+                        if not live_dep and not arch_dep:
+                            key = f"INV-GOV-01:dangling_dep:{r.path}/{entry}->{dep_repo}/{dep_name}"
+                            f1.append(_finding(
+                                key, "INV-GOV-01",
+                                f"dangling OpenSpec dependency: {r.path}/{entry} -> {dep_repo}/{dep_name}",
+                                "create the missing OpenSpec change or remove the stale Depends on reference",
+                                quarantines,
+                            ))
+        if r.path not in EXEMPT_OPENSPEC_REPOS and r.maturity in ("active", "stable"):
+            spec_root = os.path.join(r.abspath, "openspec", "specs")
+            if os.path.isdir(spec_root):
+                has_md = False
+                for dirpath, dirnames, filenames in os.walk(spec_root):
+                    dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+                    if dirpath != spec_root and any(fn.endswith(".md") for fn in filenames):
+                        has_md = True
+                        break
+                if not has_md:
+                    key = f"INV-GOV-02:{r.path}"
+                    f2.append(_finding(
+                        key, "INV-GOV-02",
+                        f"maturity `{r.maturity}` repo `{r.path}` has empty openspec/specs/",
+                        "baseline at least one capability spec in openspec/specs/<cap>/spec.md",
+                        quarantines,
+                    ))
+    return f1, f2
+
+
+def _check_iterations_and_lanes(ws, quarantines):
+    """INV-GOV-03: unlanded approved decision requests across ALL iterations & leftover merged lanes."""
+    findings = []
+    if ws.hub:
+        index_path = os.path.join(ws.hub.abspath, "work", "index.yml")
+        if os.path.isfile(index_path):
+            try:
+                index = yaml.safe_load(open(index_path, encoding="utf-8")) or {}
+            except (OSError, yaml.YAMLError):
+                index = {}
+            for it in index.get("iterations") or []:
+                prop_rel = it.get("proposal")
+                if not prop_rel:
+                    continue
+                prop_path = os.path.join(ws.topdir, prop_rel)
+                if not os.path.isfile(prop_path):
+                    continue
+                try:
+                    text = open(prop_path, encoding="utf-8").read()
+                except OSError:
+                    continue
+                cols = None
+                for line in text.splitlines():
+                    if not line.startswith("|"):
+                        cols = None
+                        continue
+                    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+                    if cols is None:
+                        cols = cells if {"Id", "Lands in", "Status"} <= set(cells) else []
+                    elif cols and len(cells) == len(cols) and not set(cells[0]) <= set("-: "):
+                        row = dict(zip(cols, cells))
+                        if row["Status"].startswith("approved") and row["Lands in"] not in ("", "—", "-"):
+                            it_id = it.get("id", "?")
+                            key = f"INV-GOV-03:unlanded:{it_id}/{row['Id']}"
+                            findings.append(_finding(
+                                key, "INV-GOV-03",
+                                f"approved unlanded decision request: {it_id}/{row['Id']} -> {row['Lands in']}",
+                                "land it in its home document (skill muon-promote) and mark `landed — <commit>`",
+                                quarantines,
+                            ))
+    if not getattr(ws, "is_lane", False):
+        for lane in worktrees.summarize_lanes(ws):
+            state = lane.get("state") or ""
+            if state == "clean, merged->main" and not lane.get("hw"):
+                name = lane.get("name", "?")
+                key = f"INV-GOV-03:merged_lane:{name}"
+                findings.append(_finding(
+                    key, "INV-GOV-03",
+                    f"clean merged lane worktree left behind: .worktrees/{name}",
+                    f"remove after owner confirmation via `muon wt rm {name}`",
+                    quarantines,
+                ))
+    return findings
+
+
+def _check_deploy_cmake_refs(ws, quarantines):
+    """INV-ARCH-01: `@PREFIX@/bin/<exe>` in `platform/templates/` resolves to real CMake targets."""
+    if not ws.hub:
+        return [], False
+    tpl_dir = os.path.join(ws.hub.abspath, "templates")
+    if not os.path.isdir(tpl_dir):
+        return [], False
+    cpp_repos = [r for r in ws.repos if r.is_dev and r.cloned and r.path in CPP_PRODUCT_REPOS]
+    if not cpp_repos:
+        return [], False
+
+    referenced = {}
+    for dirpath, dirnames, filenames in os.walk(tpl_dir):
+        dirnames[:] = [d for d in dirnames if not _should_skip_dir(d)]
+        for fn in sorted(filenames):
+            fp = os.path.join(dirpath, fn)
+            try:
+                text = open(fp, encoding="utf-8", errors="ignore").read()
+            except OSError:
+                continue
+            for exe in RE_DEPLOY_BIN.findall(text):
+                referenced.setdefault(exe, os.path.relpath(fp, ws.topdir))
+    if not referenced:
+        return [], False
+
+    targets = set()
+    for r in cpp_repos:
+        for dirpath, dirnames, filenames in os.walk(r.abspath):
+            dirnames[:] = [d for d in dirnames if not _should_skip_dir(d)]
+            for fn in filenames:
+                if fn != "CMakeLists.txt" and not fn.endswith(".cmake"):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                try:
+                    text = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                targets.update(RE_ADD_EXE.findall(text))
+                targets.update(RE_OUTPUT_NAME.findall(text))
+
+    findings = []
+    for exe in sorted(referenced):
+        if exe not in targets:
+            key = f"INV-ARCH-01:{exe}"
+            findings.append(_finding(
+                key, "INV-ARCH-01",
+                f"deployment template references missing CMake executable `{exe}` ({referenced[exe]})",
+                "update the template or restore the target so systemd ExecStart/flags stay valid",
+                quarantines,
+            ))
+    return findings, True
+
+
+def _check_sanitizer_tamper(ws, quarantines):
+    """INV-ARCH-02: forbid inline sanitizer override/fake-sync hooks in production C/C++ code."""
+    findings = []
+    for r in ws.repos:
+        if not (r.is_dev and r.cloned and r.path in CPP_PRODUCT_REPOS):
+            continue
+        for dirpath, dirnames, filenames in os.walk(r.abspath):
+            dirnames[:] = [d for d in dirnames if not _should_skip_dir(d) and d not in ("tests", "test", "testing")]
+            for fn in sorted(filenames):
+                if not fn.endswith(CPP_EXTS):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                if _has_test_segment(rel.split("/")):
+                    continue
+                try:
+                    text = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                m = RE_SANITIZER_TAMPER.search(text)
+                if m:
+                    key = f"INV-ARCH-02:{rel}"
+                    findings.append(_finding(
+                        key, "INV-ARCH-02",
+                        f"production code injects sanitizer hook `{m.group(0)}`: {rel}",
+                        "remove inline hook/anchor; keep third-party suppressions only in platform/cmake/sanitizers/",
+                        quarantines,
+                    ))
+    return findings
+
+
+def _check_fake_data_shortcuts(ws, quarantines):
+    """INV-ARCH-03: forbid fake track/MC RNG synthesis in non-simulator runtime paths (ADR-008)."""
+    findings = []
+    for rel_prefix in NO_SYNTHETIC_RNG_PREFIXES:
+        root = os.path.join(ws.topdir, rel_prefix)
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not _should_skip_dir(d) and d not in ("tests", "test", "testing")]
+            for fn in sorted(filenames):
+                if not fn.endswith(CPP_EXTS):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                if "muon-sim" in rel or "muon_sim" in rel:
+                    continue
+                try:
+                    text = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                m = RE_FAKE_DATA.search(text)
+                if m:
+                    key = f"INV-ARCH-03:{rel}"
+                    findings.append(_finding(
+                        key, "INV-ARCH-03",
+                        f"non-simulator runtime contains synthetic data/RNG symbol `{m.group(0)}`: {rel}",
+                        "keep simulation exclusively in muon-sim (ADR-008); export real or empty data honestly",
+                        quarantines,
+                    ))
+    return findings
+
+
+def run_doctor_checks(ws, check, advise):
+    """Run all governance & architecture invariants and report through `muon doctor` callbacks."""
+    quarantines, ledger_errors, ledger_present = load_ledger(ws)
+    if ledger_present:
+        if ledger_errors:
+            check(
+                False,
+                f"INV-GOV-04: tech_debt_ledger.yml schema/ratchet errors ({len(ledger_errors)})",
+                "; ".join(ledger_errors[:3]),
+            )
+            for err in ledger_errors:
+                check(False, err)
+        else:
+            check(True, "INV-GOV-04: tech_debt_ledger.yml & experience-ratchet schema valid")
+
+    f_gov1, f_gov2 = _check_openspec(ws, quarantines)
+    f_gov3 = _check_iterations_and_lanes(ws, quarantines)
+    f_arch1, arch1_ran = _check_deploy_cmake_refs(ws, quarantines)
+    f_arch2 = _check_sanitizer_tamper(ws, quarantines)
+    f_arch3 = _check_fake_data_shortcuts(ws, quarantines)
+
+    groups = [
+        ("INV-GOV-01", "OpenSpec trunk & dependency integrity", f_gov1, True),
+        ("INV-GOV-02", "active/stable repo OpenSpec baselines", f_gov2, True),
+        ("INV-GOV-03", "all-iteration decision landing & lane hygiene", f_gov3, True),
+        ("INV-ARCH-01", "systemd/template binary refs match CMake targets", f_arch1, arch1_ran),
+        ("INV-ARCH-02", "no inline sanitizer suppression/sync hooks in production code", f_arch2, True),
+        ("INV-ARCH-03", "no synthetic RNG/fake tracks in non-simulator runtime paths", f_arch3, True),
+    ]
+    for inv_id, label, items, ran in groups:
+        if not ran:
+            continue
+        new_items = [x for x in items if not x["quarantined_by"]]
+        quarantined = [x for x in items if x["quarantined_by"]]
+        if new_items:
+            for item in new_items:
+                check(False, f"{inv_id}: {item['message']}", item["hint"])
+        elif quarantined:
+            owners = ", ".join(sorted({x["quarantined_by"] for x in quarantined}))
+            advise(
+                False,
+                f"{inv_id}: 0 new violations, {len(quarantined)} baseline debt item(s) quarantined ({owners})",
+                f"track closure in platform/{LEDGER_REL}",
+            )
+        else:
+            check(True, f"{inv_id}: {label}")

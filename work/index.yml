@@ -17,3 +17,8 @@ iterations:
     status: active
     proposal: platform/iterations/2026-12-conditions-iteration-1/proposal.md
     tasks: platform/iterations/2026-12-conditions-iteration-1/tasks.md
+  - id: system-stabilization-iteration-1
+    domain: system
+    status: active
+    proposal: platform/iterations/2026-12-system-stabilization-iteration-1/proposal.md
+    tasks: platform/iterations/2026-12-system-stabilization-iteration-1/tasks.md

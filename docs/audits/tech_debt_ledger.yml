@@ -1,0 +1,305 @@
+# Machine-checked technical debt & institutionalization ratchet ledger.
+# Validated by `muon doctor` (`platform/tools/muon/src/muon_cli/governance.py`, INV-GOV-04).
+#
+# Rules:
+# 1. Open/in_progress items may list `quarantined_checks: ["<INV-ID>:<scope>", ...]` so existing
+#    baseline debt surfaces visibly as `[--]` advisories while ANY new violation fails `[!!]`.
+# 2. Setting `status: resolved` automatically lifts quarantine and mechanically requires:
+#    - `resolved_commit`: non-empty commit SHA(s)
+#    - `quarantined_checks`: []
+#    - `mechanized_as`: {kind, target, verification, lesson}
+#      where `kind` is one of:
+#      doctor_invariant | cmake_link_assert | schema_ci | openspec_contract | adr_or_process | regression_test
+schema_version: 1
+updated: "2026-12-27"
+baseline_audit: platform/docs/audits/2026-12-27-post-4lane-system-audit.md
+
+items:
+  # ---------------------------------------------------------------------------
+  # Phase 1: P0 Defects
+  # ---------------------------------------------------------------------------
+  - id: TD-P0-01
+    severity: P0
+    failure_class: strangler_incomplete
+    phase: phase-1
+    status: open
+    repos: [platform]
+    title: "systemd/muon-stationd.service passes deleted --calib-bin @PREFIX@/bin/muon_calib"
+    evidence:
+      - platform/templates/systemd/muon-stationd.service:39
+      - platform/tools/muon/tests/test_systemd_installer.py:81
+    quarantined_checks:
+      - "INV-ARCH-01:muon_calib"
+
+  - id: TD-P0-02
+    severity: P0
+    failure_class: fake_data_shortcut
+    phase: phase-1
+    status: open
+    repos: [ui]
+    title: "ui/desktop injects 80 Hz MC muons on fx3_usb3 and fabricates tracks/MCAP in EnsureNonEmptyTracks"
+    evidence:
+      - ui/desktop/src/desktop_engine.cc:1716-1755
+      - ui/desktop/src/export_writers.cc:51-116
+      - ui/desktop/src/export_writers.cc:1329-1352
+    quarantined_checks:
+      - "INV-ARCH-03:ui/desktop/src/desktop_engine.cc"
+      - "INV-ARCH-03:ui/desktop/src/export_writers.cc"
+
+  - id: TD-P0-03
+    severity: P0
+    failure_class: strangler_incomplete
+    phase: phase-1
+    status: open
+    repos: [ui, gateway]
+    title: "ui/desktop Case 1 (--connect) calls quarantined /api/v1/rpc/{daq,hv}/* HTTP 403 and drops errors"
+    evidence:
+      - ui/desktop/src/desktop_engine.cc:2448-2603
+      - ui/desktop/src/desktop_engine.cc:2890-2941
+      - gateway/src/edge_gateway.cc:2597-2608
+    quarantined_checks: []
+
+  - id: TD-P0-04
+    severity: P0
+    failure_class: strangler_incomplete
+    phase: phase-1
+    status: open
+    repos: [instrument]
+    title: "SafetySupervisorService::AssessHazards and ConfigService HV lock ignore extra_* N-instance domains"
+    evidence:
+      - instrument/src/safety_supervisor_service.cc:97-207
+      - instrument/src/station_host.cc:1619-1632
+    quarantined_checks: []
+
+  - id: TD-P0-05
+    severity: P0
+    failure_class: strangler_incomplete
+    phase: phase-1
+    status: open
+    repos: [instrument, daq]
+    title: "stationd -> muon_daqd omits threshold_convention/chips_per_adm_list/adm_enable_mask and calls non-idempotent Connect"
+    evidence:
+      - instrument/src/backbone_domain_clients.cc:488-532
+      - instrument/instrument_core/include/muon/instrument_core/ports.hh:46-57
+      - daq/src/hardware/fx3/fx3_config_support.cc:1430-1445
+    quarantined_checks: []
+
+  - id: TD-P0-06
+    severity: P0
+    failure_class: fake_data_shortcut
+    phase: phase-1
+    status: open
+    repos: [instrument]
+    title: "WorkbenchReplayService and BackboneSlabSource overwrite historical MCAP /daq/clock_corr with system_clock::now()"
+    evidence:
+      - instrument/workbench_replay/src/workbench_replay_service.cc:1196-1231
+      - instrument/online_pipe/src/backbone_slab_source.cc:430-436
+    quarantined_checks: []
+
+  - id: TD-P0-07
+    severity: P0
+    failure_class: sanitizer_blindness
+    phase: phase-1
+    status: open
+    repos: [backbone, instrument]
+    title: "backbone injects weak __tsan_default_* overrides and global g_tsan_zmq_sync_anchor; unbounded queues and EINTR gaps"
+    evidence:
+      - backbone/include/muon/backbone/context.hh:57-77
+      - backbone/src/context.cc:19-97
+      - instrument/src/station_host.cc:497-512
+    quarantined_checks:
+      - "INV-ARCH-02:backbone/include/muon/backbone/context.hh"
+      - "INV-ARCH-02:backbone/src/context.cc"
+
+  - id: TD-P0-08
+    severity: P0
+    failure_class: sanitizer_blindness
+    phase: phase-1
+    status: open
+    repos: [platform, instrument, backbone, ui]
+    title: "ops.py local --preset asan|tsan falls back to dev; remote_verify ui deps omit backbone/core/instrument; hardcoded build/dev test paths"
+    evidence:
+      - platform/tools/muon/src/muon_cli/ops.py:169-203
+      - platform/tools/muon/src/muon_cli/remote_verify.py:21-30
+      - instrument/tests/conditions_v3_s3_w9_test.cc:1605
+    quarantined_checks: []
+
+  # ---------------------------------------------------------------------------
+  # Phase 1: P1 7x24 Operations & Cross-Repo Hardening
+  # ---------------------------------------------------------------------------
+  - id: TD-P1-01
+    severity: P1
+    failure_class: deploy_build_drift
+    phase: phase-1
+    status: open
+    repos: [daq, instrument]
+    title: "7x24 eMMC wear/leaks: conditions.cond.db.zst blocks run-dir prune, RegimeStore unpruned WAL, BackboneTrackSink resets segment index"
+    evidence:
+      - daq/src/core/daq_daemon.cc:2019-2035
+    quarantined_checks: []
+
+  - id: TD-P1-02
+    severity: P1
+    failure_class: deploy_build_drift
+    phase: phase-1
+    status: open
+    repos: [platform, daq, instrument]
+    title: "systemd (/run/muon/*.sock) vs CLI (/tmp/muon_*.ipc) split, missing plugdev/dialout groups, default shentie device IDs"
+    evidence:
+      - platform/templates/systemd/muon-stationd.service
+      - platform/templates/systemd/muon-daqd.service
+    quarantined_checks: []
+
+  - id: TD-P1-03
+    severity: P1
+    failure_class: openspec_bypass
+    phase: phase-1
+    status: open
+    repos: [gateway, ui]
+    title: "gateway /api/v1/conditions/bundle buffers full RAM and passes local path over RPC; X-Muon-Surface downgrade bypass; index.html install collision"
+    evidence:
+      - gateway/src/security_token.cc:77-115
+      - gateway/src/edge_gateway.cc
+    quarantined_checks: []
+
+  - id: TD-P1-04
+    severity: P1
+    failure_class: strangler_incomplete
+    phase: phase-1
+    status: open
+    repos: [instrument]
+    title: "ConditionsBridge omits std::abs() on negative Micromegas HV voltages"
+    evidence:
+      - instrument/src/conditions_bridge.cc:776
+    quarantined_checks: []
+
+  - id: TD-P1-05
+    severity: P1
+    failure_class: strangler_incomplete
+    phase: phase-1
+    status: open
+    repos: [ui]
+    title: "theme-tokens.generated.css data-theme selector mismatch (0% hit) and operator-projections.ts gauge pressure -101.325 kPa bug"
+    evidence:
+      - ui/web/apps/operator/src/operator-projections.ts:119-121
+    quarantined_checks: []
+
+  - id: TD-P1-06
+    severity: P1
+    failure_class: deploy_build_drift
+    phase: phase-1
+    status: open
+    repos: [platform, contracts, core, daq, instrument]
+    title: "ok3568 Buildroot fragment retains dead libsodium/spdlog/fmt and stale SPEC/architecture doc drift"
+    evidence:
+      - platform/docs/architecture/system_architecture.md:48-87
+    quarantined_checks:
+      - "INV-GOV-03:unlanded:system-stabilization-iteration-1/SS-1"
+
+  # ---------------------------------------------------------------------------
+  # Governance & OpenSpec Baseline Debt
+  # ---------------------------------------------------------------------------
+  - id: TD-GOV-01
+    severity: P1
+    failure_class: openspec_bypass
+    phase: phase-1
+    status: open
+    repos: [daq, gateway, instrument, ui, contracts]
+    title: "4 unarchived 2026-12-conditions-v3 OpenSpec changes on main and dangling contracts/2026-12-conditions-v3 references"
+    evidence:
+      - daq/openspec/changes/2026-12-conditions-v3/proposal.md:9
+      - gateway/openspec/changes/2026-12-conditions-v3/proposal.md:9
+      - instrument/openspec/changes/2026-12-conditions-v3/proposal.md:9
+      - ui/openspec/changes/2026-12-conditions-v3/proposal.md:9
+    quarantined_checks:
+      - "INV-GOV-01:unarchived:daq/2026-12-conditions-v3"
+      - "INV-GOV-01:unarchived:gateway/2026-12-conditions-v3"
+      - "INV-GOV-01:unarchived:instrument/2026-12-conditions-v3"
+      - "INV-GOV-01:unarchived:ui/2026-12-conditions-v3"
+      - "INV-GOV-01:dangling_dep:daq/2026-12-conditions-v3->contracts/2026-12-conditions-v3"
+      - "INV-GOV-01:dangling_dep:gateway/2026-12-conditions-v3->contracts/2026-12-conditions-v3"
+
+  - id: TD-GOV-02
+    severity: P1
+    failure_class: openspec_bypass
+    phase: phase-3a
+    status: open
+    repos: [instrument, ui, contracts]
+    title: "2 unarchived instrument-control-iteration-1 OpenSpec changes on main awaiting M6 completion and dangling contracts/2026-12-contracts-v2 refs"
+    evidence:
+      - instrument/openspec/changes/2026-12-instrument-control-v2/proposal.md:9
+      - ui/openspec/changes/2026-12-client-state-mvi/proposal.md:9
+    quarantined_checks:
+      - "INV-GOV-01:unarchived:instrument/2026-12-instrument-control-v2"
+      - "INV-GOV-01:unarchived:ui/2026-12-client-state-mvi"
+      - "INV-GOV-01:dangling_dep:instrument/2026-12-instrument-control-v2->contracts/2026-12-contracts-v2"
+      - "INV-GOV-01:dangling_dep:ui/2026-12-client-state-mvi->contracts/2026-12-contracts-v2"
+
+  - id: TD-GOV-03
+    severity: P1
+    failure_class: openspec_bypass
+    phase: phase-1
+    status: open
+    repos: [core]
+    title: "maturity: active repository core has empty core/openspec/specs/"
+    evidence:
+      - core/.muon/repo.yml
+      - core/openspec/specs/.gitkeep
+    quarantined_checks:
+      - "INV-GOV-02:core"
+
+  - id: TD-GOV-04
+    severity: P1
+    failure_class: openspec_bypass
+    phase: phase-1
+    status: open
+    repos: [platform]
+    title: "conditions-iteration-1 COND-6..12 remain approved (unlanded) pending Phase 1 reconciliation & archive"
+    evidence:
+      - platform/iterations/2026-12-conditions-iteration-1/proposal.md:60-66
+    quarantined_checks:
+      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-6"
+      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-7"
+      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-8"
+      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-9"
+      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-10"
+      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-11"
+      - "INV-GOV-03:unlanded:conditions-iteration-1/COND-12"
+
+  # ---------------------------------------------------------------------------
+  # Phase 2, 3A, 3B: Approved Architectural Simplifications
+  # ---------------------------------------------------------------------------
+  - id: TD-ARCH-2A
+    severity: ARCH
+    failure_class: deploy_build_drift
+    phase: phase-2
+    status: open
+    repos: [platform, contracts, backbone, gateway, core, daq, instrument, ui]
+    title: "Replace 6 configure-time execute_process(--build) blocks with platform CMake Superbuild and collapse 13 Proto .so into ContractsEnvelope + ContractsProto (ADR-031)"
+    evidence:
+      - platform/docs/audits/2026-12-27-post-4lane-system-audit.md
+    quarantined_checks:
+      - "INV-GOV-03:unlanded:system-stabilization-iteration-1/SS-2"
+
+  - id: TD-ARCH-3A
+    severity: ARCH
+    failure_class: strangler_incomplete
+    phase: phase-3a
+    status: open
+    repos: [instrument, backbone, daq, ui]
+    title: "Retire InstrumentCoordinator + StationPoller + InstrumentSdk 2014-LOC stub; unify on InstrumentCore + DaqCore, share BackboneContext reactor, wire ADR-030 UI capabilities, drop duplicate types.ts"
+    evidence:
+      - platform/docs/audits/2026-12-27-post-4lane-system-audit.md
+    quarantined_checks:
+      - "INV-GOV-03:unlanded:system-stabilization-iteration-1/SS-3"
+
+  - id: TD-ARCH-3B
+    severity: ARCH
+    failure_class: fake_data_shortcut
+    phase: phase-3b
+    status: open
+    repos: [core, ui]
+    title: "Add Muon::Imaging and streaming McapFileSource + standard Muon::Io exports in core/; strip DesktopEngine shadow engine and 1372-LOC DIY Parquet/ROOT writers"
+    evidence:
+      - platform/docs/audits/2026-12-27-post-4lane-system-audit.md
+    quarantined_checks: []

@@ -16,7 +16,7 @@ from datetime import date
 
 import yaml
 
-from . import __version__, agents, legacy, remote_verify, worktrees
+from . import __version__, agents, governance, legacy, remote_verify, worktrees
 from .workspace import CONFIG_FILE, REPOS_FILES
 
 VERIFY_ENV_ALLOWLIST = frozenset({"MUON_DATA_ROOT", "MUON_CODEGEN_PREGENERATED_DIR"})
@@ -408,11 +408,7 @@ def doctor(ws, log=print):
         advise(not stale, f"decision log: {len(pending)} entries with a pending home, "
                f"{len(stale)} older than {PENDING_HOME_DAYS} days",
                "land them in their home documents (skill muon-promote; engineering process §4)")
-    unlanded = unlanded_requests(ws)
-    if unlanded is not None:
-        advise(not unlanded, f"completed iterations: {len(unlanded)} approved decision requests not landed"
-               + (f" ({', '.join(unlanded)})" if unlanded else ""),
-               "land them in their home documents (skill muon-promote; engineering process §4)")
+    governance.run_doctor_checks(ws, check, advise)
     return problems == 0
 
 

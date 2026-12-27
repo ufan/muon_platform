@@ -56,4 +56,6 @@ Mandatory attack surfaces each clean-context auditor must probe with executable 
 
 ## Next
 
-- Review and commit this iteration baseline (`T0`) on `lane/conditions-arch`, then launch `/swarm` starting at **`S0-1` (`Skeleton Gate`)** $\to$ **`S1`** $\to$ **`S2`** $\to$ **`S3`** $\to$ **`S4` (Clean-Context Adversarial Audit & Fix Loop)**.
+- **2026-12-27 Post-merge reconciliation:** Code for `S0-1..S3-W10` was merged to `main` on 2026-12-25 (`lane/conditions-arch` removed after merge; Git branch preserved), but this task table was left un-updated (`todo`), `COND-6..12` were not marked `landed`, and the 4 `2026-12-conditions-v3` OpenSpec changes remain unarchived on `main`.
+- Post-merge audit (`platform/docs/audits/2026-12-27-post-4lane-system-audit.md`) also found blocking cross-repo seams (`TD-P0-01` deleted `muon_calib` in `muon-stationd.service`, `TD-P0-06` replay wall-clock override, `TD-P1-01` `conditions.cond.db.zst` blocking run-dir prune, `TD-P1-03` non-streaming bundle RPC, `TD-P1-04` missing `std::abs()` on negative HV).
+- Closure, `COND-6..12` landing, `core/openspec/specs/` baseline, and `2026-12-conditions-v3` OpenSpec archive are now tracked under **`system-stabilization-iteration-1` Phase 1** (`platform/iterations/2026-12-system-stabilization-iteration-1/tasks.md`). Mark this iteration `completed` and archive it once Phase 1 passes `T3` and Owner sign-off.
