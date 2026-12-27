@@ -106,7 +106,7 @@ if mode == "user" and is_unit == "1":
     out_lines = []
     inserted_mkdir = False
     for line in text.splitlines():
-        if line.startswith(("User=", "Group=", "RuntimeDirectory=", "RuntimeDirectoryPreserve=", "RuntimeDirectoryMode=")):
+        if line.startswith(("User=", "Group=", "SupplementaryGroups=", "RuntimeDirectory=", "RuntimeDirectoryPreserve=", "RuntimeDirectoryMode=")):
             continue
         if line == "WantedBy=multi-user.target":
             out_lines.append("WantedBy=default.target")

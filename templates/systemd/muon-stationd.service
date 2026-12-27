@@ -11,6 +11,7 @@ Restart=on-failure
 RestartSec=3s
 User=@USER@
 Group=@USER@
+SupplementaryGroups=plugdev dialout
 RuntimeDirectory=muon
 RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755
@@ -36,7 +37,7 @@ ExecStart=@PREFIX@/bin/muon_stationd \
   --daq-output-dir @DATA_DIR@/daq \
   --channel-map ${MUON_CHANNEL_MAP} \
   --contracts-dir @PREFIX@/share/muon_core/contracts \
-  --calib-bin @PREFIX@/bin/muon_calib \
+  --calib-bin @PREFIX@/bin/muon-pipe \
   --log-file @DATA_DIR@/logs/muon_stationd.log \
   --log-level ${MUON_LOG_LEVEL} \
   --auto-start

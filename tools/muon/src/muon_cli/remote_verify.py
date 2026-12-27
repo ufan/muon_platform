@@ -24,7 +24,7 @@ NATIVE_REPO_DEPS = {
     "daq": ("contracts", "backbone"),
     "gateway": ("contracts", "backbone"),
     "instrument": ("contracts", "backbone", "core", "daq"),
-    "ui": ("contracts",),
+    "ui": ("contracts", "backbone", "core", "instrument"),
 }
 
 # Lightweight workspace fixtures synced when verifying repos that consume them.
@@ -148,7 +148,7 @@ def build_sanitizer_env(preset, remote_src_dir, *, suppressions=True):
             "UBSAN_OPTIONS": ":".join(ubsan_opts),
             "LSAN_OPTIONS": ":".join(lsan_opts),
         }
-    tsan_opts = ["halt_on_error=0", "second_deadlock_stack=1"]
+    tsan_opts = ["halt_on_error=0", "second_deadlock_stack=1", "die_after_fork=0"]
     if suppressions:
         tsan_opts.append(f"suppressions={supp_dir}/tsan.supp")
     return {

@@ -11,6 +11,7 @@ Restart=on-failure
 RestartSec=3s
 User=@USER@
 Group=@USER@
+SupplementaryGroups=plugdev
 RuntimeDirectory=muon
 RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755

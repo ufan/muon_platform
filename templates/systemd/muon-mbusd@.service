@@ -10,6 +10,7 @@ Restart=on-failure
 RestartSec=3s
 User=@USER@
 Group=@USER@
+SupplementaryGroups=dialout
 RuntimeDirectory=muon
 RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755

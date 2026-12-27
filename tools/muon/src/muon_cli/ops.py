@@ -172,6 +172,9 @@ def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
         verify_env.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", str(bj))
         verify_env.setdefault("CTEST_PARALLEL_LEVEL", str(tj))
         if eff_preset in ("asan", "tsan"):
+            if ws is not None:
+                for ek, ev in remote_verify.build_sanitizer_env(eff_preset, ws.topdir).items():
+                    verify_env.setdefault(ek, ev)
             log(
                 f"=== [advisory] local {eff_preset} build throttled to -j {bj} / ctest -j {tj}; "
                 f"prefer `muon verify --remote --preset {eff_preset}` to offload to jw-x86-verify"
@@ -191,7 +194,9 @@ def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
             results.append((r.path, "NO-VERIFY"))
             log(f"=== {r.path}: no repository-owned verify command configured")
             continue
-        if throttle_local and eff_preset == "dev":
+        if eff_preset != "dev":
+            cmd = re.sub(r"(--preset(?:\s+|=))dev\b", rf"\g<1>{eff_preset}", cmd)
+        if throttle_local:
             # Replace unbounded `-j` (without number) in repo verify commands with safe cap.
             cmd = re.sub(r"(--build\b[^;&|]*?)\s-j(?=\s|$|&&|;|\|)", rf"\1 -j {bj}", cmd)
         branch = git(r.abspath, "branch", "--show-current") or "detached"

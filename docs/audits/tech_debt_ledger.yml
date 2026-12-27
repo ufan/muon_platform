@@ -22,14 +22,13 @@ items:
     severity: P0
     failure_class: strangler_incomplete
     phase: phase-1
-    status: open
+    status: in_progress
     repos: [platform]
     title: "systemd/muon-stationd.service passes deleted --calib-bin @PREFIX@/bin/muon_calib"
     evidence:
       - platform/templates/systemd/muon-stationd.service:39
       - platform/tools/muon/tests/test_systemd_installer.py:81
-    quarantined_checks:
-      - "INV-ARCH-01:muon_calib"
+    quarantined_checks: []
 
   - id: TD-P0-02
     severity: P0
@@ -100,29 +99,28 @@ items:
     severity: P0
     failure_class: sanitizer_blindness
     phase: phase-1
-    status: open
+    status: in_progress
     repos: [backbone, instrument]
     title: "backbone injects weak __tsan_default_* overrides and global g_tsan_zmq_sync_anchor; unbounded queues and EINTR gaps"
     evidence:
       - backbone/include/muon/backbone/context.hh:57-77
       - backbone/src/context.cc:19-97
       - instrument/src/station_host.cc:497-512
-    quarantined_checks:
-      - "INV-ARCH-02:backbone/include/muon/backbone/context.hh"
-      - "INV-ARCH-02:backbone/src/context.cc"
+    quarantined_checks: []
 
   - id: TD-P0-08
     severity: P0
     failure_class: sanitizer_blindness
     phase: phase-1
-    status: open
+    status: in_progress
     repos: [platform, instrument, backbone, ui]
     title: "ops.py local --preset asan|tsan falls back to dev; remote_verify ui deps omit backbone/core/instrument; hardcoded build/dev test paths"
     evidence:
       - platform/tools/muon/src/muon_cli/ops.py:169-203
       - platform/tools/muon/src/muon_cli/remote_verify.py:21-30
       - instrument/tests/conditions_v3_s3_w9_test.cc:1605
-    quarantined_checks: []
+    quarantined_checks:
+      - "INV-ARCH-04:ui"
 
   # ---------------------------------------------------------------------------
   # Phase 1: P1 7x24 Operations & Cross-Repo Hardening
@@ -239,14 +237,13 @@ items:
     severity: P1
     failure_class: openspec_bypass
     phase: phase-1
-    status: open
+    status: in_progress
     repos: [core]
     title: "maturity: active repository core has empty core/openspec/specs/"
     evidence:
       - core/.muon/repo.yml
       - core/openspec/specs/.gitkeep
-    quarantined_checks:
-      - "INV-GOV-02:core"
+    quarantined_checks: []
 
   - id: TD-GOV-04
     severity: P1

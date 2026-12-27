@@ -20,6 +20,7 @@ Baseline items listed in `tech_debt_ledger.yml` (`status: open | in_progress`) w
 which immediately fails `muon doctor` (`[!!]`).
 """
 
+import json
 import os
 import re
 
@@ -53,6 +54,9 @@ CPP_EXTS = (".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx")
 RE_DEPENDS_LINE = re.compile(r"Depends on:\s*([^\n:]+)", re.I)
 RE_DEP_REF = re.compile(r"(?:^|[\s`(,])([a-z][a-z0-9_-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)(?=$|[\s`),.;:])")
 RE_DEPLOY_BIN = re.compile(r"@PREFIX@/bin/([A-Za-z0-9_.-]+)")
+RE_RETIRED_STATION_ID = re.compile(r"\bshentie-device-[34]\b")
+REQUIRED_CFG_BUILD_PRESETS = frozenset({"dev", "release", "asan", "tsan", "cross"})
+REQUIRED_TEST_PRESETS = frozenset({"dev", "release", "asan", "tsan"})
 RE_ADD_EXE = re.compile(r"\badd_executable\s*\(\s*([A-Za-z0-9_.-]+)")
 RE_OUTPUT_NAME = re.compile(r'\bOUTPUT_NAME\s+"?([A-Za-z0-9_.-]+)"?')
 RE_SANITIZER_TAMPER = re.compile(
@@ -309,7 +313,21 @@ def _check_deploy_cmake_refs(ws, quarantines):
                 continue
             for exe in RE_DEPLOY_BIN.findall(text):
                 referenced.setdefault(exe, os.path.relpath(fp, ws.topdir))
-    if not referenced:
+    systemd_dir = os.path.join(tpl_dir, "systemd")
+    retired_hits = []
+    if os.path.isdir(systemd_dir):
+        for fn in sorted(os.listdir(systemd_dir)):
+            fp = os.path.join(systemd_dir, fn)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                text = open(fp, encoding="utf-8", errors="ignore").read()
+            except OSError:
+                continue
+            m = RE_RETIRED_STATION_ID.search(text)
+            if m:
+                retired_hits.append((os.path.relpath(fp, ws.topdir).replace(os.sep, "/"), m.group(0)))
+    if not referenced and not retired_hits:
         return [], False
 
     targets = set()
@@ -337,7 +355,58 @@ def _check_deploy_cmake_refs(ws, quarantines):
                 "update the template or restore the target so systemd ExecStart/flags stay valid",
                 quarantines,
             ))
+    if retired_hits:
+        rel_f, sid = retired_hits[0]
+        findings.append(_finding(
+            "INV-ARCH-01:hardcoded_station_id", "INV-ARCH-01",
+            f"systemd template hardcodes retired prototype station ID `{sid}` ({rel_f})",
+            "use a neutral placeholder such as `station-unconfigured` in templates/systemd/",
+            quarantines,
+        ))
     return findings, True
+
+
+def _check_cmake_presets(ws, quarantines):
+    """INV-ARCH-04: CMakePresets.json matrix parity across C++ product repositories."""
+    findings = []
+    ran = False
+    for r in ws.repos:
+        if not (r.is_dev and r.cloned and r.path in CPP_PRODUCT_REPOS):
+            continue
+        pfile = os.path.join(r.abspath, "CMakePresets.json")
+        if not os.path.isfile(pfile):
+            continue
+        ran = True
+        try:
+            doc = json.load(open(pfile, encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            findings.append(_finding(
+                f"INV-ARCH-04:{r.path}", "INV-ARCH-04",
+                f"{r.path}/CMakePresets.json unreadable JSON ({exc})",
+                "fix JSON syntax in CMakePresets.json",
+                quarantines,
+            ))
+            continue
+        cfg = {x.get("name") for x in (doc.get("configurePresets") or []) if isinstance(x, dict)}
+        bld = {x.get("name") for x in (doc.get("buildPresets") or []) if isinstance(x, dict)}
+        tst = {x.get("name") for x in (doc.get("testPresets") or []) if isinstance(x, dict)}
+        missing = []
+        for label, have, need in (
+            ("configure", cfg, REQUIRED_CFG_BUILD_PRESETS),
+            ("build", bld, REQUIRED_CFG_BUILD_PRESETS),
+            ("test", tst, REQUIRED_TEST_PRESETS),
+        ):
+            diff = sorted(need - have)
+            if diff:
+                missing.append(f"{label}={','.join(diff)}")
+        if missing:
+            findings.append(_finding(
+                f"INV-ARCH-04:{r.path}", "INV-ARCH-04",
+                f"{r.path}/CMakePresets.json missing preset(s): {'; '.join(missing)}",
+                "add dev/release/asan/tsan(/cross) presets matching core/CMakePresets.json",
+                quarantines,
+            ))
+    return findings, ran
 
 
 def _check_sanitizer_tamper(ws, quarantines):
@@ -423,6 +492,7 @@ def run_doctor_checks(ws, check, advise):
     f_arch1, arch1_ran = _check_deploy_cmake_refs(ws, quarantines)
     f_arch2 = _check_sanitizer_tamper(ws, quarantines)
     f_arch3 = _check_fake_data_shortcuts(ws, quarantines)
+    f_arch4, arch4_ran = _check_cmake_presets(ws, quarantines)
 
     groups = [
         ("INV-GOV-01", "OpenSpec trunk & dependency integrity", f_gov1, True),
@@ -431,6 +501,7 @@ def run_doctor_checks(ws, check, advise):
         ("INV-ARCH-01", "systemd/template binary refs match CMake targets", f_arch1, arch1_ran),
         ("INV-ARCH-02", "no inline sanitizer suppression/sync hooks in production code", f_arch2, True),
         ("INV-ARCH-03", "no synthetic RNG/fake tracks in non-simulator runtime paths", f_arch3, True),
+        ("INV-ARCH-04", "CMakePresets.json matrix parity across C++ repos", f_arch4, arch4_ran),
     ]
     for inv_id, label, items, ran in groups:
         if not ran:

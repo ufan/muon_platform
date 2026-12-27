@@ -34,7 +34,7 @@ Tracked suppression files live under [`../cmake/sanitizers/`](../cmake/sanitizer
 
 - `ubsan.supp`: Ubuntu system `libtbb12` (`2021.11.0`) `oneapi/tbb/detail/_flow_graph_impl.h` internal downcast.
 - `lsan.supp`: GCC `libubsan` demangler internal buffers (`__ubsan::`, `__cxa_demangle`).
-- `tsan.supp`: uninstrumented system `libtbb.so` (`libtbb.so`, `oneapi/tbb/`, `tbb::`, `rml::`), quarantined `third_party/libhv/` (`ADR-019`), and vendored `quill/backend/BackendWorker.h`.
+- `tsan.supp`: uninstrumented system `libzmq.so` background I/O handoff, uninstrumented system `libtbb.so` (`libtbb.so`, `oneapi/tbb/`, `tbb::`, `rml::`), quarantined `third_party/libhv/` (`ADR-019`), and vendored `quill/backend/BackendWorker.h`.
 
 Use `--no-suppressions` for periodic raw audits to confirm no new non-Muon leaks or regressions were masked.
 

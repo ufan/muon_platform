@@ -9,8 +9,8 @@ Requirements: `platform/docs/requirements/system_requirements.md`, `ADR-008`, `A
 
 | Capability | Repository | Playbook step | Stage (§4) |
 |---|---|---|---|
-| `Phase 0` Institutional Anti-Drift Ratchet, `muon-audit` & Workspace Cleanup | `platform` | 7 (on branch `docs/system-audit-and-governance-reset`, awaiting Owner merge) | controlled |
-| `Phase 1` P0 Remediation, 7×24 Storage Stop-Bleed, OpenSpec Archive & Reliable Verification | all 8 repos | 0 (queued after Phase 0 merge) | controlled |
+| `Phase 0` Institutional Anti-Drift Ratchet, `muon-audit` & Workspace Cleanup | `platform` | 7 (merged to `main` @ `f3bba1f`) | controlled |
+| `Phase 1` P0 Remediation, 7×24 Storage Stop-Bleed, OpenSpec Archive & Reliable Verification | all 8 repos | 5 (in progress on `fix/post-4lane-p0-stabilization`) | controlled |
 | `Phase 2` CMake Superbuild & 2-Lib Proto Consolidation (`Option 2A`, `ADR-031`) | all 8 repos | 0 (queued after Phase 1 merge) | baseline |
 | `Phase 3A` Control-Plane Subtractive Unification (`InstrumentCore` + `InstrumentSdk` + `ADR-030` UI) | `instrument`, `backbone`, `daq`, `ui` | 0 (queued after Phase 2 merge) | controlled |
 | `Phase 3B` Science/Desktop Subtractive Unification (`Muon::Imaging`/`Muon::Io`, strip `DesktopEngine` shadow) | `core`, `ui` | 0 (queued after Phase 3A merge) | controlled |

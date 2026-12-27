@@ -60,11 +60,14 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
 
     env_txt = (config_dir / "muon.env").read_text(encoding="utf-8")
     assert "MUON_STATION_MODE=gen1" in env_txt
+    assert "MUON_STATION_ID=station-unconfigured" in env_txt
+    assert "shentie-device-4" not in env_txt
     assert "MUON_DAQ_MAX_RETAINED_SEGMENTS=" in env_txt
     assert "MUON_TRACKS_MAX_RETAINED_SEGMENTS=" in env_txt
     assert "MUON_TELEM_MAX_ROWS=" in env_txt
 
     telem_txt = (unit_dir / "muon-telem-tap.service").read_text(encoding="utf-8")
+    assert "shentie-device-4" not in telem_txt
     assert f"--sqlite-spool {data_dir}/telem/telemetry_spool.sqlite" in telem_txt
     assert "--max-sqlite-rows ${MUON_TELEM_MAX_ROWS}" in telem_txt
     assert f"--spool-path {data_dir}/telem/telemetry_spool.jsonl" in telem_txt
@@ -73,12 +76,13 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     station_txt = (unit_dir / "muon-stationd.service").read_text(encoding="utf-8")
     assert "Environment=MUON_STATION_MODE=gen1" in station_txt
     assert "User=muon" in station_txt
+    assert "SupplementaryGroups=plugdev dialout" in station_txt
     assert f"--contracts-dir {prefix}/share/muon_core/contracts" in station_txt
     assert "--channel-map ${MUON_CHANNEL_MAP}" in station_txt
     assert f"--db-dir {data_dir}" in station_txt
     assert f"--conditions-db {data_dir}/conditions" in station_txt
     assert f"--config {config_dir}/campaign.toml" in station_txt
-    assert f"--calib-bin {prefix}/bin/muon_calib" in station_txt
+    assert f"--calib-bin {prefix}/bin/muon-pipe" in station_txt
 
     mbusd_txt = (unit_dir / "muon-mbusd@.service").read_text(encoding="utf-8")
     assert "Type=simple" in mbusd_txt
@@ -155,6 +159,7 @@ def test_install_systemd_units_user_mode(tmp_path: pathlib.Path) -> None:
         assert not re.findall(r"@[A-Z0-9_]+@", txt), f"unresolved token in {u}"
         assert "User=" not in txt
         assert "Group=" not in txt
+        assert "SupplementaryGroups=" not in txt
         assert "RuntimeDirectory=" not in txt
 
     target_txt = (unit_dir / "muon.target").read_text(encoding="utf-8")

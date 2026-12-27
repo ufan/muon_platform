@@ -3,6 +3,10 @@
 # NEVER add `muon::` or Muon product source paths here.
 # Pass `--no-suppressions` to `muon verify --remote` for raw unsuppressed audits.
 
+# Uninstrumented Ubuntu system libzmq5 background I/O pipe handoff.
+called_from_lib:libzmq.so
+race:libzmq.so
+
 # Uninstrumented Ubuntu system libtbb12 (2021.11.0) barrier blindness.
 called_from_lib:libtbb.so
 race:libtbb.so

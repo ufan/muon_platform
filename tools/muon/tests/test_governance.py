@@ -114,8 +114,16 @@ def test_unquarantined_violations_fail_each_invariant(tmp_path):
         "|---|---|---|\n"
         "| D-1 | docs/adr/ADR-099.md | approved — owner, 2026-12-27 |\n",
     )
-    # INV-ARCH-01: systemd references missing binary
-    _write(str(top / "platform" / "templates" / "systemd" / "app.service"), "ExecStart=@PREFIX@/bin/ghost_bin\n")
+    # INV-ARCH-01: systemd references missing binary + retired prototype station ID
+    _write(
+        str(top / "platform" / "templates" / "systemd" / "app.service"),
+        "ExecStart=@PREFIX@/bin/ghost_bin\nEnvironment=MUON_STATION_ID=shentie-device-4\n",
+    )
+    # INV-ARCH-04: incomplete CMakePresets.json matrix
+    _write(
+        str(top / "core" / "CMakePresets.json"),
+        '{"version":3,"configurePresets":[{"name":"dev"}],"buildPresets":[{"name":"dev"}],"testPresets":[{"name":"dev"}]}\n',
+    )
     # INV-ARCH-02: inline sanitizer hook in production code
     _write(str(top / "core" / "src" / "hook.cc"), 'extern "C" const char* __tsan_default_options() { return ""; }\n')
     # INV-ARCH-03: fake RNG in ui/desktop/src
@@ -129,6 +137,8 @@ def test_unquarantined_violations_fail_each_invariant(tmp_path):
     assert any("INV-GOV-02: maturity `active` repo `core`" in m for m in failed)
     assert any("INV-GOV-03: approved unlanded decision request: it-1/D-1" in m for m in failed)
     assert any("INV-ARCH-01: deployment template references missing CMake executable `ghost_bin`" in m for m in failed)
+    assert any("INV-ARCH-01: systemd template hardcodes retired prototype station ID `shentie-device-4`" in m for m in failed)
+    assert any("INV-ARCH-04: core/CMakePresets.json missing preset(s):" in m for m in failed)
     assert any("INV-ARCH-02: production code injects sanitizer hook `__tsan_default_options`" in m for m in failed)
     assert any("INV-ARCH-03: non-simulator runtime contains synthetic data/RNG symbol `std::mt19937_64`" in m for m in failed)
 

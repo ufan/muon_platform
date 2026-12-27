@@ -99,7 +99,15 @@ class RemoteVerifyTests(unittest.TestCase):
 
         env_tsan_raw = remote_verify.build_sanitizer_env("tsan", "/r/src", suppressions=False)
         self.assertNotIn("suppressions=", env_tsan_raw["TSAN_OPTIONS"])
+        self.assertIn("die_after_fork=0", env_tsan_raw["TSAN_OPTIONS"])
         self.assertEqual(remote_verify.build_sanitizer_env("dev", "/r/src"), {})
+
+    def test_ui_remote_deps_include_native_siblings(self):
+        _, sync_repos = remote_verify.resolve_remote_repos(["ui"], include_deps=False)
+        self.assertEqual(
+            sync_repos,
+            ["platform", "contracts", "backbone", "core", "daq", "instrument", "ui"],
+        )
 
     def test_compute_safe_local_jobs_bounds_memory(self):
         self.assertEqual(remote_verify.compute_safe_local_jobs("asan", avail_gib=20.0, cpu_count=16), (5, 3))
@@ -170,6 +178,41 @@ class RemoteVerifyTests(unittest.TestCase):
             cmd_str = seen["cmd"][-1] if isinstance(seen["cmd"], list) else seen["cmd"]
             self.assertIn("-j 8", cmd_str)
             self.assertIn("CMAKE_BUILD_PARALLEL_LEVEL", seen["env"])
+
+    def test_local_verify_rewrites_preset_and_throttles_asan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rdir = Path(tmp) / "core"
+            rdir.mkdir()
+            (rdir / ".muon").mkdir()
+            fake_repo = mock.MagicMock()
+            fake_repo.cloned = True
+            fake_repo.path = "core"
+            fake_repo.abspath = str(rdir)
+            fake_repo.meta = {
+                "verify": "cmake --preset dev && cmake --build --preset dev -j && ctest --preset dev"
+            }
+            fake_ws = mock.MagicMock()
+            fake_ws.topdir = tmp
+            fake_ws.data_root = ("", "")
+            seen = {}
+
+            def fake_run(cmd, **kwargs):
+                if isinstance(cmd, list) and cmd[:1] == ["git"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                seen["cmd"] = cmd
+                seen["env"] = kwargs.get("env", {})
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with mock.patch("muon_cli.ops.subprocess.run", side_effect=fake_run), \
+                 mock.patch("muon_cli.remote_verify.read_mem_available_gib", return_value=20.0), \
+                 mock.patch("muon_cli.remote_verify.os.cpu_count", return_value=16):
+                ok = ops.verify([fake_repo], log=lambda *_: None, ws=fake_ws, preset="asan", throttle_local=True)
+            self.assertTrue(ok)
+            cmd_str = seen["cmd"][-1] if isinstance(seen["cmd"], list) else seen["cmd"]
+            self.assertNotIn("--preset dev", cmd_str)
+            self.assertIn("--preset asan", cmd_str)
+            self.assertIn("-j 5", cmd_str)
+            self.assertIn("ASAN_OPTIONS", seen["env"])
 
 
 if __name__ == "__main__":

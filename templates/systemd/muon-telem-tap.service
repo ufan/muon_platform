@@ -15,7 +15,7 @@ RuntimeDirectory=muon
 RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755
 Environment=MUON_LOG_LEVEL=info
-Environment=MUON_STATION_ID=shentie-device-4
+Environment=MUON_STATION_ID=station-unconfigured
 Environment=MUON_TELEM_MAX_ROWS=500000
 Environment=MUON_TELEM_MAX_SPOOL_BYTES=67108864
 EnvironmentFile=-@CONFIG_DIR@/muon.env
