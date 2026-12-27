@@ -17,6 +17,9 @@ programmatic checks:
   - INV-ARCH-04: CMakePresets.json matrix parity across C++ product repos.
   - INV-ARCH-05: No configure-time nested `execute_process(... --build ...)` or hardcoded developer
                  `/home/<user>/` paths inside CMake build files (excluding `tests/` and VM users).
+  - INV-ARCH-06: Control-plane & contract codegen parity (`.proto` -> `@muon/contracts` `*_pb.ts`
+                 + `wire_json_pb.ts`, and permanent retirement of duplicate `protocol/src/types.ts`
+                 and `instrument_coordinator` / `station_poller`).
 
 Baseline items listed in `tech_debt_ledger.yml` (`status: open | in_progress`) with matching
 `quarantined_checks` keys surface visibly as `[--]` advisories without masking ANY new regression,
@@ -68,6 +71,14 @@ RE_SANITIZER_TAMPER = re.compile(
 RE_FAKE_DATA = re.compile(r"\b(?:EnsureNonEmptyTracks|std::mt19937(?:_64)?)\b")
 RE_CMAKE_NESTED_BUILD = re.compile(r"\bexecute_process\s*\([^)]*--build\b", re.S)
 RE_CMAKE_USER_HOME = re.compile(r"/home/(?!forlinx\b|muon\b)[A-Za-z0-9_.-]+/")
+RETIRED_CONTROL_PLANE_FILES = (
+    "ui/web/packages/protocol/src/types.ts",
+    "instrument/include/muon/instrument/instrument_coordinator.hh",
+    "instrument/include/muon/instrument/station_poller.hh",
+    "instrument/src/instrument_coordinator.cc",
+    "instrument/src/instrument_coordinator_bridge.cc",
+    "instrument/src/station_poller.cc",
+)
 
 
 def _git_branch(path):
@@ -527,6 +538,102 @@ def _check_cmake_hygiene(ws, quarantines):
     return findings, True
 
 
+def _check_control_plane_and_contracts_codegen(ws, quarantines):
+    """INV-ARCH-06: enforce .proto -> @muon/contracts parity and forbid retired control-plane/type duplicates."""
+    findings = []
+    by_path = {r.path: r for r in ws.repos if r.is_dev and r.cloned}
+    ran = bool(by_path.keys() & {"contracts", "instrument", "ui"})
+    if not ran:
+        return findings, False
+
+    for rel in RETIRED_CONTROL_PLANE_FILES:
+        repo_name = rel.split("/", 1)[0]
+        if repo_name not in by_path:
+            continue
+        full = os.path.join(ws.topdir, rel)
+        if os.path.exists(full):
+            findings.append(_finding(
+                f"INV-ARCH-06:retired_file:{rel}",
+                "INV-ARCH-06",
+                f"retired duplicate control-plane/contract file still exists: {rel}",
+                "keep control-plane unified on InstrumentCore/StationCoreHost and @muon/contracts codegen (ADR-023, ADR-024)",
+                quarantines,
+            ))
+
+    contracts_repo = by_path.get("contracts")
+    ui_repo = by_path.get("ui")
+    if contracts_repo is not None and ui_repo is not None:
+        proto_dir = os.path.join(contracts_repo.abspath, "proto", "muon", "v1")
+        ui_contracts_dir = os.path.join(ui_repo.abspath, "web", "packages", "contracts")
+        if os.path.isdir(proto_dir) and os.path.isdir(ui_contracts_dir):
+            proto_files = sorted(fn for fn in os.listdir(proto_dir) if fn.endswith(".proto"))
+            index_ts = os.path.join(ui_contracts_dir, "src", "index.ts")
+            if os.path.isfile(index_ts):
+                try:
+                    index_text = open(index_ts, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    index_text = ""
+                if "wire_json_pb" not in index_text:
+                    findings.append(_finding(
+                        "INV-ARCH-06:index_missing_wire_json",
+                        "INV-ARCH-06",
+                        "ui/web/packages/contracts/src/index.ts does not export generated WireJson types (`./gen/wire_json_pb.js`)",
+                        "re-export `WireJson` from `./gen/wire_json_pb.js` in @muon/contracts",
+                        quarantines,
+                    ))
+                for fn in proto_files:
+                    stem = fn[:-6]
+                    if f"muon/v1/{stem}_pb" not in index_text:
+                        findings.append(_finding(
+                            f"INV-ARCH-06:index_missing_proto:{stem}",
+                            "INV-ARCH-06",
+                            f"contracts/proto/muon/v1/{fn} is not exported in ui/web/packages/contracts/src/index.ts",
+                            f"export `./gen/muon/v1/{stem}_pb.js` in ui/web/packages/contracts/src/index.ts and run codegen",
+                            quarantines,
+                        ))
+
+            # `src/gen/` is git-ignored and populated by `codegen-contracts.mjs` during build;
+            # once generated, verify all proto outputs and WireJson sections are in sync.
+            gen_root = os.path.join(ui_contracts_dir, "src", "gen")
+            if os.path.isdir(gen_root):
+                gen_v1_dir = os.path.join(gen_root, "muon", "v1")
+                wire_json_path = os.path.join(gen_root, "wire_json_pb.ts")
+                wire_json_text = ""
+                if os.path.isfile(wire_json_path):
+                    try:
+                        wire_json_text = open(wire_json_path, encoding="utf-8", errors="ignore").read()
+                    except OSError:
+                        wire_json_text = ""
+                else:
+                    findings.append(_finding(
+                        "INV-ARCH-06:missing_wire_json",
+                        "INV-ARCH-06",
+                        "missing generated @muon/contracts WireJson contract file: ui/web/packages/contracts/src/gen/wire_json_pb.ts",
+                        "run `npm --prefix ui/web run codegen:contracts` to regenerate @muon/contracts",
+                        quarantines,
+                    ))
+                for fn in proto_files:
+                    stem = fn[:-6]
+                    pb_ts = os.path.join(gen_v1_dir, f"{stem}_pb.ts")
+                    if not os.path.isfile(pb_ts):
+                        findings.append(_finding(
+                            f"INV-ARCH-06:missing_pb:{stem}",
+                            "INV-ARCH-06",
+                            f"contracts/proto/muon/v1/{fn} missing generated ui/web/packages/contracts/src/gen/muon/v1/{stem}_pb.ts",
+                            "run `npm --prefix ui/web run codegen:contracts` to regenerate @muon/contracts",
+                            quarantines,
+                        ))
+                    elif wire_json_text and f"// --- muon/v1/{fn} ---" not in wire_json_text:
+                        findings.append(_finding(
+                            f"INV-ARCH-06:stale_wire_json:{stem}",
+                            "INV-ARCH-06",
+                            f"ui/web/packages/contracts/src/gen/wire_json_pb.ts missing section for muon/v1/{fn}",
+                            "run `npm --prefix ui/web run codegen:contracts` to sync wire_json_pb.ts with contracts/proto/muon/v1/*.proto",
+                            quarantines,
+                        ))
+    return findings, True
+
+
 def run_doctor_checks(ws, check, advise):
     """Run all governance & architecture invariants and report through `muon doctor` callbacks."""
     quarantines, ledger_errors, ledger_present = load_ledger(ws)
@@ -549,6 +656,7 @@ def run_doctor_checks(ws, check, advise):
     f_arch3 = _check_fake_data_shortcuts(ws, quarantines)
     f_arch4, arch4_ran = _check_cmake_presets(ws, quarantines)
     f_arch5, arch5_ran = _check_cmake_hygiene(ws, quarantines)
+    f_arch6, arch6_ran = _check_control_plane_and_contracts_codegen(ws, quarantines)
 
     groups = [
         ("INV-GOV-01", "OpenSpec trunk & dependency integrity", f_gov1, True),
@@ -559,6 +667,7 @@ def run_doctor_checks(ws, check, advise):
         ("INV-ARCH-03", "no synthetic RNG/fake tracks in non-simulator runtime paths", f_arch3, True),
         ("INV-ARCH-04", "CMakePresets.json matrix parity across C++ repos", f_arch4, arch4_ran),
         ("INV-ARCH-05", "no configure-time nested builds or hardcoded developer paths in CMake", f_arch5, arch5_ran),
+        ("INV-ARCH-06", "control-plane unification & .proto -> @muon/contracts codegen parity", f_arch6, arch6_ran),
     ]
     for inv_id, label, items, ran in groups:
         if not ran:

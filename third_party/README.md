@@ -21,3 +21,4 @@ Single canonical vendor tree resolved via `platform/cmake/MuonDependencies.cmake
 | `nanoarrow/` | `apache/arrow-nanoarrow` (bundled + `flatcc` IPC) | `v0.9.0` | Apache-2.0 | `core/io/`, `core/cli/` |
 | `ftxui/` | `ArthurSonzogni/FTXUI` | `v5.0.0` (minimal static library subset, zero `ncurses`/X11/Wayland) | MIT | `instrument/` (`muonctl` tunnel TUI) |
 | `psb_sdk/` | `jianwei/hvb_firmware` (`Psb::Sdk` zero-dep C++17 subset) | `b86c036` (Protocol v4.0) | Apache-2.0 | `instrument/` (`Muon::Domains` `PsbDomainBackend`) |
+| `nanobind/` | `wjakob/nanobind` (+ bundled `Tessil/robin-map` headers) | `v3.1.0` | BSD-3-Clause / MIT | `instrument/sdk/` (`_muon_sdk` `abi3` Python bindings) |

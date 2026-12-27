@@ -11,12 +11,12 @@ Requirements: `platform/docs/requirements/system_requirements.md` (§3–§6), `
 |---|---|---|---|
 | Pre-M2 Safety & Backend-Authoritative UI Hotfix (M0) | `instrument`, `ui` | 7 (verified live on `shentie-device-3`) | controlled (M0 complete) |
 | Governance, ADRs, Golden Trace & Tech-Stack Evaluation (M1) | `platform`, `instrument`, `ui` | 3 (approved at M1 gate 2026-12-14) | baseline complete |
-| Contracts v2 & Action Catalog (`contracts-v2`, M2) | `contracts`, `backbone`, `daq`, `gateway`, `instrument`, `ui` | 3 (in progress) | delta in progress |
-| `Muon::InstrumentCore`, Policy Plug-ins, Recipes & Journal (M3) | `instrument`, `daq` | 3 (scheduled) | controlled (`openspec/changes/2026-12-instrument-control-v2`) |
-| Control Authority, Accounts/Tokens & Break-Glass (M4) | `gateway`, `instrument`, `daq`, `backbone` | 3 (scheduled) | delta proposed |
-| Client State Architecture MVI & Elements (M5) | `ui` | 3 (scheduled; parallel with M3/M4 after M2) | controlled (`openspec/changes/2026-12-client-state-mvi`) |
-| SDK, `nanobind` Python Bindings & HAL Driver Parity (M6 — P2) | `instrument`, `daq`, `ui` | 3 (scheduled) | delta proposed |
-| Shared Component Framework `Muon::Component` (registry, plugin ABI, param schemas; M2 protos + M3 code) | `core`, `contracts`, `instrument`, `ui` | 3 (scheduled) | delta proposed |
+| Contracts v2 & Action Catalog (`contracts-v2`, M2) | `contracts`, `backbone`, `daq`, `gateway`, `instrument`, `ui` | 7 (verified across 8 repos) | controlled (M2 complete) |
+| `Muon::InstrumentCore`, Policy Plug-ins, Recipes & Journal (M3) | `instrument`, `daq` | 7 (archived to `instrument/openspec/specs/`) | controlled (M3 complete) |
+| Control Authority, Accounts/Tokens & Break-Glass (M4) | `gateway`, `instrument`, `daq`, `backbone` | 7 (verified on `shentie-device-4`) | controlled (M4 complete) |
+| Client State Architecture MVI & Elements (M5) | `ui` | 7 (archived to `ui/openspec/specs/`) | controlled (M5 complete) |
+| SDK, `nanobind` Python Bindings & HAL Driver Parity (M6 — P2) | `instrument`, `daq`, `ui` | 7 (completed in Phase 3A) | controlled (M6 complete) |
+| Shared Component Framework `Muon::Component` (registry, plugin ABI, param schemas; M2 protos + M3 code) | `core`, `contracts`, `instrument`, `ui` | 7 (verified in `core` + `instrument`) | controlled |
 | OEM Productisation, Action-Generated `muonctl` & Release (M7 — P3) | `platform`, `contracts`, `instrument`, `ui` | 3 (scheduled) | delta proposed |
 
 ## Why
@@ -64,6 +64,7 @@ None: the owner settles every `ask` and `show` request across milestone gates (`
 
 | Date | What changed | Affected artifacts | Approvals reopened |
 |---|---|---|---|
+| 2026-12-27 | Completed M6 in `system-stabilization-iteration-1` Phase 3A (`InstrumentRuntime` unified on `InstrumentCore` + `DaqCore`, optional `Muon::InstrumentSdk::Fx3`, C ABI v1, `nanobind v3.1.0` `muon_sdk`, `StationCoreHost` retirement of `InstrumentCoordinator`/`StationPoller`, `ADR-030` UI capabilities + v2 `device_map.toml`, `@muon/contracts` `wire_json_pb.ts` codegen, and OpenSpec archive of `2026-12-instrument-control-v2` & `2026-12-client-state-mvi`) | `platform/`, `backbone/`, `daq/`, `instrument/`, `ui/` | None |
 | 2026-12-14 | M1 owner gate approved (`IC-1..IC-10`, `"yes, go ahead"`); promoted `ADR-023..025`, `ADR-019` amendment, glossary, OpenSpec changes, and enabled `BR2_PACKAGE_LIBSODIUM` in `muon_ok3568_fragment.config`; started M2 (`Contracts v2`) | `platform/`, `instrument/openspec/`, `ui/openspec/`, `muon_ok3568_fragment.config` | None |
 | 2026-12-14 | Added IC-10 shared component framework (`Muon::Component`) and `core` to affected repositories | proposal, tasks, `ADR-023` §5 | M1 owner gate (`IC-10`) |
 | 2026-12-13 | Created iteration proposal/tasks (`M0` completed live on `shentie-device-3`; `M1` governance, ADRs `023–025`, `ADR-019` amendment, golden trace, OpenSpec changes, and 5-layer Stage-2/3 evaluations ready for owner confirmation) | `platform/work/index.yml`, `platform/iterations/2026-12-instrument-control-iteration-1/*`, `ADR-017/018/019/022/023/024/025`, `instrument/`, `ui/` | M1 owner gate (`IC-1..IC-9`) |

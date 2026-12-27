@@ -144,6 +144,8 @@ def test_unquarantined_violations_fail_each_invariant(tmp_path):
         'set(SDK_DIR "/home/forlinx/app-sdk")\n'
         "# execute_process(COMMAND cmake --build ignored_comment)\n",
     )
+    # INV-ARCH-06: retired duplicate types.ts in ui/web/packages/protocol/src/
+    _write(str(top / "ui" / "web" / "packages" / "protocol" / "src" / "types.ts"), "export type Old = 1;\n")
 
     oks, _ = _run_checks(ws)
     failed = [m for ok, m, _ in oks if not ok]
@@ -159,6 +161,7 @@ def test_unquarantined_violations_fail_each_invariant(tmp_path):
     assert any("INV-ARCH-03: non-simulator runtime contains synthetic data/RNG symbol `std::mt19937_64`" in m for m in failed)
     assert any("INV-ARCH-05: configure-time nested `execute_process(... --build ...)` in core/CMakeLists.txt" in m for m in failed)
     assert any("INV-ARCH-05: hardcoded developer path `/home/alice/` in core/CMakeLists.txt" in m for m in failed)
+    assert any("INV-ARCH-06: retired duplicate control-plane/contract file still exists: ui/web/packages/protocol/src/types.ts" in m for m in failed)
     assert not any("package_consumer.cmake" in m or "vm_ok.cmake" in m for m in failed)
 
 
@@ -219,3 +222,61 @@ def test_ratchet_quarantine_and_resolution_lifecycle(tmp_path):
     oks, warns = _run_checks(ws)
     assert oks and all(ok for ok, _, _ in oks), oks
     assert all(ok for ok, _, _ in warns), warns
+
+
+def test_inv_arch_06_proto_contracts_sync_unbuilt_and_built(tmp_path):
+    top = tmp_path / "ws"
+    ws = _make_ws(tmp_path, ledger_items=[])
+    contracts = top / "contracts"
+    _git_init(str(contracts), "main")
+    _write(
+        str(top / "platform" / "repos" / "workspace.repos"),
+        yaml.safe_dump({
+            "repositories": {
+                "platform": {"type": "git", "url": "x", "version": "main"},
+                "contracts": {"type": "git", "url": "x", "version": "main"},
+                "core": {"type": "git", "url": "x", "version": "main"},
+                "ui": {"type": "git", "url": "x", "version": "main"},
+            }
+        }),
+    )
+    _write(str(contracts / ".muon" / "repo.yml"), "maturity: active\nrole: contracts\n")
+    _write(str(contracts / "proto" / "muon" / "v1" / "common.proto"), 'syntax = "proto3";\n')
+    _write(
+        str(top / "ui" / "web" / "packages" / "contracts" / "src" / "index.ts"),
+        "export * from './gen/muon/v1/common_pb.js';\n"
+        "export type * as WireJson from './gen/wire_json_pb.js';\n",
+    )
+    ws = Workspace(topdir=str(top))
+
+    # 1. Fresh unbuilt clone (no git-ignored src/gen/ yet) passes when index.ts exports all protos.
+    oks, _ = _run_checks(ws)
+    assert all(ok for ok, _, _ in oks), oks
+
+    # 2. Adding a new .proto not exported in index.ts fails immediately even before build.
+    _write(str(contracts / "proto" / "muon" / "v1" / "hv.proto"), 'syntax = "proto3";\n')
+    oks, _ = _run_checks(ws)
+    assert any((not ok) and "INV-ARCH-06" in m and "hv.proto" in m for ok, m, _ in oks), oks
+
+    # 3. Once src/gen/ exists, stale wire_json_pb.ts or missing *_pb.ts fails until regenerated.
+    _write(
+        str(top / "ui" / "web" / "packages" / "contracts" / "src" / "index.ts"),
+        "export * from './gen/muon/v1/common_pb.js';\n"
+        "export * from './gen/muon/v1/hv_pb.js';\n"
+        "export type * as WireJson from './gen/wire_json_pb.js';\n",
+    )
+    _write(str(top / "ui" / "web" / "packages" / "contracts" / "src" / "gen" / "muon" / "v1" / "common_pb.ts"), "// ok\n")
+    _write(str(top / "ui" / "web" / "packages" / "contracts" / "src" / "gen" / "muon" / "v1" / "hv_pb.ts"), "// ok\n")
+    _write(
+        str(top / "ui" / "web" / "packages" / "contracts" / "src" / "gen" / "wire_json_pb.ts"),
+        "// --- muon/v1/common.proto ---\n",
+    )
+    oks, _ = _run_checks(ws)
+    assert any((not ok) and "INV-ARCH-06" in m and "missing section for muon/v1/hv.proto" in m for ok, m, _ in oks), oks
+
+    _write(
+        str(top / "ui" / "web" / "packages" / "contracts" / "src" / "gen" / "wire_json_pb.ts"),
+        "// --- muon/v1/common.proto ---\n// --- muon/v1/hv.proto ---\n",
+    )
+    oks, _ = _run_checks(ws)
+    assert all(ok for ok, _, _ in oks), oks

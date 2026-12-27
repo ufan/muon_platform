@@ -301,17 +301,19 @@ items:
     severity: P1
     failure_class: openspec_bypass
     phase: phase-3a
-    status: open
+    status: resolved
+    resolved_commit: "instrument:42f60b7, ui:e32f2b9"
     repos: [instrument, ui, contracts]
     title: "2 unarchived instrument-control-iteration-1 OpenSpec changes on main awaiting M6 completion and dangling contracts/2026-12-contracts-v2 refs"
     evidence:
-      - instrument/openspec/changes/2026-12-instrument-control-v2/proposal.md:9
-      - ui/openspec/changes/2026-12-client-state-mvi/proposal.md:9
-    quarantined_checks:
-      - "INV-GOV-01:unarchived:instrument/2026-12-instrument-control-v2"
-      - "INV-GOV-01:unarchived:ui/2026-12-client-state-mvi"
-      - "INV-GOV-01:dangling_dep:instrument/2026-12-instrument-control-v2->contracts/2026-12-contracts-v2"
-      - "INV-GOV-01:dangling_dep:ui/2026-12-client-state-mvi->contracts/2026-12-contracts-v2"
+      - instrument/openspec/changes/archive/2026-12-27-2026-12-instrument-control-v2/proposal.md
+      - ui/openspec/changes/archive/2026-12-27-2026-12-client-state-mvi/proposal.md
+    quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-GOV-01"
+      verification: "openspec validate --all --strict (instrument + ui) + muon doctor (INV-GOV-01 clean [ok] with zero quarantined items)"
+      lesson: "Complete M6 deliverables before archiving multi-milestone OpenSpec changes into openspec/specs/ and avoid Depends on references targeting OpenSpec-exempt contracts/."
 
   - id: TD-GOV-03
     severity: P1
@@ -373,13 +375,18 @@ items:
     severity: ARCH
     failure_class: strangler_incomplete
     phase: phase-3a
-    status: open
-    repos: [instrument, backbone, daq, ui]
+    status: resolved
+    resolved_commit: "backbone:b6ee1a2, daq:b7b75bb, instrument:42f60b7, ui:e32f2b9"
+    repos: [platform, instrument, backbone, daq, ui]
     title: "Retire InstrumentCoordinator + StationPoller + InstrumentSdk 2014-LOC stub; unify on InstrumentCore + DaqCore, share BackboneContext reactor, wire ADR-030 UI capabilities, drop duplicate types.ts"
     evidence:
       - platform/docs/audits/2026-12-27-post-4lane-system-audit.md
-    quarantined_checks:
-      - "INV-GOV-03:unlanded:system-stabilization-iteration-1/SS-3"
+    quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-06"
+      verification: "muon doctor (INV-ARCH-06 [ok]) + instrument.stationd_inproc_test (delta_threads <= 16) + instrument.sdk_cpp_test/sdk_python_test + ui Vitest/purity + remote jw-x86-verify asan/tsan + jw-ok3568-dev ARM64 cross-build"
+      lesson: "Delete superseded strangler implementations (InstrumentCoordinator, StationPoller, SDK stub FSM, duplicate protocol/src/types.ts) immediately upon replacement and guard against re-introduction or .proto->TS drift via INV-ARCH-06 and steady-state thread budgets."
 
   - id: TD-ARCH-3B
     severity: ARCH
@@ -392,3 +399,4 @@ items:
       - platform/docs/audits/2026-12-27-post-4lane-system-audit.md
     quarantined_checks:
       - "INV-ARCH-03:ui/desktop/src/desktop_engine.cc"
+      - "INV-GOV-03:unlanded:system-stabilization-iteration-1/SS-3"
