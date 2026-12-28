@@ -9,10 +9,10 @@ Requirements: `SYS`, `WS-004`, `backbone:FR-001..003`, `daq:FR-006`, `GW-004`, `
 
 | Capability | Repository | Playbook step | Stage (§4) |
 |---|---|---|---|
-| Governance, `ADR-032`/`ADR-033`, `replxx` Onboarding & `x86_64`-Only Python Boundary (CP1-A) | `platform`, `instrument` | 4 | in progress |
-| `Muon::Backbone` Three-Bus (`ControlBus`/`StateBus`/`DataBus` + `SlabPool`) & Full-Word C++ Namespaces (CP1-B) | `backbone`, `core`, `daq`, `gateway`, `instrument`, `ui` | 4 | scheduled |
-| Single Canonical `StateBus` Topic Tree, `TelemHistorian`, 4-Family `kebab-case` Binaries, Unified `muonctl {daq,gateway}` & `INV-ARCH-09` (CP2) | `daq`, `gateway`, `instrument`, `ui`, `platform` | 4 | scheduled |
-| `muonctl shell` Interactive REPL (`IShellLineEditor` + `P1` `replxx`) & Full `T3` Convergence (CP3) | `instrument`, `platform` | 4 | scheduled |
+| Governance, `ADR-032`/`ADR-033`, `replxx` Onboarding & `x86_64`-Only Python Boundary (CP1-A) | `platform`, `instrument` | 7 (verified on `x86_64` + `OK3568-C` zero-Python dist) | controlled (CP1-A complete) |
+| `Muon::Backbone` Three-Bus (`ControlBus`/`StateBus`/`DataBus` + `SlabPool`) & Full-Word C++ Namespaces (CP1-B) | `backbone`, `core`, `daq`, `gateway`, `instrument`, `ui` | 7 (archived to `backbone/openspec/specs/`) | controlled (CP1-B complete) |
+| Single Canonical `StateBus` Topic Tree, `TelemHistorian`, 4-Family `kebab-case` Binaries, Unified `muonctl {daq,gateway}` & `INV-ARCH-09` (CP2) | `daq`, `gateway`, `instrument`, `ui`, `platform` | 7 (archived to `openspec/specs/` + `INV-ARCH-09` doctor guard) | controlled (CP2 complete) |
+| `muonctl shell` Interactive REPL (`IShellLineEditor` + `P1` `replxx`) & Full `T3` Convergence (CP3) | `instrument`, `platform` | 7 (verified under PTY/pipe CTest, remote `asan`/`tsan` & `OK3568-C` QEMU) | controlled (CP3 complete) |
 
 ## Why
 

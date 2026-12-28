@@ -744,14 +744,16 @@ def format_handoff_card(manifest):
 
     if prof == "daq":
         manual = (
-            f"`source {dest}/env.sh && muonctl daq tui` | "
+            f"`source {dest}/env.sh && muonctl shell` | "
+            "`muonctl daq tui` | "
             "`muonctl daq board-params` | "
             f"`muonctl daq watch {dest}/config/daq_tune.toml` | "
             "`muonctl daq tap-raw --count 5`"
         )
     elif prof == "daq-pipe":
         manual = (
-            f"`source {dest}/env.sh && muonctl pipe status` | "
+            f"`source {dest}/env.sh && muonctl shell --focus pipe` | "
+            "`muonctl pipe status` | "
             f"`muonctl pipe watch {dest}/config/pipeline.toml` | "
             "`muonctl pipe set <stage.param=val>` | "
             f"Web `/workbench/` ({gw}/workbench/)"
@@ -759,13 +761,15 @@ def format_handoff_card(manifest):
     elif prof == "slowctrl":
         dom = manifest.get("domain") or "hv"
         manual = (
-            f"`source {dest}/env.sh && muonctl {dom} status` | "
+            f"`source {dest}/env.sh && muonctl shell --focus {dom}` | "
+            f"`muonctl {dom} status` | "
             "`muonctl tui` | "
             "`muonctl hw modbus`"
         )
     else:
         manual = (
-            f"`source {dest}/env.sh && muonctl status` | "
+            f"`source {dest}/env.sh && muonctl shell` | "
+            "`muonctl status` | "
             "`muonctl actions` | "
             f"Web `/operator/` & `/workbench/` ({gw})"
         )
