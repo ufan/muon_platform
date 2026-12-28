@@ -107,6 +107,12 @@ vendored:
     spdx: "BSD-2-Clause"
     linking: "header_only"
     consumers: ["backbone", "daq"]
+  replxx:
+    upstream: "AmokHuginnsson/replxx"
+    version: "0.0.4-1f149bf"
+    spdx: "BSD-3-Clause"
+    linking: "static"
+    consumers: ["instrument"]
   sqlitecpp:
     upstream: "SRombauts/SQLiteCpp"
     version: "4.0.0"

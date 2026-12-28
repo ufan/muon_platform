@@ -449,37 +449,52 @@ function(muon_provide_psb_sdk)
   set_target_properties(muon_dep_psb_sdk PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endfunction()
 
+function(muon_provide_replxx)
+  if(TARGET Muon::Replxx)
+    return()
+  endif()
+  muon_provide_threads()
+  _muon_find_header_dir(_dir "replxx" "include/replxx.hxx")
+  add_library(muon_dep_replxx STATIC
+    "${_dir}/src/ConvertUTF.cpp"
+    "${_dir}/src/conversion.cxx"
+    "${_dir}/src/escape.cxx"
+    "${_dir}/src/history.cxx"
+    "${_dir}/src/prompt.cxx"
+    "${_dir}/src/replxx.cxx"
+    "${_dir}/src/replxx_impl.cxx"
+    "${_dir}/src/terminal.cxx"
+    "${_dir}/src/util.cxx"
+    "${_dir}/src/wcwidth.cpp"
+    "${_dir}/src/windows.cxx"
+  )
+  add_library(Muon::Replxx ALIAS muon_dep_replxx)
+  target_compile_definitions(muon_dep_replxx PUBLIC REPLXX_STATIC)
+  target_include_directories(muon_dep_replxx SYSTEM PUBLIC
+    "$<BUILD_INTERFACE:${_dir}/include>"
+  )
+  target_include_directories(muon_dep_replxx PRIVATE
+    "${_dir}/src"
+  )
+  target_compile_features(muon_dep_replxx PUBLIC cxx_std_17)
+  target_link_libraries(muon_dep_replxx PUBLIC Threads::Threads)
+  set_target_properties(muon_dep_replxx PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endfunction()
+
 macro(muon_provide_nanobind _out_available_var)
   set(${_out_available_var} FALSE)
-  if(NOT CMAKE_CROSSCOMPILING)
+  # ADR-032 §4: Python SDK (`muon_sdk` / `_muon_sdk`) is supported exclusively on native x86_64 hosts;
+  # embedded ARM SoM/SBC cross-builds have zero Python runtime or Python SDK commitment.
+  if(NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
     find_package(Python 3.10 QUIET COMPONENTS Interpreter Development.Module
       OPTIONAL_COMPONENTS Development.SABIModule)
-  else()
-    find_package(Python 3.10 QUIET COMPONENTS Development.Module
-      OPTIONAL_COMPONENTS Development.SABIModule)
-    if(TARGET Python::Module AND NOT TARGET Python::Interpreter)
-      find_program(_muon_host_py3 NAMES python3)
-      if(_muon_host_py3)
-        add_executable(Python::Interpreter IMPORTED GLOBAL)
-        set_target_properties(Python::Interpreter PROPERTIES IMPORTED_LOCATION "${_muon_host_py3}")
-        set(Python_EXECUTABLE "${_muon_host_py3}")
-        set(Python_INTERPRETER_ID "Python")
-        if(NOT DEFINED Python_SOABI OR "${Python_SOABI}" STREQUAL "")
-          set(Python_SOABI
-            "cpython-${Python_VERSION_MAJOR}${Python_VERSION_MINOR}-${CMAKE_SYSTEM_PROCESSOR}-linux-gnu")
-        endif()
-        if(Python_VERSION VERSION_GREATER_EQUAL "3.12" AND NOT DEFINED Python_SOSABI)
-          set(Python_SOSABI "abi3")
-        endif()
+    if(TARGET Python::Interpreter AND TARGET Python::Module)
+      _muon_find_header_dir(_nb_dir "nanobind" "include/nanobind/nanobind.h")
+      list(PREPEND CMAKE_PREFIX_PATH "${_nb_dir}/cmake")
+      find_package(nanobind CONFIG QUIET)
+      if(COMMAND nanobind_add_module)
+        set(${_out_available_var} TRUE)
       endif()
-    endif()
-  endif()
-  if(TARGET Python::Interpreter AND TARGET Python::Module)
-    _muon_find_header_dir(_nb_dir "nanobind" "include/nanobind/nanobind.h")
-    list(PREPEND CMAKE_PREFIX_PATH "${_nb_dir}/cmake")
-    find_package(nanobind CONFIG QUIET)
-    if(COMMAND nanobind_add_module)
-      set(${_out_available_var} TRUE)
     endif()
   endif()
 endmacro()

@@ -22,3 +22,8 @@ iterations:
     status: completed
     proposal: platform/iterations/2026-12-system-stabilization-iteration-1/proposal.md
     tasks: platform/iterations/2026-12-system-stabilization-iteration-1/tasks.md
+  - id: architecture-naming-and-repl
+    domain: system
+    status: active
+    proposal: platform/iterations/2026-12-architecture-naming-and-repl/proposal.md
+    tasks: platform/iterations/2026-12-architecture-naming-and-repl/tasks.md

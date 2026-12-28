@@ -2,7 +2,7 @@
 
 Status: Accepted & Amended (2026-12-14; owner-confirmed M4/M5 reset for `instrument-control-iteration-1`)
 Extends / Fulfills: [ADR-022](ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md), [ADR-023](ADR-023_instrument_control_model_and_recipes.md) (`Authority` region, Action Catalog, and 5-tier `muonctl`), [ADR-019](ADR-019_unified_v3_backbone_gateway_core_and_ok3568_bsp.md)
-Related: [control glossary](../architecture/control_glossary.md), [platform/iterations/2026-12-instrument-control-iteration-1/proposal.md](../../iterations/2026-12-instrument-control-iteration-1/proposal.md)
+Related: [control glossary](../architecture/control_glossary.md), [platform/iterations/2026-12-instrument-control-iteration-1/proposal.md](../../iterations/2026-12-instrument-control-iteration-1/proposal.md); extended by [ADR-032](ADR-032_modular_bench_slices_multimodal_hmi_and_x86_python_boundary.md) (explicit opt-in `bench_direct_domain_rpc` seam for non-`full` bench slices)
 
 ## Decision
 
