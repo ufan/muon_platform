@@ -72,7 +72,7 @@ vs. full system bench) recorded in `.muon/bench/bench.yml`. See [`ok3568_cross_c
 ```text
 muon_wkspc/            plain directory, no tool state
   .muon/               per-workspace local config (workspace.yml, bench/, wt.lock; never committed)
-  .worktrees/<lane>/   opt-in multi-session & /swarm lane worktrees (muon wt; work/lanes.md)
+  .worktrees/<lane>/   opt-in multi-session & /swarm lane worktrees (muon wt; governance/lanes.md)
   AGENTS.md CLAUDE.md GEMINI.md   generated (muon agents sync)
   platform/  contracts/  backbone/  gateway/  core/  daq/  instrument/  ui/  testdata/  study/
   legacy/<dir>/        read-only legacy references (locked)
@@ -91,7 +91,7 @@ Discussion needs no writes. For changes, inspect workspace status, work within t
 verify affected repositories and commit scoped changes. Hand off to the relevant task or integrator;
 only iteration work updates that iteration's pending actions. Pushing needs the owner's confirmation.
 
-Commands: `muon status`, `muon build [--preset dev|release|asan|tsan] [--test] [targets…]`,
+Commands: `muon status`, `muon build [--preset dev|release|asan|tsan|workstation-full] [--test] [targets…]`,
 `muon verify [--all] [repo…]`, `muon wt <create|add-repo|sync-ro|list|env|lease|release|rm> …`,
 `muon station validate <config-dir> [--strict] [--json]`, `muon branch <name> <repo…>`, `muon ws sync [--update]`,
 `muon freeze`, `muon doctor`, `muon testdata …`.
@@ -118,7 +118,7 @@ at an early stage; no fixed workspace-wide test suite or permanent verification 
 24 h bench soaks, or parallel `/swarm` workers touching the same repository, create an opt-in
 workspace lane under `<trunk>/.worktrees/<lane>/` with `muon wt create` (launcher `>= 0.2.1`
 auto-discovers lanes, `[rw]`/`[ro]` worktrees, and symlinked subdirectories; see
-[`../work/lanes.md`](../work/lanes.md)). For a standalone single-repository linked Git worktree
+[`lanes.md`](lanes.md)). For a standalone single-repository linked Git worktree
 outside `.worktrees/`, `muon` selects that checkout for its repository while refusing workspace-wide
 mutations (`ws sync`, `agents sync`) and branch switches in other repositories.
 

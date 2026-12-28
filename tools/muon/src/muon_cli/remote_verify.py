@@ -14,6 +14,7 @@ from .workspace import WorkspaceError
 
 DEFAULT_REMOTE_HOST = "jw-x86-verify"
 VALID_PRESETS = ("dev", "release", "asan", "tsan")
+LOCAL_PRESETS = (*VALID_PRESETS, "workstation-full")
 
 # Topological order and dependency edges for native C++ / web product repositories.
 NATIVE_REPO_ORDER = ("contracts", "backbone", "core", "daq", "gateway", "instrument", "ui")

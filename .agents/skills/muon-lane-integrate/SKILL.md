@@ -85,7 +85,7 @@ Before advancing trunk to `<integration-branch>`:
    `platform/governance/x86_64_remote_verify.md`).
 3. **Cross-Target Gate**: When native product repositories change, run cross-target build and
    target verification via `muon-cross-target` (honoring `.muon/bench/leases.yml`).
-4. **Independent Non-Author Review (`platform/work/lanes.md` §6)**: Run a separate read-only
+4. **Independent Non-Author Review (`platform/governance/lanes.md` §6)**: Run a separate read-only
    reviewer agent over `git diff <trunk>..<integration-branch>` across every touched repository,
    checking specifically for Tier 2 semantic drift and Tier 3 leftover predated code. Cap
    adversarial audit-fix loops at 3–5 rounds before escalating unresolved items.
