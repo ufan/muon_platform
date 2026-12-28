@@ -147,7 +147,7 @@ VALID_GATEWAY_UI_APPS = {
 
 
 def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
-    allowed_top = {"schema_version", "station_id", "http", "security", "backbone", "rpc_routes", "ui", "logging"}
+    allowed_top = {"schema_version", "station_id", "http", "security", "backbone", "ui", "logging"}
     for k in gw:
         if k not in allowed_top:
             _add(report, "ERROR", "GATEWAY_UNKNOWN_SECTION", f"unknown top-level key '{k}' in gateway.toml", "gateway.toml")
@@ -181,14 +181,31 @@ def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
     if not isinstance(bb, dict):
         _add(report, "ERROR", "GATEWAY_BAD_BACKBONE", "[backbone] must be a table", "gateway.toml")
     else:
-        rpcs = bb.get("rpc_endpoints") or bb.get("rpc_routes") or gw.get("rpc_routes") or {}
+        allowed_bb = {
+            "descriptor_file",
+            "state_endpoints",
+            "steady_state_topics",
+            "control_endpoints",
+            "control_timeout_ms",
+            "io_threads",
+        }
+        for bk in bb:
+            if bk not in allowed_bb:
+                _add(
+                    report,
+                    "ERROR",
+                    "GATEWAY_UNKNOWN_BACKBONE_KEY",
+                    f"unknown or retired [backbone] key '{bk}' in gateway.toml (use control_endpoints / control_timeout_ms)",
+                    "gateway.toml",
+                )
+        ctrls = bb.get("control_endpoints")
         states = bb.get("state_endpoints", [])
-        if not isinstance(rpcs, dict) or not rpcs:
-            _add(report, "ERROR", "GATEWAY_EMPTY_RPC", "[backbone.rpc_endpoints] must be a non-empty table", "gateway.toml")
+        if not isinstance(ctrls, dict) or not ctrls:
+            _add(report, "ERROR", "GATEWAY_EMPTY_CONTROL", "[backbone.control_endpoints] must be a non-empty table", "gateway.toml")
         else:
-            for svc, uri in rpcs.items():
+            for svc, uri in ctrls.items():
                 if not isinstance(uri, str) or not uri.strip():
-                    _add(report, "ERROR", "GATEWAY_BAD_RPC_URI", f"rpc_endpoints['{svc}'] must be a non-empty URI", "gateway.toml")
+                    _add(report, "ERROR", "GATEWAY_BAD_CONTROL_URI", f"control_endpoints['{svc}'] must be a non-empty URI", "gateway.toml")
         if not isinstance(states, list) or not states:
             _add(report, "ERROR", "GATEWAY_EMPTY_STATE", "[backbone].state_endpoints must be a non-empty list", "gateway.toml")
         else:
@@ -774,7 +791,13 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
                             "station_topology.toml",
                         )
                         continue
-                    if dname in ("env", "vibration") and "presence" not in dcfg and "rpc_endpoint" not in dcfg and "url" not in dcfg:
+                    if (
+                        dname in ("env", "vibration")
+                        and "presence" not in dcfg
+                        and "control_endpoint" not in dcfg
+                        and "rpc_endpoint" not in dcfg
+                        and "url" not in dcfg
+                    ):
                         for subname, subcfg in dcfg.items():
                             if not isinstance(subcfg, dict):
                                 _add(
@@ -816,21 +839,21 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
     if topo is not None and gw is not None:
         domains = topo.get("domains", {}) if isinstance(topo.get("domains"), dict) else {}
         bb = gw.get("backbone", {}) if isinstance(gw.get("backbone"), dict) else {}
-        gw_rpcs = bb.get("rpc_endpoints", {}) if isinstance(bb.get("rpc_endpoints"), dict) else {}
+        gw_ctrls = bb.get("control_endpoints", {}) if isinstance(bb.get("control_endpoints"), dict) else {}
         gw_states = set(bb.get("state_endpoints", [])) if isinstance(bb.get("state_endpoints"), list) else set()
 
         pair_checks = [("daq", "daq"), ("dqm", "pipeline")]
         for topo_dom, gw_svc in pair_checks:
             dcfg = domains.get(topo_dom)
             if isinstance(dcfg, dict) and dcfg.get("presence") != "disabled":
-                t_rpc = dcfg.get("rpc_endpoint")
-                g_rpc = gw_rpcs.get(gw_svc)
-                if t_rpc and g_rpc and t_rpc != g_rpc:
+                t_ctrl = dcfg.get("control_endpoint") or dcfg.get("rpc_endpoint")
+                g_ctrl = gw_ctrls.get(gw_svc)
+                if t_ctrl and g_ctrl and t_ctrl != g_ctrl:
                     _add(
                         report,
                         "ERROR",
-                        "IPC_RPC_MISMATCH",
-                        f"station_topology domains.{topo_dom}.rpc_endpoint='{t_rpc}' != gateway rpc_endpoints.{gw_svc}='{g_rpc}'",
+                        "IPC_CONTROL_MISMATCH",
+                        f"station_topology domains.{topo_dom} control_endpoint='{t_ctrl}' != gateway control_endpoints.{gw_svc}='{g_ctrl}'",
                         "station_topology.toml",
                         "gateway.toml",
                     )
@@ -848,13 +871,13 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
     if env.get("MUON_RUNTIME_DIR") and gw is not None:
         rdir = env["MUON_RUNTIME_DIR"].rstrip("/")
         bb = gw.get("backbone", {}) if isinstance(gw.get("backbone"), dict) else {}
-        for svc, uri in (bb.get("rpc_endpoints") or {}).items():
+        for svc, uri in (bb.get("control_endpoints") or {}).items():
             if isinstance(uri, str) and uri.startswith("ipc://") and not uri.startswith(f"ipc://{rdir}/"):
                 _add(
                     report,
                     "ERROR",
                     "IPC_RUNTIME_DIR_MISMATCH",
-                    f"gateway rpc_endpoints.{svc}='{uri}' does not match MUON_RUNTIME_DIR='{rdir}'",
+                    f"gateway control_endpoints.{svc}='{uri}' does not match MUON_RUNTIME_DIR='{rdir}'",
                     "muon.env",
                     "gateway.toml",
                 )
@@ -935,7 +958,12 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
         for dname, dcfg in domains.items():
             if not isinstance(dcfg, dict):
                 continue
-            if "presence" not in dcfg and "rpc_endpoint" not in dcfg and "url" not in dcfg:
+            if (
+                "presence" not in dcfg
+                and "control_endpoint" not in dcfg
+                and "rpc_endpoint" not in dcfg
+                and "url" not in dcfg
+            ):
                 for subname, subcfg in dcfg.items():
                     if isinstance(subcfg, dict):
                         flat_domains.append((f"{dname}/{subname}", subcfg))

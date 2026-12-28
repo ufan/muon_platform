@@ -24,9 +24,19 @@ REQUIRED_PROFILE_KEYS = ("name", "arch", "toolchain_file", "build_host", "repos"
 # Installed runtime binaries per repo for fast QEMU `--help` ELF smoke checks.
 RUNTIME_SMOKE_BINS = {
     "core": ["muon-pipe", "muon-legacy-convert"],
-    "daq": ["muon_daqd", "muon_daqctl", "muon_replay"],
-    "gateway": ["muon_gatewayd", "muon_gwctl"],
-    "instrument": ["muon_mbusd", "muon_stationd", "muon_online_pipe", "muon_telem_tap", "muon_plant_replayd", "muonctl"],
+    "daq": ["muon-daqd", "muon-daq-replayd"],
+    "gateway": ["muon-gatewayd"],
+    "instrument": [
+        "muon-mbusd",
+        "muon-domaind",
+        "muon-regimed",
+        "muon-stationd",
+        "muon-piped",
+        "muon-telemd",
+        "muon-hil-simd",
+        "muon-workbench-replayd",
+        "muonctl",
+    ],
 }
 
 # Fixture source subdirectories needed on target board when running native C++ tests.
@@ -59,7 +69,7 @@ REPO_TEST_FIXTURE_DIRS = {
         "instrument/tests",
         "instrument/domains/tests",
         "instrument/regime/tests",
-        "instrument/telem_tap/tests",
+        "instrument/telem_historian/tests",
         "instrument/online_pipe/tests",
     ],
 }

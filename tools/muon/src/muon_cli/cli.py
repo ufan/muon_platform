@@ -212,13 +212,13 @@ def build_parser():
     bch_dep.add_argument("--preset", choices=remote_verify.LOCAL_PRESETS, default="dev",
                          help="CMake build preset (default: dev)")
     bch_dep.add_argument("--with-gateway", action="store_true",
-                         help="also start muon_gatewayd (--bench-direct-domain-rpc) on daq/slowctrl slices")
+                         help="also start muon-gatewayd (--bench-direct-domain-rpc) on daq/slowctrl slices")
     bch_dep.add_argument("--port", type=int, default=8080, help="HTTP gateway port (default: 8080)")
     bch_dep.add_argument("--domain", default="hv",
                          help="slow-control domain instance for --profile slowctrl (default: hv)")
     bch_dep.add_argument("--board-mode", choices=("fx3", "mock"), default="fx3",
-                         help="muon_daqd --mode value (default: fx3; use mock for offline rehearsal)")
-    bch_dep.add_argument("--board-variant", default="", help="optional muon_daqd --board-variant override")
+                         help="muon-daqd --mode value (default: fx3; use mock for offline rehearsal)")
+    bch_dep.add_argument("--board-variant", default="", help="optional muon-daqd --board-variant override")
     bch_dep.add_argument("--replay", default="", help="optional .mcap input file for daq-pipe replay mode")
     bch_dep.add_argument("--no-start", action="store_true", help="stage files without starting daemons")
     bch_dep.add_argument("--dry-run", action="store_true", help="print manifest and handoff card without deploying")
@@ -238,7 +238,7 @@ def build_parser():
     bch_logs = bchs.add_parser("logs", help="show recent daemon log lines from <dest>/logs/")
     bch_logs.add_argument("host", nargs="?", default="localhost")
     bch_logs.add_argument("--dest", default=bench.DEFAULT_BENCH_DEST)
-    bch_logs.add_argument("--daemon", default="", help="specific daemon name (e.g. daqd, online_pipe)")
+    bch_logs.add_argument("--daemon", default="", help="specific daemon name (e.g. daqd, piped)")
     bch_logs.add_argument("-n", "--lines", type=int, default=40)
     return ap
 

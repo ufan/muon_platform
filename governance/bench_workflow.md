@@ -20,8 +20,8 @@ Bench bring-up and subsystem tuning pursue fundamentally different goals from 7�
   benchctl          # Standalone on-target lifecycle & 3-layer diagnostic CLI (works directly over SSH)
   bin/ lib/ share/  # Relocatable binaries, shared libraries ($ORIGIN/../lib), and default topologies/schemas/web
   config/           # Only the config files active in the chosen slice
-  run/              # Isolated PID files and UDS IPC sockets (`muon_*_rpc.ipc`, `muon_*_state.ipc`, `muon_daq_raw.ipc`)
-  logs/             # Predictably named daemon logs (`daqd.log`, `online_pipe.log`, `domaind.log`, `gatewayd.log`)
+  run/              # Isolated PID files and UDS IPC sockets (`muon-*.{control,state,data}.ipc`)
+  logs/             # Predictably named daemon logs (`daqd.log`, `piped.log`, `domaind-*.log`, `gatewayd.log`)
   data/             # Sealed `.mcap` captures, baseline outputs, and stage recordings
 ```
 
@@ -29,14 +29,14 @@ Bench bring-up and subsystem tuning pursue fundamentally different goals from 7�
 
 ## 2. The 4 Slice Profiles & Complete Per-Slice HMI Toolsets
 
-Each slice reuses our ZeroMQ/SlabStore Backbone and optional `muon_gatewayd` (`--bench-direct-domain-rpc` enabled only on non-`full` bench slices; `full` keeps `ADR-025` `403` domain quarantine).
+Each slice reuses our ZeroMQ `ControlBus` / `StateBus` / `DataBus` (`SlabPool`) Backbone (`ADR-033`) and optional `muon-gatewayd` (`--bench-direct-domain-rpc` enabled only on non-`full` bench slices; `full` keeps `ADR-025` `403` domain quarantine).
 
-| Slice (`--profile`) | Daemons Started | When to Use | Complete HMI Toolset (CMD / Hot-Reload / TUI / Script / Web) |
+| Slice (`--profile`) | Daemons Started | When to Use | Complete HMI Toolset (CMD / REPL / Hot-Reload / TUI / Script / Web) |
 |---|---|---|---|
-| **`daq`** *(optional `--with-gateway`)* | `muon_daqd` (`--no-require-lease`) `[+ muon_gatewayd]` | FX3 USB3 / new board plugin bring-up, ADM optical link checks, register/trailer inspection, threshold & trigger noise tuning (zero slow-control, zero QC). | **CMD**: `muon_daqctl status`, `muon_daqctl board-params`, `prepare`, `configure`, `set-thresholds`, `baseline`, `start-run`, `stop-run`, `reset-counters`<br>**Hot-Reload**: `muon_daqctl watch config/daq_tune.toml` (or `thresholds.csv` — applies on save)<br>**TUI & Raw Stream**: `muon_daqctl tui` (live link/register/slab dashboard), `muon_daqctl tap-raw --count 5` (live `SlabSubscriber` frame/occupancy/ADC probe)<br>**Script/Web**: Python `muon_sdk.GatewayClient().daq` (threshold scans & `raw_diag_samples()`) + `/workbench/` (`StageTapPane` `daq_raw_diag` & `DeveloperConsolePane`) |
-| **`daq-pipe`** *(live or `--replay <file.mcap>`)* | `muon_daqd` (or `muon_replay`) + `muon_online_pipe` + `muon_gatewayd` | Online/replay preprocess, clustering, tracking, alignment & observables tuning without HV/Gas/Modbus dependencies. | **WebUI (Reused)**: `/workbench/` (`PipelineDagPane` visual DAG & live reload, `StageTapPane`, `ReplayAbDiffPane`) and `/lab/`<br>**Power CMD & Hot-Reload**: `muonctl pipe status`, `topology --raw`, `validate`, `reload`, **`muonctl pipe watch config/pipeline.toml`**, **`muonctl pipe set <stage.key=val>`**, `tap <stage>`, `record <stage>` + offline/grid **`muon-pipe sweep --input <dat\|mcap> --set <stage.k=v1,v2>`**<br>**Script**: Python `muon_sdk.GatewayClient().pipeline` (`set_params()`, `tap_samples()`) |
-| **`slowctrl`** (`--domain <hv\|lv\|gas\|...>`) | `muon_domaind` `[+ muon_mbusd] [+ muon_gatewayd]` | Single-board RS-485 / Modbus / `Psb::Sdk` / custom `IDomainBackend` `.so` bring-up without DAQ or MuonCore. | **CMD**: `muonctl <domain> status\|set`, `muonctl hw modbus`, `DomainCustomActionSpec` calls<br>**TUI**: `muonctl tui`<br>**Script/Web**: Python `muon_sdk.GatewayClient().domain("<id>")` + `/workbench/` (`DeveloperBackendCapsTab`) |
-| **`full`** | `muon_daqd` + `muon_online_pipe` + `muon_telem_tap` + `muon_stationd` + `muon_gatewayd` | Full-system safety interlock, authority lease, conditions probation & 7×24 soak acceptance. | `/operator/`, `/monitor/`, `/workbench/`, `/lab/` + `muonctl` + `muon_sdk.GatewayClient().station` under strict `ADR-025` perimeter. |
+| **`daq`** *(optional `--with-gateway`)* | `muon-daqd` (`--no-require-lease`) `[+ muon-gatewayd]` | FX3 USB3 / new board plugin bring-up, ADM optical link checks, register/trailer inspection, threshold & trigger noise tuning (zero slow-control, zero QC). | **CMD & REPL**: `muonctl daq status`, `muonctl daq board-params`, `prepare`, `configure`, `set-thresholds`, `baseline`, `start-run`, `stop-run`, `reset-counters`, `muonctl shell --focus daq`<br>**Hot-Reload**: `muonctl daq watch config/daq_tune.toml` (or `thresholds.csv` — applies on save)<br>**TUI & Raw Stream**: `muonctl daq tui` (live link/register/DataBus dashboard), `muonctl daq tap-raw --count 5` (live `DataSubscriber` frame/occupancy/ADC probe)<br>**Script/Web**: `x86_64` Python `muon_sdk.GatewayClient().daq` (threshold scans & `raw_diag_samples()`) + `/workbench/` (`StageTapPane` `daq_raw_diag` & `DeveloperConsolePane`) |
+| **`daq-pipe`** *(live or `--replay <file.mcap>`)* | `muon-daqd` (or `muon-daq-replayd`) + `muon-piped` + `muon-gatewayd` | Online/replay preprocess, clustering, tracking, alignment & observables tuning without HV/Gas/Modbus dependencies. | **WebUI (Reused)**: `/workbench/` (`PipelineDagPane` visual DAG & live reload, `StageTapPane`, `ReplayAbDiffPane`) and `/lab/`<br>**Power CMD, REPL & Hot-Reload**: `muonctl pipe status`, `topology --raw`, `validate`, `reload`, **`muonctl pipe watch config/pipeline.toml`**, **`muonctl pipe set <stage.key=val>`**, `tap <stage>`, `record <stage>`, `muonctl shell --focus pipe` + offline/grid **`muon-pipe sweep --input <dat\|mcap> --set <stage.k=v1,v2>`**<br>**Script**: `x86_64` Python `muon_sdk.GatewayClient().pipeline` (`set_params()`, `tap_samples()`) |
+| **`slowctrl`** (`--domain <hv\|lv\|gas\|...>`) | `muon-domaind` `[+ muon-mbusd] [+ muon-gatewayd]` | Single-board RS-485 / Modbus / `Psb::Sdk` / custom `IDomainBackend` `.so` bring-up without DAQ or MuonCore. | **CMD & REPL**: `muonctl <domain> status\|set`, `muonctl hw modbus`, `DomainCustomActionSpec` calls, `muonctl shell --focus <domain>`<br>**TUI**: `muonctl tui`<br>**Script/Web**: `x86_64` Python `muon_sdk.GatewayClient().domain("<id>")` + `/workbench/` (`DeveloperBackendCapsTab`) |
+| **`full`** | `muon-daqd` + `muon-piped` + `muon-telemd` + `muon-stationd` + `muon-gatewayd` | Full-system safety interlock, authority lease, conditions probation & 7×24 soak acceptance. | `/operator/`, `/monitor/`, `/workbench/`, `/lab/` + `muonctl` (`shell` / `tui`) + `x86_64` `muon_sdk.GatewayClient().station` under strict `ADR-025` perimeter. |
 
 ---
 
@@ -78,6 +78,6 @@ Whenever an agent deploys a bench slice, it MUST include this exact 5-row handof
 
 1. **部署位置 (Host & Path)**: `<host>:<dest>` (e.g. `ok3568-device-1:~/muon-bench`, `DEPLOYMENT.json`)
 2. **激活切片 (Active Slice)**: `--profile <daq|daq-pipe|slowctrl|full>` (Gateway: `http://<ip>:<port>` if enabled)
-3. **手动操控 (Manual Control)**: `source ~/muon-bench/env.sh` + 2–3 slice-specific commands (`muon_daqctl tui` / `muonctl pipe set ...`)
+3. **手动操控 (Manual Control)**: `source ~/muon-bench/env.sh` + 2–3 slice-specific commands (`muonctl daq tui` / `muonctl pipe set ...`)
 4. **一键排障 (Diagnose & Logs)**: `~/muon-bench/benchctl diagnose` · `~/muon-bench/benchctl logs`
 5. **停机清理 (Stop)**: `~/muon-bench/benchctl stop` (or `muon bench stop <host>`)

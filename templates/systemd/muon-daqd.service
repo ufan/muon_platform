@@ -1,5 +1,5 @@
 [Unit]
-Description=Muon FX3 DAQ Daemon (muon_daqd)
+Description=Muon FX3 DAQ Daemon (muon-daqd)
 PartOf=muon.target
 After=network-online.target time-sync.target
 Wants=time-sync.target
@@ -23,10 +23,10 @@ Environment=MUON_DAQ_SEGMENT_MAX_SECONDS=3600
 Environment=MUON_DAQ_MAX_RETAINED_SEGMENTS=64
 Environment=MUON_DAQ_MAX_RETAINED_BYTES=4294967296
 EnvironmentFile=-@CONFIG_DIR@/muon.env
-ExecStart=@PREFIX@/bin/muon_daqd \
-  --rpc-endpoint ipc://@RUNTIME_DIR@/daq_rpc.sock \
-  --state-endpoint ipc://@RUNTIME_DIR@/daq_state.sock \
-  --slab-endpoint ipc://@RUNTIME_DIR@/daq_slab.sock \
+ExecStart=@PREFIX@/bin/muon-daqd \
+  --control-endpoint ipc://@RUNTIME_DIR@/muon-daq.control.ipc \
+  --state-endpoint ipc://@RUNTIME_DIR@/muon-daq.state.ipc \
+  --data-endpoint ipc://@RUNTIME_DIR@/muon-daq.data.ipc \
   --threshold-convention ${MUON_DAQ_THRESHOLD_CONVENTION} \
   --chips-per-adm ${MUON_DAQ_CHIPS_PER_ADM} \
   --output-dir @DATA_DIR@/daq \
@@ -34,7 +34,7 @@ ExecStart=@PREFIX@/bin/muon_daqd \
   --segment-max-seconds ${MUON_DAQ_SEGMENT_MAX_SECONDS} \
   --max-retained-segments ${MUON_DAQ_MAX_RETAINED_SEGMENTS} \
   --max-retained-bytes ${MUON_DAQ_MAX_RETAINED_BYTES} \
-  --log-file @DATA_DIR@/logs/muon_daqd.log \
+  --log-file @DATA_DIR@/logs/muon-daqd.log \
   --log-level ${MUON_LOG_LEVEL}
 StandardOutput=journal
 StandardError=journal

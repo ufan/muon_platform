@@ -6,7 +6,7 @@ You work on a portable muography instrument (Micromegas, slow control, DAQ, reco
 
 - Repositories: `platform/repos/*.repos` (`muon list`); dependency rules: `platform/docs/architecture/repository_model.md`.
 - `platform/` holds specs, ADRs, `cmake/` (`MuonCMake`), shared `third_party/` vendor cache, and `muon` CLI (zero product C++).
-- `contracts/`: `WireFx3` + `.proto`/JSON contracts; `backbone/`: `Protobuf+ZMQ` IPC; `gateway/`: outer HTTP/WS/SSE; `core/`: hardware-free science SDK & `muon-pipe`; `daq/`: FX3 USB readout; `instrument/`: domains, `ConfigService`, `muon_stationd`, `online_pipe`, `InstrumentSdk`, `muon-sim`, `WorkbenchReplayService`, `muonctl`; `ui/`: web surfaces (`/monitor/`, `/operator/`, `/workbench/`, `/lab/`), `@muon/*` SDKs, `muon-desktop` (`ADR-022`).
+- `contracts/`: `WireFx3` + `.proto`/JSON contracts; `backbone/`: Three-Bus IPC; `gateway/`: outer HTTP/WS/SSE; `core/`: hardware-free science SDK & `muon-pipe`; `daq/`: FX3 USB readout; `instrument/`: domains, `ConfigService`, `muon-stationd`, `muon-piped`, `muon-telemd`, `InstrumentSdk`, `muon-hil-simd`, `WorkbenchReplayService`, `muonctl`; `ui/`: web surfaces (`/monitor/`, `/operator/`, `/workbench/`, `/lab/`), `@muon/*` SDKs, `muon-desktop` (`ADR-022`).
 - Index: `platform/docs/{context,README,adr/README,audits/README}.md`; process & work: `platform/governance/`, `platform/work/index.yml`.
 - Bench inventory & secrets (`0600`, git-excluded): `.muon/bench/{bench.yml,credentials.env}`.
 

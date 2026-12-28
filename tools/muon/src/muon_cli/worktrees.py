@@ -480,20 +480,20 @@ def env_vars_for_lane(lpath, data):
         "MUON_WORK_DIR": os.path.join(scratch, "work"),
         "MUON_DAQ_OUTPUT_DIR": os.path.join(scratch, "daq"),
         "MUON_HW_LEASE": hw,
-        "MUON_DAQ_RPC": f"ipc://{ipc}/daq_rpc.sock",
-        "MUON_DAQ_STATE": f"ipc://{ipc}/daq_state.sock",
-        "MUON_DAQ_SLAB": f"ipc://{ipc}/daq_slab.sock",
-        "MUON_REPLAY_SLAB": f"ipc://{ipc}/daq_slab.sock",
-        "MUON_REPLAY_RPC": f"ipc://{ipc}/replay_rpc.sock",
-        "MUON_REPLAY_STATE": f"ipc://{ipc}/replay_state.sock",
-        "MUON_PIPE_RPC": f"ipc://{ipc}/pipe_rpc.sock",
-        "MUON_PIPE_STATE": f"ipc://{ipc}/pipe_state.sock",
-        "MUON_STATION_RPC": f"ipc://{ipc}/station_rpc.sock",
-        "MUON_STATION_STATE": f"ipc://{ipc}/station_state.sock",
-        "MUON_CONFIG_RPC": f"ipc://{ipc}/station_rpc.sock",
-        "MUON_TELEM_TAP_HISTORY_RPC": f"ipc://{ipc}/telem_history_rpc.sock",
-        "MUON_WORKBENCH_REPLAY_RPC": f"ipc://{ipc}/workbench_replay_rpc.sock",
-        "MUON_WORKBENCH_REPLAY_STATE": f"ipc://{ipc}/workbench_replay_state.sock",
+        "MUON_DAQ_CONTROL": f"ipc://{ipc}/muon-daq.control.ipc",
+        "MUON_DAQ_STATE": f"ipc://{ipc}/muon-daq.state.ipc",
+        "MUON_DAQ_DATA": f"ipc://{ipc}/muon-daq.data.ipc",
+        "MUON_REPLAY_DATA": f"ipc://{ipc}/muon-daq.data.ipc",
+        "MUON_REPLAY_CONTROL": f"ipc://{ipc}/muon-daq-replay.control.ipc",
+        "MUON_REPLAY_STATE": f"ipc://{ipc}/muon-daq-replay.state.ipc",
+        "MUON_PIPE_CONTROL": f"ipc://{ipc}/muon-pipe.control.ipc",
+        "MUON_PIPE_STATE": f"ipc://{ipc}/muon-pipe.state.ipc",
+        "MUON_STATION_CONTROL": f"ipc://{ipc}/muon-station.control.ipc",
+        "MUON_STATION_STATE": f"ipc://{ipc}/muon-station.state.ipc",
+        "MUON_CONFIG_CONTROL": f"ipc://{ipc}/muon-station.control.ipc",
+        "MUON_TELEM_CONTROL": f"ipc://{ipc}/muon-telem.control.ipc",
+        "MUON_WORKBENCH_REPLAY_CONTROL": f"ipc://{ipc}/muon-workbench-replay.control.ipc",
+        "MUON_WORKBENCH_REPLAY_STATE": f"ipc://{ipc}/muon-workbench-replay.state.ipc",
     }
     droot = _lane_data_root(lpath, data)
     if droot:
@@ -573,15 +573,15 @@ def _render_gateway_toml(lpath, data):
     if not desc:
         rendered = re.sub(
             r'(?m)^descriptor_file\s*=\s*"__AUTO_DISCOVER_DESCRIPTOR__"$',
-            "# descriptor_file omitted: muon_gatewayd auto-discovers compiled-in contracts descriptors",
+            "# descriptor_file omitted: muon-gatewayd auto-discovers compiled-in contracts descriptors",
             rendered,
         )
     rendered = re.sub(r'(?m)^bind_host\s*=\s*"[^"]*"', 'bind_host = "127.0.0.1"', rendered)
     rendered = re.sub(r'(?m)^bind_port\s*=\s*\d+', f"bind_port = {port}", rendered)
     header = (
-        f"# Pre-wired isolated muon_gatewayd config for lane '{data['name']}'\n"
+        f"# Pre-wired isolated muon-gatewayd config for lane '{data['name']}'\n"
         "# Rendered from platform/templates/systemd/gateway.toml (single source of truth).\n"
-        "# Launch: ./gateway/build/dev/muon_gatewayd --config .muon/gateway.toml\n\n"
+        "# Launch: ./gateway/build/dev/muon-gatewayd --config .muon/gateway.toml\n\n"
     )
     return header + rendered
 

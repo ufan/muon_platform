@@ -1,7 +1,7 @@
 [Unit]
-Description=Muon Outer API & Web UI Gateway (muon_gatewayd)
+Description=Muon Outer API & Web UI Gateway (muon-gatewayd)
 PartOf=muon.target
-After=muon-stationd.service muon-online-pipe.service
+After=muon-stationd.service muon-piped.service
 Wants=muon-stationd.service
 
 [Service]
@@ -18,7 +18,7 @@ Environment=MUON_LOG_LEVEL=info
 Environment=MUON_GATEWAY_HOST=0.0.0.0
 Environment=MUON_GATEWAY_PORT=8080
 EnvironmentFile=-@CONFIG_DIR@/muon.env
-ExecStart=@PREFIX@/bin/muon_gatewayd \
+ExecStart=@PREFIX@/bin/muon-gatewayd \
   --config @CONFIG_DIR@/gateway.toml \
   --host ${MUON_GATEWAY_HOST} \
   --port ${MUON_GATEWAY_PORT} \

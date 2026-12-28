@@ -1,5 +1,5 @@
 [Unit]
-Description=Muon Shared Modbus Bus Multiplexer (muon_mbusd @ %i)
+Description=Muon Shared Modbus Bus Multiplexer (muon-mbusd @ %i)
 PartOf=muon.target
 Before=muon-stationd.service
 After=network-online.target
@@ -15,7 +15,7 @@ RuntimeDirectory=muon
 RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0755
 EnvironmentFile=-@CONFIG_DIR@/muon.env
-ExecStart=@PREFIX@/bin/muon_mbusd \
+ExecStart=@PREFIX@/bin/muon-mbusd \
   --config @CONFIG_DIR@/device_map.toml \
   --bus %i
 StandardOutput=journal

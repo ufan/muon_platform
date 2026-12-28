@@ -12,9 +12,9 @@ EXPECTED_UNITS = [
     "muon.target",
     "muon-mbusd@.service",
     "muon-daqd.service",
-    "muon-online-pipe.service",
+    "muon-piped.service",
     "muon-stationd.service",
-    "muon-telem-tap.service",
+    "muon-telemd.service",
     "muon-gatewayd.service",
 ]
 
@@ -66,17 +66,27 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert "MUON_TRACKS_MAX_RETAINED_SEGMENTS=" in env_txt
     assert "MUON_TELEM_MAX_ROWS=" in env_txt
 
-    telem_txt = (unit_dir / "muon-telem-tap.service").read_text(encoding="utf-8")
+    telem_txt = (unit_dir / "muon-telemd.service").read_text(encoding="utf-8")
     assert "shentie-device-4" not in telem_txt
+    assert f"ExecStart={prefix}/bin/muon-telemd" in telem_txt
+    assert f"--state-endpoint ipc://{runtime_dir}/muon-station.state.ipc" in telem_txt
+    assert f"--state-endpoint ipc://{runtime_dir}/muon-pipe.state.ipc" in telem_txt
+    assert f"--state-endpoint ipc://{runtime_dir}/muon-daq.state.ipc" in telem_txt
+    assert f"--control-endpoint ipc://{runtime_dir}/muon-telem.control.ipc" in telem_txt
     assert f"--sqlite-spool {data_dir}/telem/telemetry_spool.sqlite" in telem_txt
     assert "--max-sqlite-rows ${MUON_TELEM_MAX_ROWS}" in telem_txt
     assert f"--spool-path {data_dir}/telem/telemetry_spool.jsonl" in telem_txt
     assert "--max-spool-bytes ${MUON_TELEM_MAX_SPOOL_BYTES}" in telem_txt
+    assert "SyslogIdentifier=muon-telemd" in telem_txt
 
     station_txt = (unit_dir / "muon-stationd.service").read_text(encoding="utf-8")
     assert "Environment=MUON_STATION_MODE=gen1" in station_txt
     assert "User=muon" in station_txt
     assert "SupplementaryGroups=plugdev dialout" in station_txt
+    assert f"ExecStart={prefix}/bin/muon-stationd" in station_txt
+    assert f"--control-endpoint ipc://{runtime_dir}/muon-station.control.ipc" in station_txt
+    assert f"--daq-control ipc://{runtime_dir}/muon-daq.control.ipc" in station_txt
+    assert f"--pipe-control ipc://{runtime_dir}/muon-pipe.control.ipc" in station_txt
     assert f"--contracts-dir {prefix}/share/muon_core/contracts" in station_txt
     assert "--channel-map ${MUON_CHANNEL_MAP}" in station_txt
     assert f"--db-dir {data_dir}" in station_txt
@@ -85,11 +95,14 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert f"--calib-bin {prefix}/bin/muon-pipe" in station_txt
 
     mbusd_txt = (unit_dir / "muon-mbusd@.service").read_text(encoding="utf-8")
+    assert f"ExecStart={prefix}/bin/muon-mbusd" in mbusd_txt
     assert "Type=simple" in mbusd_txt
     assert "--log-file" not in mbusd_txt
     assert "--log-level" not in mbusd_txt
 
     gw_txt = (unit_dir / "muon-gatewayd.service").read_text(encoding="utf-8")
+    assert "After=muon-stationd.service muon-piped.service" in gw_txt
+    assert f"ExecStart={prefix}/bin/muon-gatewayd" in gw_txt
     assert f"--config {config_dir}/gateway.toml" in gw_txt
     assert "--host ${MUON_GATEWAY_HOST}" in gw_txt
     assert "--port ${MUON_GATEWAY_PORT}" in gw_txt
@@ -97,11 +110,14 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     gw_toml = (config_dir / "gateway.toml").read_text(encoding="utf-8")
     assert f'web_root = "{prefix}/share/muon_gateway/web"' in gw_toml
     assert 'cors_allowed_origin = "*"' in gw_toml
+    assert "bench_direct_domain_rpc = true" not in gw_toml
+    assert "control_timeout_ms = 5000" in gw_toml
+    assert "[backbone.control_endpoints]" in gw_toml
     assert f'descriptor_file = "{prefix}/share/muon_contracts/contracts.pb.bin"' in gw_toml
-    assert f'instrument = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
-    assert f'config = "ipc://{runtime_dir}/station_rpc.sock"' in gw_toml
-    assert f'pipeline = "ipc://{runtime_dir}/pipe_rpc.sock"' in gw_toml
-    assert f'telemetry_history = "ipc://{runtime_dir}/telem_history_rpc.sock"' in gw_toml
+    assert f'instrument = "ipc://{runtime_dir}/muon-station.control.ipc"' in gw_toml
+    assert f'config = "ipc://{runtime_dir}/muon-station.control.ipc"' in gw_toml
+    assert f'pipeline = "ipc://{runtime_dir}/muon-pipe.control.ipc"' in gw_toml
+    assert f'telemetry_history = "ipc://{runtime_dir}/muon-telem.control.ipc"' in gw_toml
     for forbidden in (
         "daq =",
         "lv =",
@@ -117,10 +133,16 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
         assert forbidden not in gw_toml
     assert 'default_app = "operator"' in gw_toml
     assert 'enabled_apps = ["monitor", "operator", "workbench", "lab"]' in gw_toml
-    assert f'"ipc://{runtime_dir}/pipe_state.sock"' in gw_toml
-    assert f'"ipc://{runtime_dir}/daq_state.sock"' in gw_toml
+    assert f'"ipc://{runtime_dir}/muon-station.state.ipc"' in gw_toml
+    assert f'"ipc://{runtime_dir}/muon-pipe.state.ipc"' in gw_toml
+    assert f'"ipc://{runtime_dir}/muon-daq.state.ipc"' in gw_toml
 
-    pipe_txt = (unit_dir / "muon-online-pipe.service").read_text(encoding="utf-8")
+    pipe_txt = (unit_dir / "muon-piped.service").read_text(encoding="utf-8")
+    assert f"ExecStart={prefix}/bin/muon-piped" in pipe_txt
+    assert f"--data-endpoint ipc://{runtime_dir}/muon-daq.data.ipc" in pipe_txt
+    assert f"--state-endpoint ipc://{runtime_dir}/muon-pipe.state.ipc" in pipe_txt
+    assert f"--control-endpoint ipc://{runtime_dir}/muon-pipe.control.ipc" in pipe_txt
+    assert "SyslogIdentifier=muon-piped" in pipe_txt
     assert "--site-config ${MUON_PIPE_SITE_CONFIG}" in pipe_txt
     assert f"Environment=MUON_PIPE_SITE_CONFIG={config_dir}/site_config" in pipe_txt
 
@@ -165,5 +187,7 @@ def test_install_systemd_units_user_mode(tmp_path: pathlib.Path) -> None:
     target_txt = (unit_dir / "muon.target").read_text(encoding="utf-8")
     assert "WantedBy=default.target" in target_txt
     daq_txt = (unit_dir / "muon-daqd.service").read_text(encoding="utf-8")
-    assert "ipc://%t/muon/daq_rpc.sock" in daq_txt
+    assert "ipc://%t/muon/muon-daq.control.ipc" in daq_txt
+    assert "ipc://%t/muon/muon-daq.state.ipc" in daq_txt
+    assert "ipc://%t/muon/muon-daq.data.ipc" in daq_txt
     assert "ExecStartPre=/bin/mkdir -p %t/muon" in daq_txt

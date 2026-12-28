@@ -17,12 +17,12 @@ repositories:
     type: git
     url: git@github.com:ufan/muon_backbone.git
     version: main
-    muon: {maturity: active, role: "intra-instrument backbone (Muon::Backbone): Protobuf + ZeroMQ + Asio RPC, StateBus LVC pub/sub and zero-copy SlabStore"}
+    muon: {maturity: active, role: "intra-instrument Three-Bus backbone (Muon::Backbone): Protobuf + ZeroMQ + Asio ControlBus, StateBus LVC pub/sub and SlabPool DataBus"}
   gateway:
     type: git
     url: git@github.com:ufan/muon_gateway.git
     version: main
-    muon: {maturity: active, role: "outer edge API gateway (Muon::Gateway + muon_gatewayd): quarantined libhv HTTP/WS/SSE/OpenMetrics + dynamic Protobuf JSON transcoding"}
+    muon: {maturity: active, role: "outer edge API gateway (Muon::Gateway + muon-gatewayd): quarantined libhv HTTP/WS/SSE/OpenMetrics + dynamic Protobuf JSON transcoding"}
   core:
     type: git
     url: git@github.com:ufan/muon_core.git
@@ -32,12 +32,12 @@ repositories:
     type: git
     url: git@github.com:ufan/muon_daq.git
     version: main
-    muon: {maturity: active, role: "detector acquisition domain: FX3 USB readout, HFSM2 device FSM, SlabStore publisher, MCAP recording, muon_daqd and muon_replay"}
+    muon: {maturity: active, role: "detector acquisition domain: FX3 USB readout, HFSM2 device FSM, DataBus publisher, MCAP recording, muon-daqd and muon-daq-replayd"}
   instrument:
     type: git
     url: git@github.com:ufan/muon_instrument.git
     version: main
-    muon: {maturity: active, role: "station runtime & Host SDK (Muon::InstrumentSdk): hal, slow-control domains, ConfigService, HFSM2 coordinator, muon_stationd, muon_online_pipe, muon-sim HIL, workbench replay backend and dual-plane muonctl", spec: instrument/SPEC.md}
+    muon: {maturity: active, role: "station runtime & Host SDK (Muon::InstrumentSdk): hal, slow-control domains, ConfigService, HFSM2 coordinator, muon-stationd, muon-piped, muon-telemd, muon-hil-simd, muon-workbench-replayd and unified muonctl", spec: instrument/SPEC.md}
   ui:
     type: git
     url: git@github.com:ufan/muon_ui.git

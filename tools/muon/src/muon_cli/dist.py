@@ -442,12 +442,12 @@ def verify_zero_source_canary(ws, bundle_dir, *, log=print):
 
             ipc_dir = os.path.join(tmp, "run")
             os.makedirs(ipc_dir, exist_ok=True)
-            daq_rpc = f"ipc://{ipc_dir}/daq_rpc.ipc"
-            daq_state = f"ipc://{ipc_dir}/daq_state.ipc"
-            daq_slab = f"ipc://{ipc_dir}/daq_raw.ipc"
+            daq_control = f"ipc://{ipc_dir}/muon-daq.control.ipc"
+            daq_state = f"ipc://{ipc_dir}/muon-daq.state.ipc"
+            daq_data = f"ipc://{ipc_dir}/muon-daq.data.ipc"
 
-            daqd_bin = os.path.join(sdk_dir, "bin", "muon_daqd")
-            gwd_bin = os.path.join(sdk_dir, "bin", "muon_gatewayd")
+            daqd_bin = os.path.join(sdk_dir, "bin", "muon-daqd")
+            gwd_bin = os.path.join(sdk_dir, "bin", "muon-gatewayd")
             desc_path = os.path.join(sdk_dir, "share", "muon_contracts", "contracts.pb.bin")
             if not os.path.isfile(desc_path):
                 for root_d, _, files_d in os.walk(os.path.join(sdk_dir, "share")):
@@ -470,9 +470,9 @@ def verify_zero_source_canary(ws, bundle_dir, *, log=print):
                     "--mode", "mock",
                     "--no-require-lease",
                     "--no-recording",
-                    "--rpc-endpoint", daq_rpc,
+                    "--control-endpoint", daq_control,
                     "--state-endpoint", daq_state,
-                    "--slab-endpoint", daq_slab,
+                    "--data-endpoint", daq_data,
                     "--quiet",
                 ]
                 if os.path.isfile(mock_fixture):
@@ -491,9 +491,9 @@ def verify_zero_source_canary(ws, bundle_dir, *, log=print):
                         "--host", "127.0.0.1",
                         "--port", str(gw_port),
                         "--descriptor-file", desc_path,
-                        "--rpc", f"daq={daq_rpc}",
+                        "--control", f"daq={daq_control}",
                         "--state", daq_state,
-                        "--topic-prefix", "daq/",
+                        "--topic-prefix", "state/daq/",
                         "--bench-direct-domain-rpc",
                         "--slice-profile", "daq",
                         "--quiet",
@@ -513,7 +513,7 @@ def verify_zero_source_canary(ws, bundle_dir, *, log=print):
                         except Exception:
                             time.sleep(0.15)
                     if not ready:
-                        raise RuntimeError("canary muon_gatewayd failed to become healthy within 10s")
+                        raise RuntimeError("canary muon-gatewayd failed to become healthy within 10s")
 
                     py_test_code = (
                         "import sys\n"

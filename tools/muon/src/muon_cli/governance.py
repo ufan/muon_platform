@@ -26,6 +26,11 @@ programmatic checks:
   - INV-ARCH-08: Third-party SBOM manifest (`platform/third_party/LICENSES.yml`) 1:1 coverage and
                  strict dynamic-linking boundary (`dynamic_only`) for LGPL dependencies (`libmodbus`,
                  `libusb-1.0`), forbidding static `.a` linkage or unapproved GPL/AGPL vendoring.
+  - INV-ARCH-09: Naming constitution, Three-Bus/daemon taxonomy & `x86_64`-only Python SDK boundary
+                 (`ADR-032`, `ADR-033`): `kebab-case` / `muonctl` installed executables, 1:1
+                 `muon-<role>d` systemd units, `bench_direct_domain_rpc != true` in production
+                 `gateway.toml`, zero retired C++ namespaces / Backbone headers, and Python SDK
+                 disabled on embedded cross presets & `muon_provide_nanobind`.
 
 Baseline items listed in `tech_debt_ledger.yml` (`status: open | in_progress`) with matching
 `quarantined_checks` keys surface visibly as `[--]` advisories without masking ANY new regression,
@@ -759,6 +764,297 @@ RE_STATIC_LGPL_LINK = re.compile(
     r"\b(?:libmodbus\.a|libusb-1\.0\.a|libusb\.a|MODBUS_STATIC_LIBRARIES|LIBUSB_STATIC_LIBRARIES)\b"
 )
 
+RE_ADD_LIB = re.compile(r"\b(?:add_library|nanobind_add_module)\s*\(\s*([A-Za-z0-9_.-]+)")
+RE_SET_TARGET_PROPS = re.compile(r"\bset_target_properties\s*\(([^)]*)\)", re.S | re.I)
+RE_INSTALL_TARGETS = re.compile(r"\binstall\s*\(\s*TARGETS\b([^)]*)\)", re.S | re.I)
+INSTALL_TARGET_CLAUSE_KEYWORDS = frozenset({
+    "EXPORT",
+    "ARCHIVE",
+    "LIBRARY",
+    "RUNTIME",
+    "OBJECTS",
+    "FRAMEWORK",
+    "BUNDLE",
+    "PUBLIC_HEADER",
+    "PRIVATE_HEADER",
+    "RESOURCE",
+    "FILE_SET",
+    "CXX_MODULES_BMI",
+    "DESTINATION",
+    "PERMISSIONS",
+    "CONFIGURATIONS",
+    "COMPONENT",
+    "NAMELINK_COMPONENT",
+    "OPTIONAL",
+    "EXCLUDE_FROM_ALL",
+    "NAMELINK_ONLY",
+    "NAMELINK_SKIP",
+    "INCLUDES",
+})
+RE_VALID_INSTALLED_EXE = re.compile(r"^(?:muonctl|muon-[a-z0-9-]+)$")
+RE_VALID_SYSTEMD_DAEMON = re.compile(r"^muon-[a-z0-9-]+d$")
+RE_SYSTEMD_EXECSTART_BIN = re.compile(r"(?m)^\s*ExecStart=@PREFIX@/bin/([A-Za-z0-9_.-]+)")
+RE_PROD_BENCH_DIRECT_TRUE = re.compile(r"(?m)^\s*bench_direct_domain_rpc\s*=\s*true\b")
+RE_CPP_COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+RE_RETIRED_CPP_NAMESPACE = re.compile(
+    r"\bmuon::(?:bb|gw|calib|mon|ctl|telem_tap|online)\b"
+    r"|\bnamespace\s+(?:[A-Za-z0-9_]+::)*(?:bb|gw|calib|mon|ctl|telem_tap|online)\b"
+)
+RE_RETIRED_BACKBONE_HEADER = re.compile(r"\bmuon/backbone/(?:rpc|slab_store)\.hh\b")
+RE_NANOBIND_BLOCK = re.compile(
+    r"\b(?:macro|function)\s*\(\s*muon_provide_nanobind\b(.*?)\b(?:endmacro|endfunction)\s*\(",
+    re.S | re.I,
+)
+RE_CMAKE_NOT_CROSS = re.compile(r"\bNOT\s+CMAKE_CROSSCOMPILING\b", re.I)
+RE_CMAKE_X86_64_PROC = re.compile(
+    r"\bCMAKE_SYSTEM_PROCESSOR\s+MATCHES\s+[^\n]*(?:x86_64[^\n]*AMD64|AMD64[^\n]*x86_64)",
+    re.I,
+)
+CPP_CONSTITUTION_SCAN_DIRS = frozenset({"include", "src", "apps", "cli", "desktop", "plugins"})
+
+
+def _resolve_preset_cache_var(presets_by_name, preset_name, var_name, _seen=None):
+    if _seen is None:
+        _seen = set()
+    if preset_name in _seen or preset_name not in presets_by_name:
+        return None
+    _seen.add(preset_name)
+    preset = presets_by_name[preset_name]
+    cv = preset.get("cacheVariables")
+    if isinstance(cv, dict) and var_name in cv:
+        val = cv[var_name]
+        return val.get("value") if isinstance(val, dict) else val
+    inh = preset.get("inherits")
+    parents = [inh] if isinstance(inh, str) else (inh if isinstance(inh, list) else [])
+    for parent in parents:
+        if isinstance(parent, str):
+            found = _resolve_preset_cache_var(presets_by_name, parent, var_name, _seen)
+            if found is not None:
+                return found
+    return None
+
+
+def _check_naming_and_platform_constitution(ws, quarantines):
+    """INV-ARCH-09: enforce ADR-032 & ADR-033 naming constitution, 3-bus/daemon taxonomy & x86_64 Python boundary."""
+    cpp_repos = [r for r in ws.repos if r.is_dev and r.cloned and r.path in CPP_PRODUCT_REPOS]
+    if not ws.hub and not cpp_repos:
+        return [], False
+
+    findings = []
+
+    # (a.1) Installed executable naming across CPP_PRODUCT_REPOS (ADR-033 §3)
+    for r in cpp_repos:
+        exe_targets = set()
+        lib_targets = set()
+        output_names = {}
+        install_blocks = []  # [(rel_cmake_path, body_str)]
+
+        for dirpath, dirnames, filenames in os.walk(r.abspath):
+            dirnames[:] = [
+                d for d in dirnames
+                if not _should_skip_dir(d) and d not in ("tests", "test", "testing")
+            ]
+            for fn in sorted(filenames):
+                if fn != "CMakeLists.txt" and not fn.endswith(".cmake"):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                if _has_test_segment(rel.split("/")):
+                    continue
+                try:
+                    raw = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                stripped = "\n".join(line.split("#", 1)[0] for line in raw.splitlines())
+                for tgt in RE_ADD_EXE.findall(stripped):
+                    if "$" not in tgt:
+                        exe_targets.add(tgt)
+                for tgt in RE_ADD_LIB.findall(stripped):
+                    if "$" not in tgt:
+                        lib_targets.add(tgt)
+                for prop_body in RE_SET_TARGET_PROPS.findall(stripped):
+                    tokens = [t.strip('"') for t in re.findall(r'"[^"]*"|\S+', prop_body)]
+                    upper_tokens = [t.upper() for t in tokens]
+                    if "PROPERTIES" not in upper_tokens:
+                        continue
+                    p_idx = upper_tokens.index("PROPERTIES")
+                    prop_targets = [t for t in tokens[:p_idx] if "$" not in t]
+                    props = tokens[p_idx + 1:]
+                    for i in range(0, len(props) - 1, 2):
+                        if props[i].upper() == "OUTPUT_NAME" and "$" not in props[i + 1]:
+                            for pt in prop_targets:
+                                output_names[pt] = props[i + 1]
+                for inst_body in RE_INSTALL_TARGETS.findall(stripped):
+                    install_blocks.append((rel, inst_body))
+
+        seen_bad_bins = set()
+        for rel, inst_body in install_blocks:
+            tokens = [t.strip('"') for t in re.findall(r'"[^"]*"|\S+', inst_body)]
+            inst_targets = []
+            rest_idx = len(tokens)
+            for idx, tok in enumerate(tokens):
+                if tok.upper() in INSTALL_TARGET_CLAUSE_KEYWORDS:
+                    rest_idx = idx
+                    break
+                inst_targets.append(tok)
+            rest_upper = {t.upper() for t in tokens[rest_idx:]}
+            runtime_only_clause = (
+                "RUNTIME" in rest_upper
+                and "LIBRARY" not in rest_upper
+                and "ARCHIVE" not in rest_upper
+            )
+            for tgt in inst_targets:
+                if "$" in tgt:
+                    continue
+                is_exe = (tgt in exe_targets) or (tgt not in lib_targets and runtime_only_clause)
+                if not is_exe:
+                    continue
+                bin_name = output_names.get(tgt, tgt)
+                valid_name = bool(RE_VALID_INSTALLED_EXE.match(bin_name)) and not (
+                    bin_name != "muonctl" and bin_name.endswith("ctl")
+                )
+                if not valid_name and bin_name not in seen_bad_bins:
+                    seen_bad_bins.add(bin_name)
+                    findings.append(_finding(
+                        f"INV-ARCH-09:exe_name:{r.path}/{bin_name}",
+                        "INV-ARCH-09",
+                        f"installed executable `{bin_name}` in {rel} violates ADR-033 §3 naming constitution",
+                        "use `muonctl` (single CLI), `muon-<tool>` (batch/GUI), or `muon-<role>d` (daemon); zero underscores or extra *ctl binaries",
+                        quarantines,
+                    ))
+
+    # (a.2) Systemd ExecStart=@PREFIX@/bin/<exe> daemon taxonomy & (b) production gateway.toml quarantine
+    if ws.hub:
+        systemd_dir = os.path.join(ws.hub.abspath, "templates", "systemd")
+        if os.path.isdir(systemd_dir):
+            for fn in sorted(os.listdir(systemd_dir)):
+                if not fn.endswith(".service"):
+                    continue
+                fp = os.path.join(systemd_dir, fn)
+                if not os.path.isfile(fp):
+                    continue
+                unit_stem = fn[:-len("@.service")] if fn.endswith("@.service") else fn[:-len(".service")]
+                try:
+                    raw = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                stripped = "\n".join(line.split("#", 1)[0] for line in raw.splitlines())
+                for exe in RE_SYSTEMD_EXECSTART_BIN.findall(stripped):
+                    if not RE_VALID_SYSTEMD_DAEMON.match(exe) or exe != unit_stem:
+                        findings.append(_finding(
+                            f"INV-ARCH-09:systemd_daemon:{fn}:{exe}",
+                            "INV-ARCH-09",
+                            f"systemd unit `platform/templates/systemd/{fn}` ExecStart binary `{exe}` must match `muon-<role>d` and unit stem `{unit_stem}`",
+                            "keep background daemons 1:1 with `muon-<role>d` and `muon-<role>d[@].service` (ADR-033 §3)",
+                            quarantines,
+                        ))
+
+            gw_tpl = os.path.join(systemd_dir, "gateway.toml")
+            if os.path.isfile(gw_tpl):
+                try:
+                    gw_raw = open(gw_tpl, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    gw_raw = ""
+                gw_stripped = "\n".join(line.split("#", 1)[0] for line in gw_raw.splitlines())
+                if RE_PROD_BENCH_DIRECT_TRUE.search(gw_stripped):
+                    findings.append(_finding(
+                        "INV-ARCH-09:prod_bench_direct_rpc",
+                        "INV-ARCH-09",
+                        "production template `platform/templates/systemd/gateway.toml` sets `bench_direct_domain_rpc = true`",
+                        "keep `bench_direct_domain_rpc = false` (or omit) in production systemd templates (ADR-032 §1)",
+                        quarantines,
+                    ))
+
+    # (c) Retired C++ namespaces & retired Backbone headers across non-test/non-build C/C++ sources (ADR-033 §1 & §4)
+    for r in cpp_repos:
+        for dirpath, dirnames, filenames in os.walk(r.abspath):
+            dirnames[:] = [
+                d for d in dirnames
+                if not _should_skip_dir(d) and d not in ("tests", "test", "testing")
+            ]
+            for fn in sorted(filenames):
+                if not fn.endswith(CPP_EXTS):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                rel_parts = rel.split("/")
+                if _has_test_segment(rel_parts):
+                    continue
+                if not any(seg in CPP_CONSTITUTION_SCAN_DIRS for seg in rel_parts[1:]):
+                    continue
+                try:
+                    raw = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                no_comments = RE_CPP_COMMENTS.sub(" ", raw)
+                m_ns = RE_RETIRED_CPP_NAMESPACE.search(no_comments)
+                if m_ns:
+                    findings.append(_finding(
+                        f"INV-ARCH-09:retired_namespace:{rel}",
+                        "INV-ARCH-09",
+                        f"retired C++ namespace `{m_ns.group(0).strip()}` reintroduced in {rel}",
+                        "use full-word snake_case namespaces (`muon::backbone`, `muon::gateway`, `muon::calibration`, `muon::monitoring`, `muon::instrument::cli`, `muon::telem_historian`, `muon::online_pipe`; ADR-033 §4)",
+                        quarantines,
+                    ))
+                m_hdr = RE_RETIRED_BACKBONE_HEADER.search(no_comments)
+                if m_hdr:
+                    findings.append(_finding(
+                        f"INV-ARCH-09:retired_header:{rel}",
+                        "INV-ARCH-09",
+                        f"retired Backbone header `{m_hdr.group(0)}` referenced in {rel}",
+                        "use `muon/backbone/{control_bus,state_bus,data_bus,slab_pool,backbone}.hh` (ADR-033 §1)",
+                        quarantines,
+                    ))
+
+    # (d) Embedded x86_64-only Python SDK boundary (ADR-032 §4)
+    inst_repo = next((r for r in cpp_repos if r.path == "instrument"), None)
+    if inst_repo is not None:
+        inst_presets = os.path.join(inst_repo.abspath, "CMakePresets.json")
+        if os.path.isfile(inst_presets):
+            try:
+                pdoc = json.load(open(inst_presets, encoding="utf-8"))
+            except (OSError, ValueError):
+                pdoc = None
+            if isinstance(pdoc, dict):
+                by_name = {
+                    p["name"]: p
+                    for p in (pdoc.get("configurePresets") or [])
+                    if isinstance(p, dict) and isinstance(p.get("name"), str)
+                }
+                for pname in ("cross", "cross-test"):
+                    val = _resolve_preset_cache_var(by_name, pname, "MUON_INSTRUMENT_BUILD_PYTHON")
+                    if str(val).upper() != "OFF":
+                        findings.append(_finding(
+                            f"INV-ARCH-09:embedded_python_preset:{pname}",
+                            "INV-ARCH-09",
+                            f"instrument/CMakePresets.json preset `{pname}` does not enforce `\"MUON_INSTRUMENT_BUILD_PYTHON\": \"OFF\"` (got {val!r})",
+                            "disable Python SDK builds on embedded cross/cross-test presets (ADR-032 §4)",
+                            quarantines,
+                        ))
+
+    if ws.hub:
+        deps_cmake = os.path.join(ws.hub.abspath, "cmake", "MuonDependencies.cmake")
+        if os.path.isfile(deps_cmake):
+            try:
+                deps_raw = open(deps_cmake, encoding="utf-8", errors="ignore").read()
+            except OSError:
+                deps_raw = ""
+            deps_stripped = "\n".join(line.split("#", 1)[0] for line in deps_raw.splitlines())
+            m_nb = RE_NANOBIND_BLOCK.search(deps_stripped)
+            if not m_nb or not (
+                RE_CMAKE_NOT_CROSS.search(m_nb.group(1))
+                and RE_CMAKE_X86_64_PROC.search(m_nb.group(1))
+            ):
+                findings.append(_finding(
+                    "INV-ARCH-09:nanobind_x86_64_guard",
+                    "INV-ARCH-09",
+                    "platform/cmake/MuonDependencies.cmake `muon_provide_nanobind` missing `NOT CMAKE_CROSSCOMPILING` and `x86_64|AMD64` guard",
+                    "gate `muon_provide_nanobind` on `NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES \"^(x86_64|AMD64)$\"` (ADR-032 §4)",
+                    quarantines,
+                ))
+
+    return findings, True
+
 
 def _check_sbom_and_lgpl_boundaries(ws, quarantines):
     """INV-ARCH-08: verify platform/third_party/LICENSES.yml 1:1 SBOM coverage & LGPL dynamic-only boundary."""
@@ -921,6 +1217,7 @@ def run_doctor_checks(ws, check, advise):
     f_arch6, arch6_ran = _check_control_plane_and_contracts_codegen(ws, quarantines)
     f_arch7, arch7_ran = _check_observables_and_io_unification(ws, quarantines)
     f_arch8, arch8_ran = _check_sbom_and_lgpl_boundaries(ws, quarantines)
+    f_arch9, arch9_ran = _check_naming_and_platform_constitution(ws, quarantines)
 
     groups = [
         ("INV-GOV-01", "OpenSpec trunk & dependency integrity", f_gov1, True),
@@ -934,6 +1231,7 @@ def run_doctor_checks(ws, check, advise):
         ("INV-ARCH-06", "control-plane unification & .proto -> @muon/contracts codegen parity", f_arch6, arch6_ran),
         ("INV-ARCH-07", "single-source Muon::Observables/Muon::Io & zero DIY binary exporters", f_arch7, arch7_ran),
         ("INV-ARCH-08", "third-party SBOM coverage & LGPL dynamic-linking boundary", f_arch8, arch8_ran),
+        ("INV-ARCH-09", "naming constitution, 3-bus/daemon taxonomy & x86_64-only Python boundary", f_arch9, arch9_ran),
     ]
     for inv_id, label, items, ran in groups:
         if not ran:

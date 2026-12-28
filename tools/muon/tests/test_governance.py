@@ -50,8 +50,13 @@ def _make_ws(tmp_path, ledger_items=None):
     _write(str(core / ".muon" / "repo.yml"), "maturity: active\nrole: core\n")
     _write(str(ui / ".muon" / "repo.yml"), "maturity: incubating\nrole: ui\n")
     _write(str(core / "openspec" / "specs" / "edm" / "spec.md"), "# EDM\n")
-    _write(str(plat / "templates" / "systemd" / "app.service"), "ExecStart=@PREFIX@/bin/muon-pipe\n")
-    _write(str(core / "CMakeLists.txt"), "add_executable(muon-pipe main.cc)\n")
+    _write(str(plat / "templates" / "systemd" / "muon-daqd.service"), "ExecStart=@PREFIX@/bin/muon-daqd\n")
+    _write(
+        str(core / "CMakeLists.txt"),
+        "add_executable(muon-daqd daqd.cc)\n"
+        "add_executable(muon-pipe main.cc)\n"
+        "install(TARGETS muon-pipe RUNTIME DESTINATION bin)\n",
+    )
     _write(
         str(plat / "work" / "index.yml"),
         yaml.safe_dump({"version": 1, "iterations": []}),
@@ -322,6 +327,198 @@ def test_inv_arch_08_sbom_and_lgpl_dynamic_boundary(tmp_path):
     os.rmdir(top / "platform" / "third_party" / "mystery_lib")
 
     # Static LGPL archive in CMakeLists.txt must fail INV-ARCH-08.
-    _write(str(top / "core" / "CMakeLists.txt"), "target_link_libraries(foo PRIVATE libmodbus.a)\n")
+    _write(
+        str(top / "core" / "CMakeLists.txt"),
+        "add_executable(muon-daqd daqd.cc)\n"
+        "target_link_libraries(muon-daqd PRIVATE libmodbus.a)\n",
+    )
     oks, _ = _run_checks(ws)
     assert any((not ok) and "INV-ARCH-08" in m and "libmodbus.a" in m for ok, m, _ in oks), oks
+
+
+def test_inv_arch_09_naming_constitution_three_bus_and_x86_64_python_boundary(tmp_path):
+    top = tmp_path / "ws"
+    plat = top / "platform"
+    backbone = top / "backbone"
+    core = top / "core"
+    daq = top / "daq"
+    gateway = top / "gateway"
+    instrument = top / "instrument"
+    ui = top / "ui"
+    for rdir in (plat, backbone, core, daq, gateway, instrument, ui):
+        _git_init(str(rdir), "main")
+
+    _write(
+        str(plat / "repos" / "workspace.repos"),
+        yaml.safe_dump({
+            "repositories": {
+                name: {"type": "git", "url": "x", "version": "main"}
+                for name in ("platform", "backbone", "core", "daq", "gateway", "instrument", "ui")
+            }
+        }),
+    )
+    for name, rdir, mat in (
+        ("platform", plat, "active"),
+        ("backbone", backbone, "active"),
+        ("core", core, "active"),
+        ("daq", daq, "active"),
+        ("gateway", gateway, "active"),
+        ("instrument", instrument, "active"),
+        ("ui", ui, "incubating"),
+    ):
+        _write(str(rdir / ".muon" / "repo.yml"), f"maturity: {mat}\nrole: {name}\n")
+        if name != "platform" and mat == "active":
+            _write(str(rdir / "openspec" / "specs" / "base" / "spec.md"), "# Spec\n")
+
+    _write(str(plat / "work" / "index.yml"), yaml.safe_dump({"version": 1, "iterations": []}))
+    _write(
+        str(plat / "docs" / "audits" / "tech_debt_ledger.yml"),
+        yaml.safe_dump({"schema_version": 1, "items": []}),
+    )
+
+    # Clean ADR-032 & ADR-033 baseline across all 4 INV-ARCH-09 dimensions:
+    _write(
+        str(plat / "cmake" / "MuonDependencies.cmake"),
+        "macro(muon_provide_nanobind _out_available_var)\n"
+        "  set(${_out_available_var} FALSE)\n"
+        '  if(NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")\n'
+        "    set(${_out_available_var} TRUE)\n"
+        "  endif()\n"
+        "endmacro()\n",
+    )
+    _write(
+        str(plat / "templates" / "systemd" / "muon-daqd.service"),
+        "ExecStart=@PREFIX@/bin/muon-daqd --control-endpoint ipc://@RUNTIME_DIR@/muon-daq.control.ipc\n",
+    )
+    _write(
+        str(plat / "templates" / "systemd" / "muon-mbusd@.service"),
+        "ExecStart=@PREFIX@/bin/muon-mbusd --bus %i\n",
+    )
+    _write(
+        str(plat / "templates" / "systemd" / "muon-stationd.service"),
+        "ExecStart=@PREFIX@/bin/muon-stationd \\\n  --calib-bin @PREFIX@/bin/muon-pipe\n",
+    )
+    _write(
+        str(plat / "templates" / "systemd" / "gateway.toml"),
+        '[http]\nbind_port = 8080\nbench_direct_domain_rpc = false\n[backbone.control_endpoints]\ninstrument = "ipc:///run/muon/muon-station.control.ipc"\n',
+    )
+    # Shared library with ARCHIVE/LIBRARY/RUNTIME DESTINATION must NOT be misclassified as an executable!
+    _write(
+        str(core / "CMakeLists.txt"),
+        "add_library(muon_core_calibration SHARED src/calib.cc)\n"
+        "install(TARGETS muon_core_calibration ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)\n"
+        "add_executable(muon-pipe cli/main.cc)\n"
+        "install(TARGETS muon-pipe RUNTIME DESTINATION bin)\n",
+    )
+    _write(
+        str(daq / "CMakeLists.txt"),
+        "add_executable(muon-daqd apps/daqd.cc)\n"
+        "add_executable(muon-daq-replayd apps/replay.cc)\n"
+        "install(TARGETS muon-daqd muon-daq-replayd RUNTIME DESTINATION bin)\n",
+    )
+    _write(
+        str(instrument / "CMakeLists.txt"),
+        "add_executable(muon-mbusd apps/mbusd.cc)\n"
+        "add_executable(muon-stationd apps/stationd.cc)\n"
+        "add_executable(muon-piped apps/piped.cc)\n"
+        "add_executable(muon-telemd apps/telemd.cc)\n"
+        "add_executable(muonctl apps/muonctl.cc)\n"
+        "install(TARGETS muon-mbusd muon-stationd muon-piped muon-telemd muonctl RUNTIME DESTINATION bin)\n",
+    )
+    _write(
+        str(ui / "CMakeLists.txt"),
+        "add_executable(muon-desktop desktop/main.cc)\n"
+        "install(TARGETS muon-desktop RUNTIME DESTINATION bin)\n",
+    )
+    _write(
+        str(instrument / "CMakePresets.json"),
+        '{\n'
+        '  "version": 3,\n'
+        '  "configurePresets": [\n'
+        '    {"name": "dev"}, {"name": "release"}, {"name": "asan"}, {"name": "tsan"},\n'
+        '    {"name": "cross", "cacheVariables": {"MUON_INSTRUMENT_BUILD_PYTHON": "OFF"}},\n'
+        '    {"name": "cross-test", "inherits": "cross", "cacheVariables": {"MUON_INSTRUMENT_BUILD_PYTHON": "OFF"}}\n'
+        '  ],\n'
+        '  "buildPresets": [{"name": "dev"}, {"name": "release"}, {"name": "asan"}, {"name": "tsan"}, {"name": "cross"}],\n'
+        '  "testPresets": [{"name": "dev"}, {"name": "release"}, {"name": "asan"}, {"name": "tsan"}]\n'
+        '}\n',
+    )
+    # Clean C++ sources (plus historical comment and test file, neither of which may false-positive)
+    _write(
+        str(backbone / "include" / "muon" / "backbone" / "control_bus.hh"),
+        "// ADR-033 retired muon::bb and muon/backbone/rpc.hh\n"
+        "namespace muon::backbone { class ControlServer {}; }\n",
+    )
+    _write(
+        str(backbone / "tests" / "legacy_note_test.cc"),
+        "// tests/ are excluded from production namespace scan\nint main() { return 0; }\n",
+    )
+
+    ws = Workspace(topdir=str(top))
+    oks, warns = _run_checks(ws)
+    assert oks and all(ok for ok, _, _ in oks), oks
+    assert all(ok for ok, _, _ in warns), warns
+
+    # Now inject violations across (a), (b), (c), and (d) and verify INV-ARCH-09 catches every single one:
+    # (a.1) Underscore daemon binary + separate *ctl binary
+    _write(
+        str(daq / "CMakeLists.txt"),
+        "add_executable(muon-daqd apps/daqd.cc)\n"
+        "add_executable(muon_legacy_daqd apps/old.cc)\n"
+        "add_executable(muon-daqctl apps/daqctl.cc)\n"
+        "install(TARGETS muon-daqd muon_legacy_daqd muon-daqctl RUNTIME DESTINATION bin)\n",
+    )
+    # (a.2) Systemd unit running non-`d` batch tool + mismatched unit stem
+    _write(
+        str(plat / "templates" / "systemd" / "muon-pipe.service"),
+        "ExecStart=@PREFIX@/bin/muon-pipe\n",
+    )
+    _write(
+        str(plat / "templates" / "systemd" / "muon-wrong.service"),
+        "ExecStart=@PREFIX@/bin/muon-stationd\n",
+    )
+    # (b) Production gateway.toml enabling bench_direct_domain_rpc = true
+    _write(
+        str(plat / "templates" / "systemd" / "gateway.toml"),
+        '[http]\nbind_port = 8080\nbench_direct_domain_rpc = true\n',
+    )
+    # (c) Reintroduced retired namespace + retired Backbone header
+    _write(
+        str(gateway / "src" / "bad_ns.cc"),
+        '#include "muon/backbone/rpc.hh"\nnamespace muon::gw { int x = 0; }\n',
+    )
+    _write(
+        str(instrument / "telem_historian" / "src" / "bad_telem.cc"),
+        "namespace muon::telem_tap { void bad() {} }\n",
+    )
+    # (d) Embedded Python enabled on cross-test + unguarded muon_provide_nanobind
+    _write(
+        str(instrument / "CMakePresets.json"),
+        '{\n'
+        '  "version": 3,\n'
+        '  "configurePresets": [\n'
+        '    {"name": "dev"}, {"name": "release"}, {"name": "asan"}, {"name": "tsan"},\n'
+        '    {"name": "cross", "cacheVariables": {"MUON_INSTRUMENT_BUILD_PYTHON": "OFF"}},\n'
+        '    {"name": "cross-test", "inherits": "cross", "cacheVariables": {"MUON_INSTRUMENT_BUILD_PYTHON": "ON"}}\n'
+        '  ],\n'
+        '  "buildPresets": [{"name": "dev"}, {"name": "release"}, {"name": "asan"}, {"name": "tsan"}, {"name": "cross"}],\n'
+        '  "testPresets": [{"name": "dev"}, {"name": "release"}, {"name": "asan"}, {"name": "tsan"}]\n'
+        '}\n',
+    )
+    _write(
+        str(plat / "cmake" / "MuonDependencies.cmake"),
+        "macro(muon_provide_nanobind _out)\n  find_package(Python 3.10 QUIET)\nendmacro()\n",
+    )
+
+    oks_bad, _ = _run_checks(ws)
+    failed = [m for ok, m, _ in oks_bad if not ok and m.startswith("INV-ARCH-09:")]
+    assert any("installed executable `muon_legacy_daqd`" in m for m in failed), failed
+    assert any("installed executable `muon-daqctl`" in m for m in failed), failed
+    assert any("muon-pipe.service" in m and "`muon-pipe`" in m for m in failed), failed
+    assert any("muon-wrong.service" in m and "`muon-stationd`" in m for m in failed), failed
+    assert any("bench_direct_domain_rpc = true" in m for m in failed), failed
+    assert any("retired C++ namespace `namespace muon::gw`" in m for m in failed), failed
+    assert any("retired Backbone header `muon/backbone/rpc.hh`" in m for m in failed), failed
+    assert any("retired C++ namespace `namespace muon::telem_tap`" in m for m in failed), failed
+    assert any("preset `cross-test` does not enforce `\"MUON_INSTRUMENT_BUILD_PYTHON\": \"OFF\"`" in m for m in failed), failed
+    assert any("muon_provide_nanobind" in m for m in failed), failed

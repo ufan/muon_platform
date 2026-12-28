@@ -216,7 +216,7 @@ def _purge_repo_from_stage_prefix(repo, eff_preset, stage_dir):
         "daq": ("libmuon_daq",),
         "gateway": ("libmuon_gateway",),
         "instrument": ("libmuon_instrument", "libmuon_hal", "libmuon_domains", "libmuon_online_pipe",
-                       "libmuon_config_service", "libmuon_telem_tap", "libmuon_workbench_replay"),
+                       "libmuon_config_service", "libmuon_telem_historian", "libmuon_workbench_replay"),
     }
     pfxs = prefix_map.get(repo.path, ())
     if not pfxs:

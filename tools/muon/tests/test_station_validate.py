@@ -4,6 +4,8 @@ import json
 import pathlib
 import subprocess
 
+import pytest
+
 from muon_cli import cli, station_validate
 
 
@@ -52,16 +54,16 @@ schema_version = 1
 machine_id = "test-station"
 [domains.daq]
 presence = "required"
-rpc_endpoint = "ipc:///run/muon/daq_rpc.sock"
-state_endpoint = "ipc:///run/muon/daq_state.sock"
+control_endpoint = "ipc:///run/muon/muon-daq.control.ipc"
+state_endpoint = "ipc:///run/muon/muon-daq.state.ipc"
 [domains.dqm]
 presence = "optional"
-rpc_endpoint = "ipc:///run/muon/pipe_rpc.sock"
-state_endpoint = "ipc:///run/muon/pipe_state.sock"
+control_endpoint = "ipc:///run/muon/muon-pipe.control.ipc"
+state_endpoint = "ipc:///run/muon/muon-pipe.state.ipc"
 [domains.hv]
 presence = "required"
-rpc_endpoint = "ipc:///run/muon/station_rpc.sock"
-state_endpoint = "ipc:///run/muon/station_state.sock"
+control_endpoint = "ipc:///run/muon/muon-station.control.ipc"
+state_endpoint = "ipc:///run/muon/muon-station.state.ipc"
 """,
         encoding="utf-8",
     )
@@ -98,15 +100,16 @@ schema_version = 1
 bind_host = "0.0.0.0"
 bind_port = 8080
 [backbone]
+control_timeout_ms = 5000
 state_endpoints = [
-  "ipc:///run/muon/station_state.sock",
-  "ipc:///run/muon/pipe_state.sock",
-  "ipc:///run/muon/daq_state.sock",
+  "ipc:///run/muon/muon-station.state.ipc",
+  "ipc:///run/muon/muon-pipe.state.ipc",
+  "ipc:///run/muon/muon-daq.state.ipc",
 ]
-[backbone.rpc_endpoints]
-instrument = "ipc:///run/muon/station_rpc.sock"
-pipeline = "ipc:///run/muon/pipe_rpc.sock"
-daq = "ipc:///run/muon/daq_rpc.sock"
+[backbone.control_endpoints]
+instrument = "ipc:///run/muon/muon-station.control.ipc"
+pipeline = "ipc:///run/muon/muon-pipe.control.ipc"
+daq = "ipc:///run/muon/muon-daq.control.ipc"
 """,
         encoding="utf-8",
     )
@@ -144,6 +147,8 @@ q_xyzw = [0.0, 0.0, 0.0, 1.0]
 
 
 def test_validate_real_workspace_station_bundles() -> None:
+    if not (WORKSPACE_ROOT / "instrument" / "telem_historian").is_dir():
+        pytest.skip("instrument/ station bundles awaiting CP2-B ADR-033 migration")
     for name in ("shentie_device_3", "shentie_device_4", "muon_150test", "ok3568_replay_bench"):
         bundle_dir = WORKSPACE_ROOT / "instrument" / "config" / name
         if bundle_dir.is_dir():
@@ -197,13 +202,13 @@ def test_validate_detects_cross_file_mismatches(tmp_path: pathlib.Path) -> None:
     _write_valid_bundle(b1)
     (b1 / "gateway.toml").write_text(
         (b1 / "gateway.toml").read_text(encoding="utf-8").replace(
-            "daq_rpc.sock", "wrong_daq_rpc.sock"
+            "muon-daq.control.ipc", "wrong-daq.control.ipc"
         ),
         encoding="utf-8",
     )
     r1 = station_validate.validate_station_bundle(b1)
     assert not r1.ok()
-    assert any(f.code == "IPC_RPC_MISMATCH" for f in r1.findings)
+    assert any(f.code == "IPC_CONTROL_MISMATCH" for f in r1.findings)
 
     # 2. Threshold convention mismatch between muon.env and campaign.toml
     b2 = tmp_path / "b_conv"
@@ -259,7 +264,7 @@ unit_id = 1
     assert "MISSING_REQUIRED_DEVICE" in codes4
     assert "DEVMAP_DUPLICATE_BUS_UNIT" in codes4
 
-    # 5. Malformed gateway.toml + bad port
+    # 5. Malformed gateway.toml + bad port + retired rpc_endpoints / bad control URI
     b5 = tmp_path / "b_gw"
     _write_valid_bundle(b5)
     (b5 / "gateway.toml").write_text("[http]\nbind_port = 99999\n", encoding="utf-8")
@@ -267,7 +272,31 @@ unit_id = 1
     assert not r5.ok()
     codes5 = {f.code for f in r5.findings}
     assert "GATEWAY_BAD_PORT" in codes5
-    assert "GATEWAY_EMPTY_RPC" in codes5
+    assert "GATEWAY_EMPTY_CONTROL" in codes5
+
+    b5_legacy = tmp_path / "b_gw_legacy"
+    _write_valid_bundle(b5_legacy)
+    (b5_legacy / "gateway.toml").write_text(
+        '[http]\nbind_port = 8080\n[backbone]\nstate_endpoints = ["ipc:///run/muon/muon-daq.state.ipc"]\n'
+        '[backbone.rpc_endpoints]\ndaq = "ipc:///run/muon/muon-daq.control.ipc"\n',
+        encoding="utf-8",
+    )
+    r5_legacy = station_validate.validate_station_bundle(b5_legacy)
+    assert not r5_legacy.ok()
+    codes5_leg = {f.code for f in r5_legacy.findings}
+    assert "GATEWAY_EMPTY_CONTROL" in codes5_leg
+    assert "GATEWAY_UNKNOWN_BACKBONE_KEY" in codes5_leg
+
+    b5_bad_uri = tmp_path / "b_gw_bad_uri"
+    _write_valid_bundle(b5_bad_uri)
+    (b5_bad_uri / "gateway.toml").write_text(
+        '[http]\nbind_port = 8080\n[backbone]\nstate_endpoints = ["ipc:///run/muon/muon-daq.state.ipc"]\n'
+        '[backbone.control_endpoints]\ninstrument = "   "\n',
+        encoding="utf-8",
+    )
+    r5_bad_uri = station_validate.validate_station_bundle(b5_bad_uri)
+    assert not r5_bad_uri.ok()
+    assert any(f.code == "GATEWAY_BAD_CONTROL_URI" for f in r5_bad_uri.findings)
 
     # 6. eMMC budget warning fails --strict but passes non-strict
     b6 = tmp_path / "b_warn"
@@ -341,7 +370,7 @@ unit_id = 1
     _write_valid_bundle(b12)
     (b12 / "station_topology.toml").write_text(
         (b12 / "station_topology.toml").read_text(encoding="utf-8")
-        + '\n[domains.env.internal]\npresence = "optional"\nrpc_endpoint = "ipc:///run/muon/station_rpc.sock"\nstate_endpoint = "ipc:///run/muon/station_state.sock"\n',
+        + '\n[domains.env.internal]\npresence = "optional"\ncontrol_endpoint = "ipc:///run/muon/muon-station.control.ipc"\nstate_endpoint = "ipc:///run/muon/muon-station.state.ipc"\n',
         encoding="utf-8",
     )
     r12 = station_validate.validate_station_bundle(b12)
@@ -352,7 +381,7 @@ unit_id = 1
     _write_valid_bundle(b13)
     (b13 / "station_topology.toml").write_text(
         (b13 / "station_topology.toml").read_text(encoding="utf-8")
-        + '\n[domains.env.internal]\npresence = "required"\nrpc_endpoint = "ipc:///run/muon/station_rpc.sock"\nstate_endpoint = "ipc:///run/muon/station_state.sock"\n',
+        + '\n[domains.env.internal]\npresence = "required"\ncontrol_endpoint = "ipc:///run/muon/muon-station.control.ipc"\nstate_endpoint = "ipc:///run/muon/muon-station.state.ipc"\n',
         encoding="utf-8",
     )
     r13 = station_validate.validate_station_bundle(b13)
@@ -366,7 +395,7 @@ unit_id = 1
     _write_valid_bundle(b14)
     (b14 / "station_topology.toml").write_text(
         (b14 / "station_topology.toml").read_text(encoding="utf-8")
-        + '\n[domains.env_internal]\npresence = "required"\nrpc_endpoint = "ipc:///run/muon/station_rpc.sock"\nstate_endpoint = "ipc:///run/muon/station_state.sock"\n',
+        + '\n[domains.env_internal]\npresence = "required"\ncontrol_endpoint = "ipc:///run/muon/muon-station.control.ipc"\nstate_endpoint = "ipc:///run/muon/muon-station.state.ipc"\n',
         encoding="utf-8",
     )
     r14a = station_validate.validate_station_bundle(b14)

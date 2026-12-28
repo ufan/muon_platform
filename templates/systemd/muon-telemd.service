@@ -1,7 +1,7 @@
 [Unit]
-Description=Muon SQLite Telemetry Spool & Rollup Daemon (muon_telem_tap)
+Description=Muon SQLite Telemetry Historian Daemon (muon-telemd)
 PartOf=muon.target
-After=muon-stationd.service muon-online-pipe.service
+After=muon-stationd.service muon-piped.service
 Wants=muon-stationd.service
 
 [Service]
@@ -19,22 +19,22 @@ Environment=MUON_STATION_ID=station-unconfigured
 Environment=MUON_TELEM_MAX_ROWS=500000
 Environment=MUON_TELEM_MAX_SPOOL_BYTES=67108864
 EnvironmentFile=-@CONFIG_DIR@/muon.env
-ExecStart=@PREFIX@/bin/muon_telem_tap \
+ExecStart=@PREFIX@/bin/muon-telemd \
   --station-id ${MUON_STATION_ID} \
-  --state ipc://@RUNTIME_DIR@/station_state.sock \
-  --state ipc://@RUNTIME_DIR@/pipe_state.sock \
-  --state ipc://@RUNTIME_DIR@/daq_state.sock \
+  --state-endpoint ipc://@RUNTIME_DIR@/muon-station.state.ipc \
+  --state-endpoint ipc://@RUNTIME_DIR@/muon-pipe.state.ipc \
+  --state-endpoint ipc://@RUNTIME_DIR@/muon-daq.state.ipc \
   --sqlite-spool @DATA_DIR@/telem/telemetry_spool.sqlite \
   --max-sqlite-rows ${MUON_TELEM_MAX_ROWS} \
   --spool-path @DATA_DIR@/telem/telemetry_spool.jsonl \
   --max-spool-bytes ${MUON_TELEM_MAX_SPOOL_BYTES} \
-  --history-rpc ipc://@RUNTIME_DIR@/telem_history_rpc.sock \
+  --control-endpoint ipc://@RUNTIME_DIR@/muon-telem.control.ipc \
   --poll-ms 1000 \
-  --log-file @DATA_DIR@/logs/muon_telem_tap.log \
+  --log-file @DATA_DIR@/logs/muon-telemd.log \
   --log-level ${MUON_LOG_LEVEL}
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=muon-telem-tap
+SyslogIdentifier=muon-telemd
 TimeoutStopSec=15s
 
 [Install]

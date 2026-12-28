@@ -34,21 +34,44 @@ def test_cli_parses_bench_and_dist_commands():
 
 
 def test_slice_repo_minimization_and_gateway_quarantine():
-    # Minimal DAQ slice must NOT pull in instrument/core/ui when --with-gateway is omitted.
-    assert bench.resolve_slice_repos("daq", with_gateway=False) == ["contracts", "backbone", "daq"]
+    # DAQ slice includes `core` and `instrument` for unified `muonctl daq` (replacing retired `muon_daqctl`),
+    # skips `gateway`/`ui` when `--with-gateway` is omitted, and launches ONLY `muon-daqd` (+ optional `muon-gatewayd`).
+    assert bench.resolve_slice_repos("daq", with_gateway=False) == [
+        "contracts", "backbone", "core", "daq", "instrument"
+    ]
     assert bench.resolve_slice_repos("daq", with_gateway=True) == [
-        "contracts", "backbone", "daq", "gateway", "ui"
+        "contracts", "backbone", "core", "daq", "instrument", "gateway", "ui"
+    ]
+    assert [d["binary"] for d in bench.build_slice_daemon_specs("daq", with_gateway=False)] == [
+        "bin/muon-daqd"
+    ]
+    assert [d["binary"] for d in bench.build_slice_daemon_specs("daq", with_gateway=True)] == [
+        "bin/muon-daqd", "bin/muon-gatewayd"
     ]
     assert "ui" not in bench.resolve_slice_repos("slowctrl", with_gateway=False)
+
+    full_specs = {d["name"]: d for d in bench.build_slice_daemon_specs("full")}
+    assert set(full_specs.keys()) == {"daqd", "piped", "telemd", "stationd", "gatewayd"}
+    assert full_specs["telemd"]["binary"] == "bin/muon-telemd"
+    assert "--state-endpoint" in full_specs["telemd"]["args"]
+    assert "--control-endpoint" in full_specs["telemd"]["args"]
+    assert "--state-sub" not in full_specs["telemd"]["args"]
 
     # Non-full slices opt into bench_direct_domain_rpc = true; full keeps ADR-025 false!
     gw_daq = bench.render_gateway_toml("daq", bench_dir_expr="/opt/bench")
     assert "bench_direct_domain_rpc = true" in gw_daq
     assert 'slice_profile = "daq"' in gw_daq
+    assert "[backbone.control_endpoints]" in gw_daq
+    assert '"state/daq/"' in gw_daq
+    assert 'daq = "ipc:///opt/bench/run/muon-daq.control.ipc"' in gw_daq
 
     gw_full = bench.render_gateway_toml("full", bench_dir_expr="/opt/bench")
     assert "bench_direct_domain_rpc = false" in gw_full
     assert 'slice_profile = "full"' in gw_full
+    assert "[backbone.control_endpoints]" in gw_full
+    assert 'telemetry_history = "ipc:///opt/bench/run/muon-telem.control.ipc"' in gw_full
+    assert '"state/instrument/"' in gw_full
+    assert '"event/"' in gw_full
 
 
 def test_benchctl_status_and_three_layer_diagnose(tmp_path):
@@ -82,8 +105,8 @@ def test_benchctl_status_and_three_layer_diagnose(tmp_path):
             {
                 "name": "daqd",
                 "binary": "bin/dummy_daqd",
-                "args": ["{run_dir}/muon_daq_rpc.ipc"],
-                "rpc_socket": "{run_dir}/muon_daq_rpc.ipc",
+                "args": ["{run_dir}/muon-daq.control.ipc"],
+                "control_socket": "{run_dir}/muon-daq.control.ipc",
                 "state_socket": "",
                 "log_file": "{logs_dir}/daqd.log",
             }
@@ -101,7 +124,7 @@ def test_benchctl_status_and_three_layer_diagnose(tmp_path):
         st_doc = json.loads(st_out)
         assert st_doc["profile"] == "daq"
         assert st_doc["daemons"][0]["alive"] is True
-        assert st_doc["daemons"][0]["rpc_socket_present"] is True
+        assert st_doc["daemons"][0]["control_socket_present"] is True
 
         diag_out = subprocess.check_output([sys.executable, str(bctl), "diagnose", "--json"], text=True)
         diag_doc = json.loads(diag_out)
@@ -116,6 +139,8 @@ def test_benchctl_status_and_three_layer_diagnose(tmp_path):
     card = bench.format_handoff_card(manifest)
     assert "Bench Deployment Handoff Card" in card
     assert "--profile daq" in card
+    assert "muonctl daq tui" in card
+    assert "muonctl daq tap-raw --count 5" in card
     assert "benchctl diagnose" in card
 
 

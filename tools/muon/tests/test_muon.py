@@ -475,8 +475,8 @@ def test_deploy_systemd_renders_all_units(remotes, monkeypatch, tmp_path):
         "muon.target",
         "muon-daqd.service",
         "muon-stationd.service",
-        "muon-online-pipe.service",
-        "muon-telem-tap.service",
+        "muon-piped.service",
+        "muon-telemd.service",
         "muon-gatewayd.service",
         "muon.env",
         "muon-tmpfiles.conf",
@@ -491,7 +491,7 @@ def test_deploy_systemd_renders_all_units(remotes, monkeypatch, tmp_path):
             assert "Restart=on-failure" in rendered
             assert "User=muond" in rendered
             assert "/srv/muon/bin/" in rendered
-    assert "/var/lib/muon/telem/telemetry_spool.sqlite" in (out_dir / "muon-telem-tap.service").read_text()
+    assert "/var/lib/muon/telem/telemetry_spool.sqlite" in (out_dir / "muon-telemd.service").read_text()
     assert "/etc/muon-site/station_topology.toml" in (out_dir / "muon-stationd.service").read_text()
 
 
@@ -552,8 +552,8 @@ def test_wt_create_discovery_verify_ro_guardrails_and_merge_rm(multi_remotes, mo
     assert gw_rep.ok(strict=True), station_validate.format_report_text(gw_rep)
     assert gw_doc["http"]["bind_host"] == "127.0.0.1"
     assert gw_doc["http"]["bind_port"] >= 18080
-    assert "instrument" in gw_doc["backbone"]["rpc_endpoints"]
-    assert "config" in gw_doc["backbone"]["rpc_endpoints"]
+    assert "instrument" in gw_doc["backbone"]["control_endpoints"]
+    assert "config" in gw_doc["backbone"]["control_endpoints"]
     assert ".worktrees/" in (top / ".ignore").read_text()
     assert os.path.islink(lane / "testdata")
     assert os.path.islink(lane / "legacy" / "old")
@@ -698,7 +698,7 @@ def test_wt_add_repo_pinned_sha_and_readonly_soak_lane(multi_remotes, monkeypatc
     capsys.readouterr()
     assert cli.main(["wt", "env"]) == 0
     env_out = capsys.readouterr().out
-    assert "export MUON_LANE=soak-24h" in env_out and "MUON_DAQ_RPC=" in env_out
+    assert "export MUON_LANE=soak-24h" in env_out and "MUON_DAQ_CONTROL=" in env_out
     assert cli.main(["verify"]) == 0
     monkeypatch.chdir(top)
     assert cli.main(["wt", "rm", "soak-24h"]) == 0
@@ -1020,14 +1020,24 @@ def test_wt_bench_symlink_runtime_env_gateway_toml_and_partial_create_rollback(m
     station_validate._validate_gateway(gw_doc, rep)
     assert rep.ok(strict=True)
 
-    # P1-3: lane.env has complete runtime variables and zero phantom/colliding variables
+    # P1-3: lane.env has complete Three-Bus runtime variables and zero phantom/retired variables
     ldata = worktrees.load_lane(str(lane))
     ev = worktrees.env_vars_for_lane(str(lane), ldata)
     for required in (
         "MUON_GATEWAY_URL",
-        "MUON_REPLAY_SLAB",
-        "MUON_TELEM_TAP_HISTORY_RPC",
-        "MUON_WORKBENCH_REPLAY_RPC",
+        "MUON_DAQ_CONTROL",
+        "MUON_DAQ_STATE",
+        "MUON_DAQ_DATA",
+        "MUON_REPLAY_DATA",
+        "MUON_REPLAY_CONTROL",
+        "MUON_REPLAY_STATE",
+        "MUON_PIPE_CONTROL",
+        "MUON_PIPE_STATE",
+        "MUON_STATION_CONTROL",
+        "MUON_STATION_STATE",
+        "MUON_CONFIG_CONTROL",
+        "MUON_TELEM_CONTROL",
+        "MUON_WORKBENCH_REPLAY_CONTROL",
         "MUON_WORKBENCH_REPLAY_STATE",
         "MUON_DB_DIR",
         "MUON_WORK_DIR",
@@ -1035,7 +1045,19 @@ def test_wt_bench_symlink_runtime_env_gateway_toml_and_partial_create_rollback(m
         "MUON_DATA_ROOT",
     ):
         assert required in ev
-    for forbidden in ("MUON_INSTRUMENT_RPC", "MUON_TELEM_HISTORY_RPC", "MUON_HISTORY_RPC"):
+    assert ev["MUON_DAQ_CONTROL"].endswith("/muon-daq.control.ipc")
+    assert ev["MUON_DAQ_DATA"].endswith("/muon-daq.data.ipc")
+    assert ev["MUON_TELEM_CONTROL"].endswith("/muon-telem.control.ipc")
+    for forbidden in (
+        "MUON_INSTRUMENT_RPC",
+        "MUON_TELEM_HISTORY_RPC",
+        "MUON_HISTORY_RPC",
+        "MUON_DAQ_RPC",
+        "MUON_DAQ_SLAB",
+        "MUON_PIPE_RPC",
+        "MUON_STATION_RPC",
+        "MUON_TELEM_TAP_HISTORY_RPC",
+    ):
         assert forbidden not in ev
     assert 'mkdir -p -m 700 "$MUON_IPC_DIR"' in (lane / ".muon" / "lane.env").read_text()
 
@@ -1059,14 +1081,14 @@ def test_verify_scrubs_lane_env_exports_data_root_and_checks_post_verify_ro_inte
     assert cli.main(["wt", "create", "ver-lane", "gateway"]) == 0
     lane = top / ".worktrees" / "ver-lane"
 
-    # P1-5 + P1-6: ambient MUON_STATION_RPC / MUON_PIPE_RPC / MUON_GATEWAY_PORT are scrubbed while MUON_DATA_ROOT is set
+    # P1-5 + P1-6: ambient MUON_STATION_CONTROL / MUON_PIPE_CONTROL / MUON_GATEWAY_PORT are scrubbed while MUON_DATA_ROOT is set
     (lane / "gateway" / ".muon" / "repo.yml").write_text(
         "maturity: active\n"
-        f'verify: \'test -z "${{MUON_STATION_RPC:-}}" && test -z "${{MUON_PIPE_RPC:-}}" '
+        f'verify: \'test -z "${{MUON_STATION_CONTROL:-}}" && test -z "${{MUON_PIPE_CONTROL:-}}" '
         f'&& test -z "${{MUON_GATEWAY_PORT:-}}" && test "$MUON_DATA_ROOT" = "{shared}"\'\n'
     )
-    monkeypatch.setenv("MUON_STATION_RPC", "ipc:///tmp/poison_station.sock")
-    monkeypatch.setenv("MUON_PIPE_RPC", "ipc:///tmp/poison_pipe.sock")
+    monkeypatch.setenv("MUON_STATION_CONTROL", "ipc:///tmp/poison_station.ipc")
+    monkeypatch.setenv("MUON_PIPE_CONTROL", "ipc:///tmp/poison_pipe.ipc")
     monkeypatch.setenv("MUON_GATEWAY_PORT", "18999")
     monkeypatch.chdir(lane)
     assert cli.main(["verify"]) == 0

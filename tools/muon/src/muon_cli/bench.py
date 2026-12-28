@@ -30,7 +30,10 @@ def resolve_slice_repos(profile, *, with_gateway=False):
             f"invalid bench profile '{profile}' (valid: {', '.join(VALID_BENCH_PROFILES)})"
         )
     if profile == "daq":
-        base = ["contracts", "backbone", "daq"]
+        # Include `core` and `instrument` so unified `muonctl daq` (replacing retired `muon_daqctl`)
+        # is staged into `~/muon-bench/bin/`, while `build_slice_daemon_specs("daq")` runs ONLY
+        # `muon-daqd` (+ `muon-gatewayd` when `--with-gateway` is passed).
+        base = ["contracts", "backbone", "core", "daq", "instrument"]
         if with_gateway:
             base.extend(["gateway", "ui"])
         return base
@@ -68,26 +71,26 @@ def build_slice_daemon_specs(
     if profile in ("daq", "daq-pipe", "full"):
         if profile == "daq-pipe" and replay_file:
             specs.append({
-                "name": "replay",
-                "binary": "bin/muon_replay",
+                "name": "daq-replayd",
+                "binary": "bin/muon-daq-replayd",
                 "args": [
                     "--input", replay_file,
-                    "--rpc-endpoint", "ipc://{run_dir}/muon_daq_rpc.ipc",
-                    "--state-endpoint", "ipc://{run_dir}/muon_daq_state.ipc",
-                    "--slab-endpoint", "ipc://{run_dir}/muon_daq_raw.ipc",
+                    "--control-endpoint", "ipc://{run_dir}/muon-daq.control.ipc",
+                    "--state-endpoint", "ipc://{run_dir}/muon-daq.state.ipc",
+                    "--data-endpoint", "ipc://{run_dir}/muon-daq.data.ipc",
                     "--loop",
                 ],
-                "rpc_socket": "{run_dir}/muon_daq_rpc.ipc",
-                "state_socket": "{run_dir}/muon_daq_state.ipc",
-                "log_file": "{logs_dir}/replay.log",
+                "control_socket": "{run_dir}/muon-daq.control.ipc",
+                "state_socket": "{run_dir}/muon-daq.state.ipc",
+                "log_file": "{logs_dir}/daq-replayd.log",
             })
         else:
             daq_args = [
                 "--mode", board_mode,
                 "--output-dir", "{data_dir}/raw",
-                "--rpc-endpoint", "ipc://{run_dir}/muon_daq_rpc.ipc",
-                "--state-endpoint", "ipc://{run_dir}/muon_daq_state.ipc",
-                "--slab-endpoint", "ipc://{run_dir}/muon_daq_raw.ipc",
+                "--control-endpoint", "ipc://{run_dir}/muon-daq.control.ipc",
+                "--state-endpoint", "ipc://{run_dir}/muon-daq.state.ipc",
+                "--data-endpoint", "ipc://{run_dir}/muon-daq.data.ipc",
             ]
             if board_variant:
                 daq_args.extend(["--board-variant", board_variant])
@@ -101,29 +104,29 @@ def build_slice_daemon_specs(
                 daq_args.append("--no-require-lease")
             specs.append({
                 "name": "daqd",
-                "binary": "bin/muon_daqd",
+                "binary": "bin/muon-daqd",
                 "args": daq_args,
-                "rpc_socket": "{run_dir}/muon_daq_rpc.ipc",
-                "state_socket": "{run_dir}/muon_daq_state.ipc",
+                "control_socket": "{run_dir}/muon-daq.control.ipc",
+                "state_socket": "{run_dir}/muon-daq.state.ipc",
                 "log_file": "{logs_dir}/daqd.log",
             })
 
     if profile in ("daq-pipe", "full"):
         specs.append({
-            "name": "online_pipe",
-            "binary": "bin/muon_online_pipe",
+            "name": "piped",
+            "binary": "bin/muon-piped",
             "args": [
                 "--config", "{config_dir}/pipeline.toml",
-                "--slab-endpoint", "ipc://{run_dir}/muon_daq_raw.ipc",
-                "--daq-state", "ipc://{run_dir}/muon_daq_state.ipc",
-                "--rpc-endpoint", "ipc://{run_dir}/muon_pipe_rpc.ipc",
-                "--state-pub", "ipc://{run_dir}/muon_pipe_state.ipc",
+                "--data-endpoint", "ipc://{run_dir}/muon-daq.data.ipc",
+                "--daq-state", "ipc://{run_dir}/muon-daq.state.ipc",
+                "--control-endpoint", "ipc://{run_dir}/muon-pipe.control.ipc",
+                "--state-endpoint", "ipc://{run_dir}/muon-pipe.state.ipc",
                 "--tracks-out", "{data_dir}/tracks/tracks.mcap",
                 "--tracks-max-retained-segments", "24",
             ],
-            "rpc_socket": "{run_dir}/muon_pipe_rpc.ipc",
-            "state_socket": "{run_dir}/muon_pipe_state.ipc",
-            "log_file": "{logs_dir}/online_pipe.log",
+            "control_socket": "{run_dir}/muon-pipe.control.ipc",
+            "state_socket": "{run_dir}/muon-pipe.state.ipc",
+            "log_file": "{logs_dir}/piped.log",
         })
 
     if profile == "slowctrl":
@@ -131,66 +134,67 @@ def build_slice_daemon_specs(
             raise ValueError(
                 f"invalid slowctrl domain '{domain}' (expected one of {', '.join(VALID_SLOWCTRL_DOMAINS)} or <type>/<inst>)"
             )
-        dom_slug = domain.replace("/", "_")
+        dom_slug = domain.replace("/", "-")
         specs.append({
-            "name": f"domaind_{dom_slug}",
-            "binary": "bin/muon_domaind",
+            "name": f"domaind-{dom_slug}",
+            "binary": "bin/muon-domaind",
             "args": [
                 "--domain", domain,
                 "--device-map", "{config_dir}/device_map.toml",
-                "--rpc-endpoint", f"ipc://{{run_dir}}/muon_{dom_slug}_rpc.ipc",
-                "--state-endpoint", f"ipc://{{run_dir}}/muon_{dom_slug}_state.ipc",
+                "--control-endpoint", f"ipc://{{run_dir}}/muon-{dom_slug}.control.ipc",
+                "--state-endpoint", f"ipc://{{run_dir}}/muon-{dom_slug}.state.ipc",
                 "--no-require-lease",
             ],
-            "rpc_socket": f"{{run_dir}}/muon_{dom_slug}_rpc.ipc",
-            "state_socket": f"{{run_dir}}/muon_{dom_slug}_state.ipc",
-            "log_file": f"{{logs_dir}}/domaind_{dom_slug}.log",
+            "control_socket": f"{{run_dir}}/muon-{dom_slug}.control.ipc",
+            "state_socket": f"{{run_dir}}/muon-{dom_slug}.state.ipc",
+            "log_file": f"{{logs_dir}}/domaind-{dom_slug}.log",
         })
 
     if profile == "full":
         specs.append({
-            "name": "telem_tap",
-            "binary": "bin/muon_telem_tap",
+            "name": "telemd",
+            "binary": "bin/muon-telemd",
             "args": [
-                "--state-sub", "ipc://{run_dir}/muon_daq_state.ipc",
-                "--state-sub", "ipc://{run_dir}/muon_pipe_state.ipc",
-                "--state-sub", "ipc://{run_dir}/muon_station_state.ipc",
-                "--history-rpc", "ipc://{run_dir}/muon_telem_tap_rpc.ipc",
+                "--state-endpoint", "ipc://{run_dir}/muon-daq.state.ipc",
+                "--state-endpoint", "ipc://{run_dir}/muon-pipe.state.ipc",
+                "--state-endpoint", "ipc://{run_dir}/muon-station.state.ipc",
+                "--control-endpoint", "ipc://{run_dir}/muon-telem.control.ipc",
                 "--sqlite-spool", "{data_dir}/telem_rollups.sqlite",
                 "--max-sqlite-rows", "200000",
             ],
-            "rpc_socket": "{run_dir}/muon_telem_tap_rpc.ipc",
+            "control_socket": "{run_dir}/muon-telem.control.ipc",
             "state_socket": "",
-            "log_file": "{logs_dir}/telem_tap.log",
+            "log_file": "{logs_dir}/telemd.log",
         })
         specs.append({
             "name": "stationd",
-            "binary": "bin/muon_stationd",
+            "binary": "bin/muon-stationd",
             "args": [
                 "--config-dir", "{config_dir}",
                 "--work-dir", "{data_dir}/station_work",
-                "--rpc-endpoint", "ipc://{run_dir}/muon_station_rpc.ipc",
-                "--state-endpoint", "ipc://{run_dir}/muon_station_state.ipc",
-                "--daq-rpc", "ipc://{run_dir}/muon_daq_rpc.ipc",
-                "--daq-state", "ipc://{run_dir}/muon_daq_state.ipc",
-                "--pipe-rpc", "ipc://{run_dir}/muon_pipe_rpc.ipc",
-                "--pipe-state", "ipc://{run_dir}/muon_pipe_state.ipc",
+                "--ipc-dir", "{run_dir}",
+                "--control-endpoint", "ipc://{run_dir}/muon-station.control.ipc",
+                "--state-endpoint", "ipc://{run_dir}/muon-station.state.ipc",
+                "--daq-control", "ipc://{run_dir}/muon-daq.control.ipc",
+                "--daq-state", "ipc://{run_dir}/muon-daq.state.ipc",
+                "--pipe-control", "ipc://{run_dir}/muon-pipe.control.ipc",
+                "--pipe-state", "ipc://{run_dir}/muon-pipe.state.ipc",
             ],
-            "rpc_socket": "{run_dir}/muon_station_rpc.ipc",
-            "state_socket": "{run_dir}/muon_station_state.ipc",
+            "control_socket": "{run_dir}/muon-station.control.ipc",
+            "state_socket": "{run_dir}/muon-station.state.ipc",
             "log_file": "{logs_dir}/stationd.log",
         })
 
     if use_gw:
         specs.append({
             "name": "gatewayd",
-            "binary": "bin/muon_gatewayd",
+            "binary": "bin/muon-gatewayd",
             "args": [
                 "--config", "{config_dir}/gateway.toml",
                 "--host", gateway_bind,
                 "--port", str(int(gateway_port)),
             ],
-            "rpc_socket": "",
+            "control_socket": "",
             "state_socket": "",
             "http_port": int(gateway_port),
             "log_file": "{logs_dir}/gatewayd.log",
@@ -214,32 +218,33 @@ def render_gateway_toml(
     run_dir = f"{bench_dir_expr}/run"
     state_eps = []
     topics = []
-    rpc_lines = []
+    ctrl_lines = []
 
     if profile in ("daq", "daq-pipe", "full"):
-        state_eps.append(f"ipc://{run_dir}/muon_daq_state.ipc")
-        topics.append("daq/")
-        rpc_lines.append(f'daq = "ipc://{run_dir}/muon_daq_rpc.ipc"')
+        state_eps.append(f"ipc://{run_dir}/muon-daq.state.ipc")
+        topics.append("state/daq/")
+        if profile != "full":
+            ctrl_lines.append(f'daq = "ipc://{run_dir}/muon-daq.control.ipc"')
     if profile in ("daq-pipe", "full"):
-        state_eps.append(f"ipc://{run_dir}/muon_pipe_state.ipc")
-        topics.extend(["pipeline/", "state/pipeline/"])
-        rpc_lines.append(f'pipeline = "ipc://{run_dir}/muon_pipe_rpc.ipc"')
+        state_eps.append(f"ipc://{run_dir}/muon-pipe.state.ipc")
+        topics.append("state/pipeline/")
+        ctrl_lines.append(f'pipeline = "ipc://{run_dir}/muon-pipe.control.ipc"')
     if profile == "slowctrl":
-        dom_slug = domain.replace("/", "_")
-        state_eps.append(f"ipc://{run_dir}/muon_{dom_slug}_state.ipc")
-        topics.append("domains/")
-        rpc_lines.append(f'"{domain}" = "ipc://{run_dir}/muon_{dom_slug}_rpc.ipc"')
+        dom_slug = domain.replace("/", "-")
+        state_eps.append(f"ipc://{run_dir}/muon-{dom_slug}.state.ipc")
+        topics.append("state/domain/")
+        ctrl_lines.append(f'"{domain}" = "ipc://{run_dir}/muon-{dom_slug}.control.ipc"')
     if profile == "full":
-        state_eps.append(f"ipc://{run_dir}/muon_station_state.ipc")
-        topics.extend(["instrument/", "station/", "domains/", "regime/"])
-        rpc_lines.append(f'instrument = "ipc://{run_dir}/muon_station_rpc.ipc"')
-        rpc_lines.append(f'config = "ipc://{run_dir}/muon_station_rpc.ipc"')
-        rpc_lines.append(f'telem_tap = "ipc://{run_dir}/muon_telem_tap_rpc.ipc"')
+        state_eps.append(f"ipc://{run_dir}/muon-station.state.ipc")
+        topics.extend(["state/instrument/", "state/domain/", "state/regime/", "event/"])
+        ctrl_lines.append(f'instrument = "ipc://{run_dir}/muon-station.control.ipc"')
+        ctrl_lines.append(f'config = "ipc://{run_dir}/muon-station.control.ipc"')
+        ctrl_lines.append(f'telemetry_history = "ipc://{run_dir}/muon-telem.control.ipc"')
 
     default_app = "workbench" if profile != "full" else "operator"
     state_arr = ", ".join(json.dumps(x) for x in state_eps)
     topic_arr = ", ".join(json.dumps(x) for x in topics)
-    rpc_block = "\n".join(rpc_lines)
+    ctrl_block = "\n".join(ctrl_lines)
 
     return (
         "schema_version = 1\n"
@@ -254,10 +259,11 @@ def render_gateway_toml(
         f'slice_profile = "{profile}"\n\n'
         "[backbone]\n"
         f'descriptor_file = "{bench_dir_expr}/{descriptor_rel}"\n'
+        "control_timeout_ms = 5000\n"
         f"state_endpoints = [{state_arr}]\n"
         f"steady_state_topics = [{topic_arr}]\n\n"
-        "[backbone.rpc_endpoints]\n"
-        f"{rpc_block}\n\n"
+        "[backbone.control_endpoints]\n"
+        f"{ctrl_block}\n\n"
         "[ui]\n"
         f'station_label = "Muon Bench ({profile})"\n'
         f'default_app = "{default_app}"\n'
@@ -274,14 +280,15 @@ export PATH="$BENCH_DIR/bin:$PATH"
 export LD_LIBRARY_PATH="$BENCH_DIR/lib:$BENCH_DIR/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PYTHONPATH="$BENCH_DIR/lib/python:$BENCH_DIR/python_site${PYTHONPATH:+:$PYTHONPATH}"
 export MUON_IPC_DIR="$BENCH_DIR/run"
-if [ -f "$BENCH_DIR/run/muon_daq_rpc.ipc" ] || [ -f "$BENCH_DIR/DEPLOYMENT.json" ]; then
-  export MUON_DAQ_RPC="ipc://$BENCH_DIR/run/muon_daq_rpc.ipc"
-  export MUON_DAQ_STATE="ipc://$BENCH_DIR/run/muon_daq_state.ipc"
-  export MUON_DAQ_SLAB="ipc://$BENCH_DIR/run/muon_daq_raw.ipc"
-  export MUON_PIPE_RPC="ipc://$BENCH_DIR/run/muon_pipe_rpc.ipc"
-  export MUON_PIPE_STATE="ipc://$BENCH_DIR/run/muon_pipe_state.ipc"
-  export MUON_STATION_RPC="ipc://$BENCH_DIR/run/muon_station_rpc.ipc"
-  export MUON_STATION_STATE="ipc://$BENCH_DIR/run/muon_station_state.ipc"
+if [ -f "$BENCH_DIR/run/muon-daq.control.ipc" ] || [ -f "$BENCH_DIR/DEPLOYMENT.json" ]; then
+  export MUON_DAQ_CONTROL="ipc://$BENCH_DIR/run/muon-daq.control.ipc"
+  export MUON_DAQ_STATE="ipc://$BENCH_DIR/run/muon-daq.state.ipc"
+  export MUON_DAQ_DATA="ipc://$BENCH_DIR/run/muon-daq.data.ipc"
+  export MUON_PIPE_CONTROL="ipc://$BENCH_DIR/run/muon-pipe.control.ipc"
+  export MUON_PIPE_STATE="ipc://$BENCH_DIR/run/muon-pipe.state.ipc"
+  export MUON_STATION_CONTROL="ipc://$BENCH_DIR/run/muon-station.control.ipc"
+  export MUON_STATION_STATE="ipc://$BENCH_DIR/run/muon-station.state.ipc"
+  export MUON_TELEM_CONTROL="ipc://$BENCH_DIR/run/muon-telem.control.ipc"
 fi
 if [ -f "$BENCH_DIR/config/gateway_url.txt" ]; then
   export MUON_GATEWAY_URL="$(cat "$BENCH_DIR/config/gateway_url.txt")"
@@ -336,11 +343,14 @@ def runtime_env(manifest):
         ) if p
     )
     env["MUON_IPC_DIR"] = run_dir
-    env["MUON_DAQ_RPC"] = f"ipc://{run_dir}/muon_daq_rpc.ipc"
-    env["MUON_DAQ_STATE"] = f"ipc://{run_dir}/muon_daq_state.ipc"
-    env["MUON_DAQ_SLAB"] = f"ipc://{run_dir}/muon_daq_raw.ipc"
-    env["MUON_PIPE_RPC"] = f"ipc://{run_dir}/muon_pipe_rpc.ipc"
-    env["MUON_PIPE_STATE"] = f"ipc://{run_dir}/muon_pipe_state.ipc"
+    env["MUON_DAQ_CONTROL"] = f"ipc://{run_dir}/muon-daq.control.ipc"
+    env["MUON_DAQ_STATE"] = f"ipc://{run_dir}/muon-daq.state.ipc"
+    env["MUON_DAQ_DATA"] = f"ipc://{run_dir}/muon-daq.data.ipc"
+    env["MUON_PIPE_CONTROL"] = f"ipc://{run_dir}/muon-pipe.control.ipc"
+    env["MUON_PIPE_STATE"] = f"ipc://{run_dir}/muon-pipe.state.ipc"
+    env["MUON_STATION_CONTROL"] = f"ipc://{run_dir}/muon-station.control.ipc"
+    env["MUON_STATION_STATE"] = f"ipc://{run_dir}/muon-station.state.ipc"
+    env["MUON_TELEM_CONTROL"] = f"ipc://{run_dir}/muon-telem.control.ipc"
     if manifest.get("gateway_url"):
         env["MUON_GATEWAY_URL"] = manifest["gateway_url"]
     return env
@@ -386,7 +396,7 @@ def cmd_start(manifest):
         exe = os.path.join(BENCH_DIR, spec["binary"])
         args = [expand_placeholders(a) for a in spec.get("args", [])]
         lpath = expand_placeholders(spec["log_file"])
-        for sock_key in ("rpc_socket", "state_socket"):
+        for sock_key in ("control_socket", "rpc_socket", "state_socket"):
             sp = expand_placeholders(spec.get(sock_key) or "")
             if sp and os.path.exists(sp):
                 try:
@@ -453,13 +463,14 @@ def collect_status(manifest):
     for spec in manifest.get("daemons", []):
         name = spec["name"]
         pid = read_alive_pid(name)
-        rpc_sock = expand_placeholders(spec.get("rpc_socket") or "")
+        ctrl_sock = expand_placeholders(spec.get("control_socket") or spec.get("rpc_socket") or "")
+        present = bool(ctrl_sock and os.path.exists(ctrl_sock))
         daemons.append({
             "name": name,
             "alive": pid is not None,
             "pid": pid,
-            "rpc_socket": rpc_sock,
-            "rpc_socket_present": bool(rpc_sock and os.path.exists(rpc_sock)),
+            "control_socket": ctrl_sock,
+            "control_socket_present": present,
             "log_file": expand_placeholders(spec.get("log_file") or ""),
         })
     return {
@@ -485,7 +496,7 @@ def cmd_status(manifest, as_json=False):
     print("daemons:")
     for d in st["daemons"]:
         tag = f"RUNNING pid={d['pid']}" if d["alive"] else "STOPPED"
-        sock = f" socket={'ok' if d['rpc_socket_present'] else 'missing'}" if d["rpc_socket"] else ""
+        sock = f" socket={'ok' if d['control_socket_present'] else 'missing'}" if d["control_socket"] else ""
         print(f"  - {d['name']:14} {tag:18}{sock} log={os.path.relpath(d['log_file'], BENCH_DIR)}")
     return 0 if all(d["alive"] for d in st["daemons"]) else 1
 
@@ -554,8 +565,8 @@ def cmd_diagnose(manifest, as_json=False):
         if not d["alive"]:
             issues.append(f"Daemon '{d['name']}' is NOT running")
             hints.append(f"Inspect `{os.path.relpath(d['log_file'], BENCH_DIR)}` via `./benchctl logs {d['name']}` and run `./benchctl restart`.")
-        elif d["rpc_socket"] and not d["rpc_socket_present"]:
-            issues.append(f"Daemon '{d['name']}' is running (pid={d['pid']}) but socket {d['rpc_socket']} is missing")
+        elif d["control_socket"] and not d["control_socket_present"]:
+            issues.append(f"Daemon '{d['name']}' is running (pid={d['pid']}) but socket {d['control_socket']} is missing")
 
     gw_health = None
     if st.get("gateway_url"):
@@ -569,16 +580,16 @@ def cmd_diagnose(manifest, as_json=False):
     # Layer 3 checks: live subsystem query + log error scan
     env = runtime_env(manifest)
     daq_status = None
-    daqctl = os.path.join(BENCH_DIR, "bin", "muon_daqctl")
-    if any(d["name"] in ("daqd", "replay") and d["alive"] for d in st["daemons"]) and os.path.isfile(daqctl):
-        res = subprocess.run([daqctl, "status", "--json"], env=env, capture_output=True, text=True)
+    muonctl = os.path.join(BENCH_DIR, "bin", "muonctl")
+    if any(d["name"] in ("daqd", "daq-replayd", "replay") and d["alive"] for d in st["daemons"]) and os.path.isfile(muonctl):
+        res = subprocess.run([muonctl, "daq", "status", "--json"], env=env, capture_output=True, text=True)
         if res.returncode == 0:
             try:
                 daq_status = json.loads(res.stdout)
             except ValueError:
                 pass
         else:
-            issues.append(f"muon_daqctl status RPC failed: {(res.stderr or res.stdout).strip()[:160]}")
+            issues.append(f"muonctl daq status ControlBus call failed: {(res.stderr or res.stdout).strip()[:160]}")
 
     recent_errors = []
     for d in st["daemons"]:
@@ -635,7 +646,7 @@ def cmd_diagnose(manifest, as_json=False):
     print("\\n[Layer 2] Slice Daemons, UDS Sockets & HTTP:")
     for d in st["daemons"]:
         st_txt = f"UP (pid={d['pid']})" if d["alive"] else "DOWN"
-        sock_txt = f", socket={'OK' if d['rpc_socket_present'] else 'MISSING'}" if d["rpc_socket"] else ""
+        sock_txt = f", socket={'OK' if d['control_socket_present'] else 'MISSING'}" if d["control_socket"] else ""
         print(f"  - {d['name']:14}: {st_txt}{sock_txt}")
     if gw_health is not None:
         print(f"  - Gateway HTTP  : OK (slice_profile={gw_health.get('slice_profile')}, bench_direct_rpc={gw_health.get('bench_direct_domain_rpc')})")
@@ -733,10 +744,10 @@ def format_handoff_card(manifest):
 
     if prof == "daq":
         manual = (
-            f"`source {dest}/env.sh && muon_daqctl tui` | "
-            "`muon_daqctl board-params` | "
-            f"`muon_daqctl watch {dest}/config/daq_tune.toml` | "
-            "`muon_daqctl tap-raw --count 5`"
+            f"`source {dest}/env.sh && muonctl daq tui` | "
+            "`muonctl daq board-params` | "
+            f"`muonctl daq watch {dest}/config/daq_tune.toml` | "
+            "`muonctl daq tap-raw --count 5`"
         )
     elif prof == "daq-pipe":
         manual = (
@@ -924,7 +935,7 @@ def bench_deploy(
             if not os.path.isfile(daq_tune_path):
                 with open(daq_tune_path, "w", encoding="utf-8") as fh:
                     fh.write(
-                        "# Hot-reloadable DAQ bench tuning parameters (`muon_daqctl watch config/daq_tune.toml`)\n"
+                        "# Hot-reloadable DAQ bench tuning parameters (`muonctl daq watch config/daq_tune.toml`)\n"
                         "trigger_layers = 3\n"
                         "fired_strips = 2\n"
                         "window_ticks = 28\n"

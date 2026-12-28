@@ -134,9 +134,9 @@ UNITS=(
   muon.target
   muon-mbusd@.service
   muon-daqd.service
-  muon-online-pipe.service
+  muon-piped.service
   muon-stationd.service
-  muon-telem-tap.service
+  muon-telemd.service
   muon-gatewayd.service
 )
 
