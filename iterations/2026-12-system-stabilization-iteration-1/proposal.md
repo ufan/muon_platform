@@ -1,6 +1,6 @@
 # System Stabilization iteration 1: post-4-lane P0 remediation, Superbuild, subtractive unification & ratchet
 
-Status: active
+Status: completed
 Owner: project owner (human)
 Affected repositories: `platform`, `contracts`, `backbone`, `gateway`, `core`, `daq`, `instrument`, `ui`
 Requirements: `platform/docs/requirements/system_requirements.md`, `ADR-008`, `ADR-019`, `ADR-020`, `ADR-022..030`, `platform/docs/audits/2026-12-27-post-4lane-system-audit.md`
@@ -13,7 +13,7 @@ Requirements: `platform/docs/requirements/system_requirements.md`, `ADR-008`, `A
 | `Phase 1` P0 Remediation, 7×24 Storage Stop-Bleed, OpenSpec Archive & Reliable Verification | all 8 repos | 7 (merged to `main`, Owner approved 2026-12-27) | controlled |
 | `Phase 2` CMake Superbuild & 2-Lib Proto Consolidation (`Option 2A`, `ADR-031`) | all 8 repos | 7 (merged to `main`, Owner approved 2026-12-27) | controlled |
 | `Phase 3A` Control-Plane Subtractive Unification (`InstrumentCore` + `InstrumentSdk` + `ADR-030` UI) | `platform`, `instrument`, `backbone`, `daq`, `ui` | 7 (merged to `main`, Owner approved 2026-12-27) | controlled |
-| `Phase 3B` Science/Desktop Subtractive Unification (open-set `Muon::Observables`/`Muon::Io`, strip `DesktopEngine` shadow) | `platform`, `core`, `instrument`, `ui` | 6 (verified on `refactor/desktop-muoncore-unification`, awaiting Owner merge approval) | controlled |
+| `Phase 3B` Science/Desktop Subtractive Unification (open-set `Muon::Observables`/`Muon::Io`, strip `DesktopEngine` shadow) | `platform`, `core`, `instrument`, `ui` | 7 (merged to `main`: `core:1f208c3`, `instrument:4d45909`, `ui:57fcff3`, Owner approved 2026-12-28) | controlled |
 
 ## Why
 
