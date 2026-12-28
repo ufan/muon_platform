@@ -99,17 +99,24 @@ def build_python_wheels(py_src_dir, out_dir, *, native_so_dir=None, arch_tag=Non
                 zf.writestr(arcname, data)
         return whl_path
 
-    # 1. Always emit the zero-C++-dependency pure-Python wheel (installable on any OS/laptop).
+    # ADR-032 §4: Python SDK (`muon_sdk`) is supported exclusively on x86_64 hosts;
+    # embedded ARM SoM/SBC targets have zero Python runtime or wheel commitment.
+    eff_arch = arch_tag or host_arch_tag()
+    if eff_arch != "x86_64":
+        raise ValueError(
+            f"Python muon_sdk wheels are supported on x86_64 hosts only (got arch='{eff_arch}', ADR-032 §4)"
+        )
+
+    # 1. Always emit the zero-C++-dependency pure-Python wheel (installable on any x86_64 host).
     built_wheels.append(_emit_wheel("py3-none-any"))
 
-    # 2. When native `_muon_sdk*.so` is staged, also emit a platform-tagged ABI3 wheel.
+    # 2. When native `_muon_sdk*.so` is staged on x86_64, also emit the ABI3 wheel.
     if native_so_dir and os.path.isdir(native_so_dir):
         so_files = [
             fn for fn in sorted(os.listdir(native_so_dir))
             if fn.startswith("_muon_sdk") and ".so" in fn
         ]
         if so_files:
-            eff_arch = arch_tag or host_arch_tag()
             extras = [
                 (f"muon_sdk/{fn}", open(os.path.join(native_so_dir, fn), "rb").read())
                 for fn in so_files
@@ -192,6 +199,12 @@ def stage_cross_sdk_prefix(ws, target_name, sdk_dir, *, repos=None, run_build=Tr
     os.makedirs(sdk_dir, exist_ok=True)
     log(f"=== [dist] syncing cross-compiled {prof['arch']} sysroot from {build_host}:{remote_usr} -> {sdk_dir}")
     subprocess.run(["rsync", "-a", f"{build_host}:{remote_usr}", f"{sdk_dir}/"], check=True)
+    # ADR-032 §4: prune any stale Python artifacts from incremental remote embedded sysroots.
+    if prof.get("arch") != "x86_64":
+        for rel_py in ("lib/python", "lib64/python"):
+            stale_py = os.path.join(sdk_dir, rel_py)
+            if os.path.exists(stale_py):
+                shutil.rmtree(stale_py)
     return prof["arch"]
 
 
@@ -227,13 +240,14 @@ def build_dist(
         log(f"=== [dist] staging native SDK & runtime into {sdk_dir} (preset={preset})")
         stage_native_sdk_prefix(ws, sdk_dir, preset=preset, log=log)
 
-    # Copy reference examples into bundle_dir/examples/
+    # Copy reference examples into bundle_dir/examples/ (Python example only on x86_64 per ADR-032 §4)
+    enable_python = (not skip_python) and (not target_name) and (arch == "x86_64")
     examples_dir = os.path.join(bundle_dir, "examples")
     os.makedirs(examples_dir, exist_ok=True)
     inst_repo = ws.get("instrument")
     py_example_src = (
         os.path.join(inst_repo.abspath, "sdk", "examples", "bench_daq_and_qc_check.py")
-        if inst_repo and inst_repo.cloned else ""
+        if enable_python and inst_repo and inst_repo.cloned else ""
     )
     if py_example_src and os.path.isfile(py_example_src):
         shutil.copy2(py_example_src, os.path.join(examples_dir, "bench_daq_and_qc_check.py"))
@@ -247,13 +261,13 @@ def build_dist(
         shutil.copytree(ui_example_src, os.path.join(examples_dir, "oem-web-bench"))
 
     wheels = []
-    if not skip_python and inst_repo and inst_repo.cloned:
+    if enable_python and inst_repo and inst_repo.cloned:
         py_src = os.path.join(inst_repo.abspath, "sdk", "python")
         native_so = os.path.join(sdk_dir, "lib", "python", "muon_sdk")
         if not os.path.isdir(native_so):
             native_so = os.path.join(sdk_dir, "lib64", "python", "muon_sdk")
         py_out = os.path.join(bundle_dir, "python")
-        log(f"=== [dist] packaging Python wheel(s) -> {py_out}")
+        log(f"=== [dist] packaging x86_64 Python wheel(s) -> {py_out}")
         wheels = build_python_wheels(py_src, py_out, native_so_dir=native_so, arch_tag=arch)
 
     npm_tarballs = []

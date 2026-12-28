@@ -143,3 +143,8 @@ def test_build_python_wheels_pure_and_abi3(tmp_path):
     with zipfile.ZipFile(abi_whl) as zf:
         names = set(zf.namelist())
         assert "muon_sdk/_muon_sdk.abi3.so" in names
+
+    # ADR-032 §4: embedded ARM64 targets must never emit Python SDK wheels.
+    import pytest
+    with pytest.raises(ValueError, match="x86_64 hosts only"):
+        dist.build_python_wheels(str(py_src), str(tmp_path / "arm_wheels"), arch_tag="aarch64")
