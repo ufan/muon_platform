@@ -22,7 +22,11 @@ muon target info [--target ok3568]                # show build host, SDK, boards
 muon target build [repos...] [--with-deps]        # incremental Ninja cross-build on dedicated build host
 muon target build --tests [repos...]              # cross-test preset (BUILD_TESTING=ON, -O2 -g)
 muon target test [repos...] [--board <alias>]     # native target board C++ test run + /tmp cleanup
+muon bench deploy --profile <slice> [<board>]     # modular slice deploy (daq|daq-pipe|slowctrl|full) -> ~/muon-bench/
+muon bench diagnose [<board>]                     # 3-layer hardware/process/log first-aid diagnostic report
 ```
+
+- **Modular bench slices & handoff card (`platform/governance/bench_workflow.md`):** For interactive board/bench debugging, never deploy the full 6-daemon stack when a focused slice (`daq`, `daq-pipe`, `slowctrl`) suffices, never scatter binaries in `/tmp`, and always emit the 5-item Bench Handoff Card (`~/muon-bench/benchctl diagnose`).
 
 - **Build serialization:** `muon target build` acquires a transient `jw-ok3568-dev:muon-cross` lease in `.muon/bench/leases.yml` and runs `run-job.sh start --lock muon-cross --wait-lock` on the build VM (separate from `--lock bsp`), preserving persistent incremental Ninja build directories (`muon-build/`, `test-build/`), `legacy/`, `testdata/`, and `ui/web/node_modules`.
 - **Primary + fallback board selection:** For `ok3568`, `ok3568-device-1` is the primary dev verification board and `ok3568-device-2` is the automatic fallback when `ok3568-device-1` is leased by another lane in `.muon/bench/leases.yml` (or pass `--board ok3568-device-2` explicitly).

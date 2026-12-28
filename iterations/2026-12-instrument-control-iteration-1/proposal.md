@@ -17,7 +17,7 @@ Requirements: `platform/docs/requirements/system_requirements.md` (§3–§6), `
 | Client State Architecture MVI & Elements (M5) | `ui` | 7 (archived to `ui/openspec/specs/`) | controlled (M5 complete) |
 | SDK, `nanobind` Python Bindings & HAL Driver Parity (M6 — P2) | `instrument`, `daq`, `ui` | 7 (completed in Phase 3A) | controlled (M6 complete) |
 | Shared Component Framework `Muon::Component` (registry, plugin ABI, param schemas; M2 protos + M3 code) | `core`, `contracts`, `instrument`, `ui` | 7 (verified in `core` + `instrument`) | controlled |
-| OEM Productisation, Action-Generated `muonctl` & Release (M7 — P3) | `platform`, `contracts`, `instrument`, `ui` | 3 (scheduled) | delta proposed |
+| OEM Productisation, Action-Generated `muonctl` & Release (M7 — P3) | `platform`, `contracts`, `backbone`, `gateway`, `core`, `daq`, `instrument`, `ui` | 7 (verified on `x86_64` + `OK3568-C` + `/tmp` zero-source canary) | controlled (M7 `0.3.0-experimental` dry-run complete) |
 
 ## Why
 
@@ -64,6 +64,7 @@ None: the owner settles every `ask` and `show` request across milestone gates (`
 
 | Date | What changed | Affected artifacts | Approvals reopened |
 |---|---|---|---|
+| 2026-12-28 | Completed M7 (`0.3.0-experimental` local OEM dry-run loop) & Modular Bench Slice Deployment (`muon bench {deploy,status,diagnose,logs,stop,restart}` + `bench_workflow.md` 5-item Bench Handoff Card, opt-in `bench_direct_domain_rpc` preserving `ADR-025` `403` quarantine in `full` mode, per-slice HMI toolsets `muon_daqctl {board-params,watch,tap-raw,tui}` + `tap/daq/raw_diag`, `muonctl actions` + `muonctl pipe`, `muon-pipe sweep`, `$ORIGIN/../share/muon_*` relocatable paths, 3 top-level Web OEM `.tgz` packages `@muon/{contracts,client,elements}`, dual-mode Python `muon_sdk` `py3-none-any` `GatewayClient` + `abi3` `_muon_sdk`, `platform/third_party/LICENSES.yml` + `INV-ARCH-08` doctor check, and `x86_64`/`aarch64` `muon dist --verify-canary`) | `platform/`, `contracts/`, `backbone/`, `gateway/`, `core/`, `daq/`, `instrument/`, `ui/` | None |
 | 2026-12-27 | Completed M6 in `system-stabilization-iteration-1` Phase 3A (`InstrumentRuntime` unified on `InstrumentCore` + `DaqCore`, optional `Muon::InstrumentSdk::Fx3`, C ABI v1, `nanobind v3.1.0` `muon_sdk`, `StationCoreHost` retirement of `InstrumentCoordinator`/`StationPoller`, `ADR-030` UI capabilities + v2 `device_map.toml`, `@muon/contracts` `wire_json_pb.ts` codegen, and OpenSpec archive of `2026-12-instrument-control-v2` & `2026-12-client-state-mvi`) | `platform/`, `backbone/`, `daq/`, `instrument/`, `ui/` | None |
 | 2026-12-14 | M1 owner gate approved (`IC-1..IC-10`, `"yes, go ahead"`); promoted `ADR-023..025`, `ADR-019` amendment, glossary, OpenSpec changes, and enabled `BR2_PACKAGE_LIBSODIUM` in `muon_ok3568_fragment.config`; started M2 (`Contracts v2`) | `platform/`, `instrument/openspec/`, `ui/openspec/`, `muon_ok3568_fragment.config` | None |
 | 2026-12-14 | Added IC-10 shared component framework (`Muon::Component`) and `core` to affected repositories | proposal, tasks, `ADR-023` §5 | M1 owner gate (`IC-10`) |

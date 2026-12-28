@@ -36,6 +36,12 @@ description: Orient and hand off muon workspace sessions, including discussion, 
   `status:`/`lease:` keys into it — enforced by `muon doctor`). Manage all dynamic lane occupancy,
   `trunk` holds, and physical `maintenance` holds exclusively via `muon wt lease` / `release` / `list`
   (`.muon/bench/leases.yml`).
+- **Modular bench deployments (`platform/governance/bench_workflow.md`)**: When deploying for bench
+  bring-up or manual maneuvering, always deploy the **smallest slice matching the goal** via
+  `muon bench deploy --profile <daq|daq-pipe|slowctrl|full>` into `~/muon-bench/` (never copy ad-hoc
+  binaries into `/tmp` or deploy `full` for DAQ-only/single-domain tuning), and always end the reply
+  with the 5-item **Bench Handoff Card** (Host & Path, Active Slice, Manual Control Commands,
+  `benchctl diagnose`/`logs`, and `benchctl stop`).
 - In `/swarm` sessions on this multi-repo workspace: always pass `workspace:"inherit"` (never
   `share`/`branch` at the workspace root); for concurrent writers on the same repository, create
   per-worker lanes with `muon wt create` under `.worktrees/` (`platform/governance/lanes.md` §4).

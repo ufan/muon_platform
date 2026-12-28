@@ -16,7 +16,7 @@ import sys
 
 import yaml
 
-from . import __version__, agents, deploy, legacy, ops, remote_verify, station_validate, target, worktrees
+from . import __version__, agents, bench, deploy, dist, legacy, ops, remote_verify, station_validate, target, worktrees
 from .workspace import CONFIG_FILE, Workspace, WorkspaceError
 
 IMPL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -187,6 +187,59 @@ def build_parser():
     tgt.add_argument("--clean", action="store_true", help="wipe remote test-build directories before configuring")
     tgt.add_argument("--keep-remote", action="store_true", dest="keep_remote", help="keep /tmp staging on board after tests")
     tgt.add_argument("--dry-run", action="store_true", dest="dry_run", help="validate profile/leases/board selection without SSH")
+
+    dst = sub.add_parser("dist", help="package local 0.3.0-experimental OEM & bench bundle (SDK + Python wheel + 3 npm .tgz)")
+    dst.add_argument("-o", "--output", help="output directory (default: <workspace>/build/dist)")
+    dst.add_argument("--preset", choices=remote_verify.LOCAL_PRESETS, default="dev",
+                     help="native CMake preset when --target is not set (default: dev)")
+    dst.add_argument("--target", dest="target_name",
+                     help="optional cross-target profile (e.g. ok3568) to package aarch64 SDK/wheel")
+    dst.add_argument("--skip-web", action="store_true", help="skip packing Web OEM .tgz tarballs")
+    dst.add_argument("--skip-python", action="store_true", help="skip building Python muon_sdk wheel(s)")
+    dst.add_argument("--no-tarball", action="store_true", help="skip creating .tar.gz archive")
+    dst.add_argument("--verify-canary", action="store_true",
+                     help="run isolated /tmp zero-workspace-source canary across C11/C++17, Python, and Web")
+
+    bch = sub.add_parser("bench", help="modular bench slice deployment (daq|daq-pipe|slowctrl|full) and 3-layer diagnostics")
+    bchs = bch.add_subparsers(dest="bench_cmd", required=True)
+    bch_dep = bchs.add_parser("deploy", help="deploy minimal slice bundle to ~/muon-bench/ and print handoff card")
+    bch_dep.add_argument("host", nargs="?", default="localhost",
+                         help="target host alias or 'localhost' (default: localhost)")
+    bch_dep.add_argument("--profile", choices=bench.VALID_BENCH_PROFILES, default="daq",
+                         help="minimal slice profile to deploy (default: daq)")
+    bch_dep.add_argument("--dest", default=bench.DEFAULT_BENCH_DEST,
+                         help=f"target directory (default: {bench.DEFAULT_BENCH_DEST})")
+    bch_dep.add_argument("--preset", choices=remote_verify.LOCAL_PRESETS, default="dev",
+                         help="CMake build preset (default: dev)")
+    bch_dep.add_argument("--with-gateway", action="store_true",
+                         help="also start muon_gatewayd (--bench-direct-domain-rpc) on daq/slowctrl slices")
+    bch_dep.add_argument("--port", type=int, default=8080, help="HTTP gateway port (default: 8080)")
+    bch_dep.add_argument("--domain", default="hv",
+                         help="slow-control domain instance for --profile slowctrl (default: hv)")
+    bch_dep.add_argument("--board-mode", choices=("fx3", "mock"), default="fx3",
+                         help="muon_daqd --mode value (default: fx3; use mock for offline rehearsal)")
+    bch_dep.add_argument("--board-variant", default="", help="optional muon_daqd --board-variant override")
+    bch_dep.add_argument("--replay", default="", help="optional .mcap input file for daq-pipe replay mode")
+    bch_dep.add_argument("--no-start", action="store_true", help="stage files without starting daemons")
+    bch_dep.add_argument("--dry-run", action="store_true", help="print manifest and handoff card without deploying")
+
+    for sub_name, sub_help in (
+        ("status", "inspect live daemon PIDs, sockets, and active slice on bench host"),
+        ("diagnose", "run 3-layer hardware/process/log first-aid diagnosis"),
+        ("stop", "gracefully stop all active slice daemons on bench host"),
+        ("restart", "restart active slice daemons on bench host"),
+    ):
+        sp = bchs.add_parser(sub_name, help=sub_help)
+        sp.add_argument("host", nargs="?", default="localhost")
+        sp.add_argument("--dest", default=bench.DEFAULT_BENCH_DEST)
+        if sub_name in ("status", "diagnose"):
+            sp.add_argument("--json", action="store_true", dest="as_json")
+
+    bch_logs = bchs.add_parser("logs", help="show recent daemon log lines from <dest>/logs/")
+    bch_logs.add_argument("host", nargs="?", default="localhost")
+    bch_logs.add_argument("--dest", default=bench.DEFAULT_BENCH_DEST)
+    bch_logs.add_argument("--daemon", default="", help="specific daemon name (e.g. daqd, online_pipe)")
+    bch_logs.add_argument("-n", "--lines", type=int, default=40)
     return ap
 
 
@@ -458,6 +511,47 @@ def main(argv=None):
                     dry_run=args.dry_run,
                 )
                 return 0
+        if args.cmd == "dist":
+            res = dist.build_dist(
+                ws,
+                output_dir=args.output,
+                preset=args.preset,
+                target_name=args.target_name,
+                skip_web=args.skip_web,
+                skip_python=args.skip_python,
+                create_tarball=not args.no_tarball,
+                verify_canary=args.verify_canary,
+            )
+            print(f"dist ready: {res['bundle_dir']}")
+            return 0
+        if args.cmd == "bench":
+            if args.bench_cmd == "deploy":
+                bench.bench_deploy(
+                    ws,
+                    host=args.host,
+                    profile=args.profile,
+                    dest=args.dest,
+                    preset=args.preset,
+                    with_gateway=args.with_gateway,
+                    gateway_port=args.port,
+                    domain=args.domain,
+                    board_mode=args.board_mode,
+                    board_variant=args.board_variant,
+                    replay_file=args.replay,
+                    no_start=args.no_start,
+                    dry_run=args.dry_run,
+                )
+                return 0
+            if args.bench_cmd in ("status", "diagnose"):
+                extra = ("--json",) if args.as_json else ()
+                return bench.run_benchctl(ws, args.bench_cmd, host=args.host, dest=args.dest, extra_args=extra)
+            if args.bench_cmd in ("stop", "restart"):
+                return bench.run_benchctl(ws, args.bench_cmd, host=args.host, dest=args.dest)
+            if args.bench_cmd == "logs":
+                extra = ["-n", str(args.lines)]
+                if args.daemon:
+                    extra.insert(0, args.daemon)
+                return bench.run_benchctl(ws, "logs", host=args.host, dest=args.dest, extra_args=extra)
         if args.cmd == "testdata":
             return _run_testdata(ws, args.args)
     except (WorkspaceError, ValueError, RuntimeError) as e:

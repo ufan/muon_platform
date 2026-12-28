@@ -1,0 +1,159 @@
+# Machine-checked Third-Party Software Bill of Materials (SBOM) & License Policy.
+# Enforced by `muon doctor` (`INV-ARCH-08` in `platform/tools/muon/src/muon_cli/governance.py`)
+# and packaged into `SBOM.json` by `muon dist`.
+#
+# Rules:
+# 1. Every directory under `platform/third_party/` MUST appear in `vendored` with a permissive
+#    or file-level weak-copyleft SPDX expression (no GPL/AGPL static or header-only code).
+# 2. Any LGPL runtime library (`libmodbus`, `libusb-1.0`) MUST stay strictly `dynamic_only`
+#    (never statically linked via `.a` or `*_STATIC` into Muon executables or SDK `.so` targets).
+schema_version: 1
+updated: "2026-12-28"
+
+vendored:
+  asio:
+    upstream: "chriskohlhoff/asio"
+    version: "1.39.0"
+    spdx: "BSL-1.0"
+    linking: "header_only"
+    consumers: ["backbone", "instrument"]
+  boost_histogram:
+    upstream: "boostorg/histogram"
+    version: "1.87.0"
+    spdx: "BSL-1.0"
+    linking: "header_only"
+    consumers: ["core"]
+  cli11:
+    upstream: "CLIUtils/CLI11"
+    version: "2.3.2"
+    spdx: "BSD-3-Clause"
+    linking: "header_only"
+    consumers: ["core", "daq", "gateway", "instrument"]
+  comms:
+    upstream: "commschamp/comms"
+    version: "5.6"
+    spdx: "MPL-2.0"
+    linking: "header_only"
+    consumers: ["contracts"]
+  eigen3:
+    upstream: "libeigen/eigen"
+    version: "3.4.0"
+    spdx: "MPL-2.0"
+    linking: "header_only"
+    consumers: ["core"]
+  ftxui:
+    upstream: "ArthurSonzogni/FTXUI"
+    version: "5.0.0"
+    spdx: "MIT"
+    linking: "static"
+    consumers: ["daq", "instrument"]
+  hfsm2:
+    upstream: "andrew-gresyk/HFSM2"
+    version: "2.12.1"
+    spdx: "MIT"
+    linking: "header_only"
+    consumers: ["daq", "instrument"]
+  jsoncons:
+    upstream: "danielaparker/jsoncons"
+    version: "0.176.0-6603831"
+    spdx: "BSL-1.0"
+    linking: "header_only"
+    consumers: ["contracts", "core", "instrument"]
+  libhv:
+    upstream: "ithewei/libhv"
+    version: "1.3.4"
+    spdx: "BSD-3-Clause"
+    linking: "static"
+    consumers: ["gateway"]
+  mcap:
+    upstream: "foxglove/mcap"
+    version: "2.2.0"
+    spdx: "MIT"
+    linking: "header_only"
+    consumers: ["core", "daq", "instrument"]
+  nanoarrow:
+    upstream: "apache/arrow-nanoarrow"
+    version: "0.9.0"
+    spdx: "Apache-2.0"
+    linking: "static"
+    consumers: ["core"]
+  nanobind:
+    upstream: "wjakob/nanobind"
+    version: "3.1.0"
+    spdx: "BSD-3-Clause AND MIT"
+    linking: "static"
+    consumers: ["instrument"]
+  psb_sdk:
+    upstream: "jianwei/hvb_firmware"
+    version: "4.0-b86c036"
+    spdx: "Apache-2.0"
+    linking: "header_only"
+    consumers: ["instrument"]
+  quill:
+    upstream: "odygrd/quill"
+    version: "9.0.3"
+    spdx: "MIT"
+    linking: "header_only"
+    consumers: ["backbone", "daq", "gateway", "instrument"]
+  rapidcsv:
+    upstream: "d99kris/rapidcsv"
+    version: "9.09"
+    spdx: "BSD-3-Clause"
+    linking: "header_only"
+    consumers: ["core"]
+  readerwriterqueue:
+    upstream: "cameron314/readerwriterqueue"
+    version: "1.0.6-07abad5"
+    spdx: "BSD-2-Clause"
+    linking: "header_only"
+    consumers: ["backbone", "daq"]
+  sqlitecpp:
+    upstream: "SRombauts/SQLiteCpp"
+    version: "4.0.0"
+    spdx: "MIT"
+    linking: "static"
+    consumers: ["core", "instrument"]
+  tomlplusplus:
+    upstream: "marzer/tomlplusplus"
+    version: "3.4.0-9cd09ed"
+    spdx: "MIT"
+    linking: "header_only"
+    consumers: ["core", "daq", "gateway", "instrument"]
+
+system_runtime:
+  libmodbus:
+    spdx: "LGPL-2.1-or-later"
+    linking: "dynamic_only"
+    soname_pattern: "libmodbus.so"
+    consumers: ["instrument"]
+  libusb-1.0:
+    spdx: "LGPL-2.1-or-later"
+    linking: "dynamic_only"
+    soname_pattern: "libusb-1.0.so"
+    optional_addon: true
+    consumers: ["daq", "instrument"]
+  libzmq:
+    spdx: "MPL-2.0"
+    linking: "dynamic"
+    soname_pattern: "libzmq.so"
+    consumers: ["backbone"]
+  protobuf:
+    spdx: "BSD-3-Clause"
+    linking: "dynamic"
+    soname_pattern: "libprotobuf.so"
+    consumers: ["contracts", "backbone", "daq", "gateway", "instrument"]
+  onetbb:
+    spdx: "Apache-2.0"
+    linking: "dynamic"
+    soname_pattern: "libtbb.so"
+    consumers: ["core", "instrument"]
+  sqlite3:
+    spdx: "blessing"
+    linking: "dynamic"
+    soname_pattern: "libsqlite3.so"
+    consumers: ["core", "instrument"]
+  zstd:
+    spdx: "BSD-3-Clause"
+    linking: "dynamic"
+    soname_pattern: "libzstd.so"
+    consumers: ["core", "daq", "instrument"]

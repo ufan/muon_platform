@@ -23,6 +23,9 @@ programmatic checks:
   - INV-ARCH-07: Single-source `Muon::Observables` & `Muon::Io` Option-A export purity (permanent
                  retirement of `ui/desktop/src/export_writers.{hh,cc}` and zero DIY Parquet/ROOT
                  binary container byte-packers outside `core/io/`).
+  - INV-ARCH-08: Third-party SBOM manifest (`platform/third_party/LICENSES.yml`) 1:1 coverage and
+                 strict dynamic-linking boundary (`dynamic_only`) for LGPL dependencies (`libmodbus`,
+                 `libusb-1.0`), forbidding static `.a` linkage or unapproved GPL/AGPL vendoring.
 
 Baseline items listed in `tech_debt_ledger.yml` (`status: open | in_progress`) with matching
 `quarantined_checks` keys surface visibly as `[--]` advisories without masking ANY new regression,
@@ -751,6 +754,148 @@ def _check_observables_and_io_unification(ws, quarantines):
     return findings, True
 
 
+RE_FORBIDDEN_COPYLEFT_SPDX = re.compile(r"(?<![A-Za-z0-9-])(?:A?GPL)-[0-9]", re.IGNORECASE)
+RE_STATIC_LGPL_LINK = re.compile(
+    r"\b(?:libmodbus\.a|libusb-1\.0\.a|libusb\.a|MODBUS_STATIC_LIBRARIES|LIBUSB_STATIC_LIBRARIES)\b"
+)
+
+
+def _check_sbom_and_lgpl_boundaries(ws, quarantines):
+    """INV-ARCH-08: verify platform/third_party/LICENSES.yml 1:1 SBOM coverage & LGPL dynamic-only boundary."""
+    if not ws.hub:
+        return [], False
+    tp_dir = os.path.join(ws.hub.abspath, "third_party")
+    if not os.path.isdir(tp_dir):
+        return [], False
+
+    findings = []
+    lic_file = os.path.join(tp_dir, "LICENSES.yml")
+    if not os.path.isfile(lic_file):
+        findings.append(_finding(
+            "INV-ARCH-08:missing_manifest",
+            "INV-ARCH-08",
+            "missing third-party SBOM manifest platform/third_party/LICENSES.yml",
+            "document every platform/third_party/<dir> and system runtime dependency in platform/third_party/LICENSES.yml",
+            quarantines,
+        ))
+        return findings, True
+
+    try:
+        doc = yaml.safe_load(open(lic_file, encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        findings.append(_finding(
+            "INV-ARCH-08:invalid_yaml",
+            "INV-ARCH-08",
+            f"platform/third_party/LICENSES.yml unreadable YAML ({exc})",
+            "fix YAML syntax in platform/third_party/LICENSES.yml",
+            quarantines,
+        ))
+        return findings, True
+
+    vendored = doc.get("vendored")
+    sys_rt = doc.get("system_runtime")
+    if not isinstance(vendored, dict) or not isinstance(sys_rt, dict):
+        findings.append(_finding(
+            "INV-ARCH-08:schema",
+            "INV-ARCH-08",
+            "platform/third_party/LICENSES.yml must define mapping sections `vendored` and `system_runtime`",
+            "restore `vendored:` and `system_runtime:` mappings in LICENSES.yml",
+            quarantines,
+        ))
+        return findings, True
+
+    actual_dirs = {
+        d for d in os.listdir(tp_dir)
+        if not d.startswith(".") and os.path.isdir(os.path.join(tp_dir, d))
+    }
+    declared_dirs = set(vendored.keys())
+    for missing_dir in sorted(actual_dirs - declared_dirs):
+        findings.append(_finding(
+            f"INV-ARCH-08:unlisted_vendor:{missing_dir}",
+            "INV-ARCH-08",
+            f"vendored directory platform/third_party/{missing_dir} is missing from LICENSES.yml",
+            f"add `{missing_dir}:` (upstream, version, spdx, linking, consumers) to platform/third_party/LICENSES.yml",
+            quarantines,
+        ))
+    for stale_dir in sorted(declared_dirs - actual_dirs):
+        findings.append(_finding(
+            f"INV-ARCH-08:stale_vendor:{stale_dir}",
+            "INV-ARCH-08",
+            f"LICENSES.yml lists removed directory platform/third_party/{stale_dir}",
+            f"remove `{stale_dir}:` from platform/third_party/LICENSES.yml",
+            quarantines,
+        ))
+
+    for name, meta in sorted(vendored.items()):
+        if not isinstance(meta, dict):
+            findings.append(_finding(
+                f"INV-ARCH-08:vendor_entry:{name}",
+                "INV-ARCH-08",
+                f"LICENSES.yml vendored.{name} must be a mapping",
+                "provide upstream, version, spdx, linking, and consumers",
+                quarantines,
+            ))
+            continue
+        spdx = str(meta.get("spdx") or "").strip()
+        if not spdx or not meta.get("version") or not meta.get("linking"):
+            findings.append(_finding(
+                f"INV-ARCH-08:vendor_fields:{name}",
+                "INV-ARCH-08",
+                f"LICENSES.yml vendored.{name} missing required version/spdx/linking metadata",
+                "populate version, spdx, and linking fields",
+                quarantines,
+            ))
+        elif RE_FORBIDDEN_COPYLEFT_SPDX.search(spdx):
+            findings.append(_finding(
+                f"INV-ARCH-08:forbidden_spdx:{name}",
+                "INV-ARCH-08",
+                f"vendored dependency `{name}` carries restricted copyleft license `{spdx}`",
+                "replace with a permissive/MPL/BSL library or keep LGPL strictly external & dynamic_only",
+                quarantines,
+            ))
+
+    for lgpl_dep in ("libmodbus", "libusb-1.0"):
+        meta = sys_rt.get(lgpl_dep)
+        if not isinstance(meta, dict) or meta.get("linking") != "dynamic_only":
+            findings.append(_finding(
+                f"INV-ARCH-08:lgpl_policy:{lgpl_dep}",
+                "INV-ARCH-08",
+                f"LICENSES.yml system_runtime.{lgpl_dep} must be declared with `linking: dynamic_only`",
+                "keep LGPL dependencies external with `linking: dynamic_only`",
+                quarantines,
+            ))
+
+    roots = [os.path.join(ws.hub.abspath, "cmake")]
+    for r in ws.repos:
+        if r.is_dev and r.cloned and r.path in CPP_PRODUCT_REPOS:
+            roots.append(r.abspath)
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not _should_skip_dir(d)]
+            for fn in sorted(filenames):
+                if fn != "CMakeLists.txt" and not fn.endswith((".cmake", ".cmake.in")):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                try:
+                    raw = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                stripped = "\n".join(line.split("#", 1)[0] for line in raw.splitlines())
+                m = RE_STATIC_LGPL_LINK.search(stripped)
+                if m:
+                    findings.append(_finding(
+                        f"INV-ARCH-08:static_lgpl:{rel}",
+                        "INV-ARCH-08",
+                        f"CMake links static LGPL archive/variable `{m.group(0)}` in {rel}",
+                        "link LGPL libraries (libmodbus, libusb-1.0) strictly as shared `.so` targets",
+                        quarantines,
+                    ))
+    return findings, True
+
+
 def run_doctor_checks(ws, check, advise):
     """Run all governance & architecture invariants and report through `muon doctor` callbacks."""
     quarantines, ledger_errors, ledger_present = load_ledger(ws)
@@ -775,6 +920,7 @@ def run_doctor_checks(ws, check, advise):
     f_arch5, arch5_ran = _check_cmake_hygiene(ws, quarantines)
     f_arch6, arch6_ran = _check_control_plane_and_contracts_codegen(ws, quarantines)
     f_arch7, arch7_ran = _check_observables_and_io_unification(ws, quarantines)
+    f_arch8, arch8_ran = _check_sbom_and_lgpl_boundaries(ws, quarantines)
 
     groups = [
         ("INV-GOV-01", "OpenSpec trunk & dependency integrity", f_gov1, True),
@@ -787,6 +933,7 @@ def run_doctor_checks(ws, check, advise):
         ("INV-ARCH-05", "no configure-time nested builds or hardcoded developer paths in CMake", f_arch5, arch5_ran),
         ("INV-ARCH-06", "control-plane unification & .proto -> @muon/contracts codegen parity", f_arch6, arch6_ran),
         ("INV-ARCH-07", "single-source Muon::Observables/Muon::Io & zero DIY binary exporters", f_arch7, arch7_ran),
+        ("INV-ARCH-08", "third-party SBOM coverage & LGPL dynamic-linking boundary", f_arch8, arch8_ran),
     ]
     for inv_id, label, items, ran in groups:
         if not ran:

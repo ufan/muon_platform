@@ -286,3 +286,42 @@ def test_inv_arch_06_proto_contracts_sync_unbuilt_and_built(tmp_path):
     )
     oks, _ = _run_checks(ws)
     assert all(ok for ok, _, _ in oks), oks
+
+
+def test_inv_arch_08_sbom_and_lgpl_dynamic_boundary(tmp_path):
+    top = tmp_path / "ws"
+    ws = _make_ws(tmp_path, ledger_items=[])
+    os.makedirs(top / "platform" / "third_party" / "hfsm2", exist_ok=True)
+    _write(
+        str(top / "platform" / "third_party" / "LICENSES.yml"),
+        yaml.safe_dump({
+            "schema_version": 1,
+            "vendored": {
+                "hfsm2": {
+                    "upstream": "andrew-gresyk/HFSM2",
+                    "version": "2.12.1",
+                    "spdx": "MIT",
+                    "linking": "header_only",
+                    "consumers": ["instrument"],
+                }
+            },
+            "system_runtime": {
+                "libmodbus": {"spdx": "LGPL-2.1-or-later", "linking": "dynamic_only"},
+                "libusb-1.0": {"spdx": "LGPL-2.1-or-later", "linking": "dynamic_only"},
+            },
+        }),
+    )
+    ws = Workspace(topdir=str(top))
+    oks, _ = _run_checks(ws)
+    assert all(ok for ok, _, _ in oks), oks
+
+    # Unlisted vendored directory must fail INV-ARCH-08.
+    os.makedirs(top / "platform" / "third_party" / "mystery_lib", exist_ok=True)
+    oks, _ = _run_checks(ws)
+    assert any((not ok) and "INV-ARCH-08" in m and "mystery_lib" in m for ok, m, _ in oks), oks
+    os.rmdir(top / "platform" / "third_party" / "mystery_lib")
+
+    # Static LGPL archive in CMakeLists.txt must fail INV-ARCH-08.
+    _write(str(top / "core" / "CMakeLists.txt"), "target_link_libraries(foo PRIVATE libmodbus.a)\n")
+    oks, _ = _run_checks(ws)
+    assert any((not ok) and "INV-ARCH-08" in m and "libmodbus.a" in m for ok, m, _ in oks), oks

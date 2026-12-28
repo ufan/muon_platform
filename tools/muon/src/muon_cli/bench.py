@@ -1,0 +1,1077 @@
+"""Modular Bench Slice Deployment & 3-Layer First-Aid Diagnostics (`muon bench`).
+
+Deploys only the minimal vertical slice matching the engineer's goal (`daq`, `daq-pipe`,
+`slowctrl`, or `full`) into a deterministic layout (`~/muon-bench/` by default) with:
+  - `DEPLOYMENT.json` (slice profile, deployed UTC, Git SHAs, active daemons, endpoints)
+  - `env.sh` (`source ~/muon-bench/env.sh` for zero-flag CLI/Python manual maneuvering)
+  - `benchctl` (standalone on-target Python 3 lifecycle & 3-layer `diagnose` script)
+  - Mandatory 5-item Bench Handoff Card printed after every deployment.
+"""
+
+import datetime
+import json
+import os
+import shlex
+import shutil
+import subprocess
+
+from . import dist, ops, target, worktrees
+from .workspace import WorkspaceError
+
+VALID_BENCH_PROFILES = ("daq", "daq-pipe", "slowctrl", "full")
+VALID_SLOWCTRL_DOMAINS = ("hv", "lv", "gas", "env", "vibration", "pose")
+DEFAULT_BENCH_DEST = "~/muon-bench"
+
+
+def resolve_slice_repos(profile, *, with_gateway=False):
+    """Return the minimal set of repositories required for `profile`."""
+    if profile not in VALID_BENCH_PROFILES:
+        raise ValueError(
+            f"invalid bench profile '{profile}' (valid: {', '.join(VALID_BENCH_PROFILES)})"
+        )
+    if profile == "daq":
+        base = ["contracts", "backbone", "daq"]
+        if with_gateway:
+            base.extend(["gateway", "ui"])
+        return base
+    if profile == "daq-pipe":
+        return ["contracts", "backbone", "core", "daq", "gateway", "instrument", "ui"]
+    if profile == "slowctrl":
+        base = ["contracts", "backbone", "core", "daq", "instrument"]
+        if with_gateway:
+            base.extend(["gateway", "ui"])
+        return base
+    return ["contracts", "backbone", "core", "daq", "gateway", "instrument", "ui"]
+
+
+def is_local_host(host):
+    return (not host) or host in ("localhost", "127.0.0.1", "local")
+
+
+def build_slice_daemon_specs(
+    profile,
+    *,
+    with_gateway=False,
+    domain="hv",
+    board_mode="fx3",
+    board_variant="",
+    replay_file="",
+    gateway_port=8080,
+    gateway_bind="0.0.0.0",
+):
+    """Build ordered daemon launch specs relative to `<dest>` (`$BENCH_DIR`)."""
+    if profile not in VALID_BENCH_PROFILES:
+        raise ValueError(f"unsupported profile '{profile}'")
+    use_gw = with_gateway or profile in ("daq-pipe", "full")
+    specs = []
+
+    if profile in ("daq", "daq-pipe", "full"):
+        if profile == "daq-pipe" and replay_file:
+            specs.append({
+                "name": "replay",
+                "binary": "bin/muon_replay",
+                "args": [
+                    "--input", replay_file,
+                    "--rpc-endpoint", "ipc://{run_dir}/muon_daq_rpc.ipc",
+                    "--state-endpoint", "ipc://{run_dir}/muon_daq_state.ipc",
+                    "--slab-endpoint", "ipc://{run_dir}/muon_daq_raw.ipc",
+                    "--loop",
+                ],
+                "rpc_socket": "{run_dir}/muon_daq_rpc.ipc",
+                "state_socket": "{run_dir}/muon_daq_state.ipc",
+                "log_file": "{logs_dir}/replay.log",
+            })
+        else:
+            daq_args = [
+                "--mode", board_mode,
+                "--output-dir", "{data_dir}/raw",
+                "--rpc-endpoint", "ipc://{run_dir}/muon_daq_rpc.ipc",
+                "--state-endpoint", "ipc://{run_dir}/muon_daq_state.ipc",
+                "--slab-endpoint", "ipc://{run_dir}/muon_daq_raw.ipc",
+            ]
+            if board_variant:
+                daq_args.extend(["--board-variant", board_variant])
+            if board_mode == "mock":
+                daq_args.extend([
+                    "--mock-fixture", "{bench_dir}/share/muon_daq/fixtures/f2_cosmic_t0.dat",
+                    "--mock-loop",
+                    "--mock-rate-hz", "100",
+                ])
+            if profile != "full":
+                daq_args.append("--no-require-lease")
+            specs.append({
+                "name": "daqd",
+                "binary": "bin/muon_daqd",
+                "args": daq_args,
+                "rpc_socket": "{run_dir}/muon_daq_rpc.ipc",
+                "state_socket": "{run_dir}/muon_daq_state.ipc",
+                "log_file": "{logs_dir}/daqd.log",
+            })
+
+    if profile in ("daq-pipe", "full"):
+        specs.append({
+            "name": "online_pipe",
+            "binary": "bin/muon_online_pipe",
+            "args": [
+                "--config", "{config_dir}/pipeline.toml",
+                "--slab-endpoint", "ipc://{run_dir}/muon_daq_raw.ipc",
+                "--daq-state", "ipc://{run_dir}/muon_daq_state.ipc",
+                "--rpc-endpoint", "ipc://{run_dir}/muon_pipe_rpc.ipc",
+                "--state-pub", "ipc://{run_dir}/muon_pipe_state.ipc",
+                "--tracks-out", "{data_dir}/tracks/tracks.mcap",
+                "--tracks-max-retained-segments", "24",
+            ],
+            "rpc_socket": "{run_dir}/muon_pipe_rpc.ipc",
+            "state_socket": "{run_dir}/muon_pipe_state.ipc",
+            "log_file": "{logs_dir}/online_pipe.log",
+        })
+
+    if profile == "slowctrl":
+        if domain not in VALID_SLOWCTRL_DOMAINS and "/" not in domain:
+            raise ValueError(
+                f"invalid slowctrl domain '{domain}' (expected one of {', '.join(VALID_SLOWCTRL_DOMAINS)} or <type>/<inst>)"
+            )
+        dom_slug = domain.replace("/", "_")
+        specs.append({
+            "name": f"domaind_{dom_slug}",
+            "binary": "bin/muon_domaind",
+            "args": [
+                "--domain", domain,
+                "--device-map", "{config_dir}/device_map.toml",
+                "--rpc-endpoint", f"ipc://{{run_dir}}/muon_{dom_slug}_rpc.ipc",
+                "--state-endpoint", f"ipc://{{run_dir}}/muon_{dom_slug}_state.ipc",
+                "--no-require-lease",
+            ],
+            "rpc_socket": f"{{run_dir}}/muon_{dom_slug}_rpc.ipc",
+            "state_socket": f"{{run_dir}}/muon_{dom_slug}_state.ipc",
+            "log_file": f"{{logs_dir}}/domaind_{dom_slug}.log",
+        })
+
+    if profile == "full":
+        specs.append({
+            "name": "telem_tap",
+            "binary": "bin/muon_telem_tap",
+            "args": [
+                "--state-sub", "ipc://{run_dir}/muon_daq_state.ipc",
+                "--state-sub", "ipc://{run_dir}/muon_pipe_state.ipc",
+                "--state-sub", "ipc://{run_dir}/muon_station_state.ipc",
+                "--history-rpc", "ipc://{run_dir}/muon_telem_tap_rpc.ipc",
+                "--sqlite-spool", "{data_dir}/telem_rollups.sqlite",
+                "--max-sqlite-rows", "200000",
+            ],
+            "rpc_socket": "{run_dir}/muon_telem_tap_rpc.ipc",
+            "state_socket": "",
+            "log_file": "{logs_dir}/telem_tap.log",
+        })
+        specs.append({
+            "name": "stationd",
+            "binary": "bin/muon_stationd",
+            "args": [
+                "--config-dir", "{config_dir}",
+                "--work-dir", "{data_dir}/station_work",
+                "--rpc-endpoint", "ipc://{run_dir}/muon_station_rpc.ipc",
+                "--state-endpoint", "ipc://{run_dir}/muon_station_state.ipc",
+                "--daq-rpc", "ipc://{run_dir}/muon_daq_rpc.ipc",
+                "--daq-state", "ipc://{run_dir}/muon_daq_state.ipc",
+                "--pipe-rpc", "ipc://{run_dir}/muon_pipe_rpc.ipc",
+                "--pipe-state", "ipc://{run_dir}/muon_pipe_state.ipc",
+            ],
+            "rpc_socket": "{run_dir}/muon_station_rpc.ipc",
+            "state_socket": "{run_dir}/muon_station_state.ipc",
+            "log_file": "{logs_dir}/stationd.log",
+        })
+
+    if use_gw:
+        specs.append({
+            "name": "gatewayd",
+            "binary": "bin/muon_gatewayd",
+            "args": [
+                "--config", "{config_dir}/gateway.toml",
+                "--host", gateway_bind,
+                "--port", str(int(gateway_port)),
+            ],
+            "rpc_socket": "",
+            "state_socket": "",
+            "http_port": int(gateway_port),
+            "log_file": "{logs_dir}/gatewayd.log",
+        })
+
+    return specs
+
+
+def render_gateway_toml(
+    profile,
+    *,
+    bench_dir_expr,
+    gateway_bind="0.0.0.0",
+    gateway_port=8080,
+    domain="hv",
+    descriptor_rel="share/muon_contracts/contracts.pb.bin",
+    web_rel="share/muon_gateway/web",
+):
+    """Render a slice-scoped `gateway.toml` (`bench_direct_domain_rpc = true` only when `profile != 'full'`)."""
+    bench_direct = "true" if profile != "full" else "false"
+    run_dir = f"{bench_dir_expr}/run"
+    state_eps = []
+    topics = []
+    rpc_lines = []
+
+    if profile in ("daq", "daq-pipe", "full"):
+        state_eps.append(f"ipc://{run_dir}/muon_daq_state.ipc")
+        topics.append("daq/")
+        rpc_lines.append(f'daq = "ipc://{run_dir}/muon_daq_rpc.ipc"')
+    if profile in ("daq-pipe", "full"):
+        state_eps.append(f"ipc://{run_dir}/muon_pipe_state.ipc")
+        topics.extend(["pipeline/", "state/pipeline/"])
+        rpc_lines.append(f'pipeline = "ipc://{run_dir}/muon_pipe_rpc.ipc"')
+    if profile == "slowctrl":
+        dom_slug = domain.replace("/", "_")
+        state_eps.append(f"ipc://{run_dir}/muon_{dom_slug}_state.ipc")
+        topics.append("domains/")
+        rpc_lines.append(f'"{domain}" = "ipc://{run_dir}/muon_{dom_slug}_rpc.ipc"')
+    if profile == "full":
+        state_eps.append(f"ipc://{run_dir}/muon_station_state.ipc")
+        topics.extend(["instrument/", "station/", "domains/", "regime/"])
+        rpc_lines.append(f'instrument = "ipc://{run_dir}/muon_station_rpc.ipc"')
+        rpc_lines.append(f'config = "ipc://{run_dir}/muon_station_rpc.ipc"')
+        rpc_lines.append(f'telem_tap = "ipc://{run_dir}/muon_telem_tap_rpc.ipc"')
+
+    default_app = "workbench" if profile != "full" else "operator"
+    state_arr = ", ".join(json.dumps(x) for x in state_eps)
+    topic_arr = ", ".join(json.dumps(x) for x in topics)
+    rpc_block = "\n".join(rpc_lines)
+
+    return (
+        "schema_version = 1\n"
+        f'station_id = "bench-{profile}"\n\n'
+        "[http]\n"
+        f'bind_host = "{gateway_bind}"\n'
+        f"bind_port = {int(gateway_port)}\n"
+        "worker_threads = 2\n"
+        f'web_root = "{bench_dir_expr}/{web_rel}"\n'
+        f'bundle_stage_dir = "{bench_dir_expr}/run"\n'
+        f"bench_direct_domain_rpc = {bench_direct}\n"
+        f'slice_profile = "{profile}"\n\n'
+        "[backbone]\n"
+        f'descriptor_file = "{bench_dir_expr}/{descriptor_rel}"\n'
+        f"state_endpoints = [{state_arr}]\n"
+        f"steady_state_topics = [{topic_arr}]\n\n"
+        "[backbone.rpc_endpoints]\n"
+        f"{rpc_block}\n\n"
+        "[ui]\n"
+        f'station_label = "Muon Bench ({profile})"\n'
+        f'default_app = "{default_app}"\n'
+    )
+
+
+def render_env_sh():
+    return """#!/usr/bin/env sh
+# Source this file for zero-flag manual bench control:
+#   source ~/muon-bench/env.sh
+BENCH_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE:-$0}")" && pwd)"
+export MUON_BENCH_DIR="$BENCH_DIR"
+export PATH="$BENCH_DIR/bin:$PATH"
+export LD_LIBRARY_PATH="$BENCH_DIR/lib:$BENCH_DIR/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PYTHONPATH="$BENCH_DIR/lib/python:$BENCH_DIR/python_site${PYTHONPATH:+:$PYTHONPATH}"
+export MUON_IPC_DIR="$BENCH_DIR/run"
+if [ -f "$BENCH_DIR/run/muon_daq_rpc.ipc" ] || [ -f "$BENCH_DIR/DEPLOYMENT.json" ]; then
+  export MUON_DAQ_RPC="ipc://$BENCH_DIR/run/muon_daq_rpc.ipc"
+  export MUON_DAQ_STATE="ipc://$BENCH_DIR/run/muon_daq_state.ipc"
+  export MUON_DAQ_SLAB="ipc://$BENCH_DIR/run/muon_daq_raw.ipc"
+  export MUON_PIPE_RPC="ipc://$BENCH_DIR/run/muon_pipe_rpc.ipc"
+  export MUON_PIPE_STATE="ipc://$BENCH_DIR/run/muon_pipe_state.ipc"
+  export MUON_STATION_RPC="ipc://$BENCH_DIR/run/muon_station_rpc.ipc"
+  export MUON_STATION_STATE="ipc://$BENCH_DIR/run/muon_station_state.ipc"
+fi
+if [ -f "$BENCH_DIR/config/gateway_url.txt" ]; then
+  export MUON_GATEWAY_URL="$(cat "$BENCH_DIR/config/gateway_url.txt")"
+fi
+"""
+
+
+def render_benchctl_script():
+    """Return standalone pure-Python 3 `benchctl` installed onto the target bench host."""
+    return """#!/usr/bin/env python3
+\"\"\"Standalone on-target lifecycle & 3-layer first-aid diagnostic controller (`benchctl`).\"\"\"
+
+import argparse
+import glob
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
+MANIFEST_PATH = os.path.join(BENCH_DIR, "DEPLOYMENT.json")
+
+
+def load_manifest():
+    if not os.path.isfile(MANIFEST_PATH):
+        raise SystemExit(f"error: missing {MANIFEST_PATH}")
+    with open(MANIFEST_PATH, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def runtime_env(manifest):
+    env = dict(os.environ)
+    run_dir = os.path.join(BENCH_DIR, "run")
+    env["MUON_BENCH_DIR"] = BENCH_DIR
+    env["PATH"] = f"{os.path.join(BENCH_DIR, 'bin')}:{env.get('PATH', '/usr/bin:/bin')}"
+    env["LD_LIBRARY_PATH"] = ":".join(
+        p for p in (
+            os.path.join(BENCH_DIR, "lib"),
+            os.path.join(BENCH_DIR, "lib64"),
+            env.get("LD_LIBRARY_PATH", ""),
+        ) if p
+    )
+    env["PYTHONPATH"] = ":".join(
+        p for p in (
+            os.path.join(BENCH_DIR, "lib", "python"),
+            os.path.join(BENCH_DIR, "python_site"),
+            env.get("PYTHONPATH", ""),
+        ) if p
+    )
+    env["MUON_IPC_DIR"] = run_dir
+    env["MUON_DAQ_RPC"] = f"ipc://{run_dir}/muon_daq_rpc.ipc"
+    env["MUON_DAQ_STATE"] = f"ipc://{run_dir}/muon_daq_state.ipc"
+    env["MUON_DAQ_SLAB"] = f"ipc://{run_dir}/muon_daq_raw.ipc"
+    env["MUON_PIPE_RPC"] = f"ipc://{run_dir}/muon_pipe_rpc.ipc"
+    env["MUON_PIPE_STATE"] = f"ipc://{run_dir}/muon_pipe_state.ipc"
+    if manifest.get("gateway_url"):
+        env["MUON_GATEWAY_URL"] = manifest["gateway_url"]
+    return env
+
+
+def expand_placeholders(val):
+    return val.format(
+        bench_dir=BENCH_DIR,
+        run_dir=os.path.join(BENCH_DIR, "run"),
+        logs_dir=os.path.join(BENCH_DIR, "logs"),
+        data_dir=os.path.join(BENCH_DIR, "data"),
+        config_dir=os.path.join(BENCH_DIR, "config"),
+    )
+
+
+def pid_file(name):
+    return os.path.join(BENCH_DIR, "run", f"{name}.pid")
+
+
+def read_alive_pid(name):
+    pf = pid_file(name)
+    if not os.path.isfile(pf):
+        return None
+    try:
+        pid = int(open(pf, encoding="utf-8").read().strip())
+        os.kill(pid, 0)
+        return pid
+    except (ValueError, OSError):
+        return None
+
+
+def cmd_start(manifest):
+    for d in ("run", "logs", "data", "data/raw", "data/tracks"):
+        os.makedirs(os.path.join(BENCH_DIR, d), exist_ok=True)
+    env = runtime_env(manifest)
+    ok_all = True
+    for spec in manifest.get("daemons", []):
+        name = spec["name"]
+        alive = read_alive_pid(name)
+        if alive:
+            print(f"  [running] {name:14} pid={alive}")
+            continue
+        exe = os.path.join(BENCH_DIR, spec["binary"])
+        args = [expand_placeholders(a) for a in spec.get("args", [])]
+        lpath = expand_placeholders(spec["log_file"])
+        for sock_key in ("rpc_socket", "state_socket"):
+            sp = expand_placeholders(spec.get(sock_key) or "")
+            if sp and os.path.exists(sp):
+                try:
+                    os.unlink(sp)
+                except OSError:
+                    pass
+        with open(lpath, "a", encoding="utf-8") as lfh:
+            lfh.write(f"\\n=== benchctl start {name} ({time.strftime('%Y-%m-%dT%H:%M:%S%z')}) ===\\n")
+            lfh.flush()
+            proc = subprocess.Popen(
+                [exe, *args],
+                cwd=BENCH_DIR,
+                env=env,
+                stdout=lfh,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        with open(pid_file(name), "w", encoding="utf-8") as pfh:
+            pfh.write(f"{proc.pid}\\n")
+        time.sleep(0.35)
+        if proc.poll() is not None:
+            ok_all = False
+            print(f"  [FAILED]  {name:14} exited early (rc={proc.returncode}); see {lpath}")
+        else:
+            print(f"  [started] {name:14} pid={proc.pid} log={os.path.relpath(lpath, BENCH_DIR)}")
+    return 0 if ok_all else 1
+
+
+def cmd_stop(manifest):
+    for spec in reversed(manifest.get("daemons", [])):
+        name = spec["name"]
+        pid = read_alive_pid(name)
+        if pid is None:
+            print(f"  [stopped] {name:14}")
+        else:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                try:
+                    os.kill(pid, 0)
+                    time.sleep(0.1)
+                except OSError:
+                    break
+            else:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            print(f"  [stopped] {name:14} (was pid={pid})")
+        pf = pid_file(name)
+        if os.path.exists(pf):
+            try:
+                os.unlink(pf)
+            except OSError:
+                pass
+    return 0
+
+
+def collect_status(manifest):
+    daemons = []
+    for spec in manifest.get("daemons", []):
+        name = spec["name"]
+        pid = read_alive_pid(name)
+        rpc_sock = expand_placeholders(spec.get("rpc_socket") or "")
+        daemons.append({
+            "name": name,
+            "alive": pid is not None,
+            "pid": pid,
+            "rpc_socket": rpc_sock,
+            "rpc_socket_present": bool(rpc_sock and os.path.exists(rpc_sock)),
+            "log_file": expand_placeholders(spec.get("log_file") or ""),
+        })
+    return {
+        "bench_dir": BENCH_DIR,
+        "profile": manifest.get("profile"),
+        "host": manifest.get("host"),
+        "deployed_utc": manifest.get("deployed_utc"),
+        "gateway_url": manifest.get("gateway_url"),
+        "repositories": manifest.get("repositories", {}),
+        "daemons": daemons,
+    }
+
+
+def cmd_status(manifest, as_json=False):
+    st = collect_status(manifest)
+    if as_json:
+        print(json.dumps(st, indent=2))
+        return 0 if all(d["alive"] for d in st["daemons"]) else 1
+    print(f"bench_dir:    {st['bench_dir']}")
+    print(f"profile:      {st['profile']} (deployed {st['deployed_utc']})")
+    if st.get("gateway_url"):
+        print(f"gateway_url:  {st['gateway_url']}")
+    print("daemons:")
+    for d in st["daemons"]:
+        tag = f"RUNNING pid={d['pid']}" if d["alive"] else "STOPPED"
+        sock = f" socket={'ok' if d['rpc_socket_present'] else 'missing'}" if d["rpc_socket"] else ""
+        print(f"  - {d['name']:14} {tag:18}{sock} log={os.path.relpath(d['log_file'], BENCH_DIR)}")
+    return 0 if all(d["alive"] for d in st["daemons"]) else 1
+
+
+def probe_usb_and_serial():
+    usb_findings = []
+    for vpath in sorted(glob.glob("/sys/bus/usb/devices/*/idVendor")):
+        try:
+            vid = open(vpath, encoding="utf-8").read().strip().lower()
+        except OSError:
+            continue
+        if vid != "04b4":
+            continue
+        ddir = os.path.dirname(vpath)
+        pid = open(os.path.join(ddir, "idProduct"), encoding="utf-8").read().strip().lower() if os.path.isfile(os.path.join(ddir, "idProduct")) else "?"
+        speed = open(os.path.join(ddir, "speed"), encoding="utf-8").read().strip() if os.path.isfile(os.path.join(ddir, "speed")) else "?"
+        busnum = open(os.path.join(ddir, "busnum"), encoding="utf-8").read().strip() if os.path.isfile(os.path.join(ddir, "busnum")) else ""
+        devnum = open(os.path.join(ddir, "devnum"), encoding="utf-8").read().strip() if os.path.isfile(os.path.join(ddir, "devnum")) else ""
+        devnode = f"/dev/bus/usb/{int(busnum):03d}/{int(devnum):03d}" if busnum.isdigit() and devnum.isdigit() else ""
+        rw_ok = os.access(devnode, os.R_OK | os.W_OK) if devnode and os.path.exists(devnode) else None
+        usb_findings.append({
+            "vid_pid": f"{vid}:{pid}",
+            "sysfs": os.path.basename(ddir),
+            "speed_mbps": speed,
+            "superspeed_ok": speed in ("5000", "10000"),
+            "devnode": devnode,
+            "rw_permission_ok": rw_ok,
+        })
+    serial_ports = []
+    for sp in sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*")):
+        serial_ports.append({"device": sp, "rw_permission_ok": os.access(sp, os.R_OK | os.W_OK)})
+    return usb_findings, serial_ports
+
+
+def cmd_diagnose(manifest, as_json=False):
+    st = collect_status(manifest)
+    usb_list, serial_list = probe_usb_and_serial()
+    data_dir = os.path.join(BENCH_DIR, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    du = shutil.disk_usage(data_dir)
+    free_gib = round(du.free / (1024 ** 3), 2)
+
+    issues = []
+    hints = []
+
+    # Layer 1 checks
+    if st["profile"] in ("daq", "daq-pipe", "full"):
+        for u in usb_list:
+            if not u["superspeed_ok"]:
+                issues.append(f"FX3 USB {u['sysfs']} ({u['vid_pid']}) negotiated {u['speed_mbps']} Mbps (USB 2.0 fallback)")
+                hints.append("Reconnect FX3 to a blue USB 3.0 SuperSpeed port/cable (expected 5000 Mbps).")
+            if u["rw_permission_ok"] is False:
+                issues.append(f"No R/W permission on {u['devnode']}")
+                hints.append("Install 99-muon-fx3.rules udev rule and add user to group `plugdev`.")
+    if st["profile"] in ("slowctrl", "full"):
+        for sp in serial_list:
+            if not sp["rw_permission_ok"]:
+                issues.append(f"No R/W permission on serial port {sp['device']}")
+                hints.append("Add current user to group `dialout` (`sudo usermod -aG dialout $USER`).")
+    if free_gib < 1.0:
+        issues.append(f"Low free disk space in {data_dir}: {free_gib} GiB")
+        hints.append("Clean old captures under ~/muon-bench/data/ before starting high-rate runs.")
+
+    # Layer 2 checks
+    for d in st["daemons"]:
+        if not d["alive"]:
+            issues.append(f"Daemon '{d['name']}' is NOT running")
+            hints.append(f"Inspect `{os.path.relpath(d['log_file'], BENCH_DIR)}` via `./benchctl logs {d['name']}` and run `./benchctl restart`.")
+        elif d["rpc_socket"] and not d["rpc_socket_present"]:
+            issues.append(f"Daemon '{d['name']}' is running (pid={d['pid']}) but socket {d['rpc_socket']} is missing")
+
+    gw_health = None
+    if st.get("gateway_url"):
+        local_gw = f"http://127.0.0.1:{manifest.get('gateway_port', 8080)}"
+        try:
+            with urllib.request.urlopen(f"{local_gw}/api/v1/capabilities", timeout=1.5) as resp:
+                gw_health = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            issues.append(f"Gateway HTTP probe failed ({local_gw}/api/v1/capabilities): {exc}")
+
+    # Layer 3 checks: live subsystem query + log error scan
+    env = runtime_env(manifest)
+    daq_status = None
+    daqctl = os.path.join(BENCH_DIR, "bin", "muon_daqctl")
+    if any(d["name"] in ("daqd", "replay") and d["alive"] for d in st["daemons"]) and os.path.isfile(daqctl):
+        res = subprocess.run([daqctl, "status", "--json"], env=env, capture_output=True, text=True)
+        if res.returncode == 0:
+            try:
+                daq_status = json.loads(res.stdout)
+            except ValueError:
+                pass
+        else:
+            issues.append(f"muon_daqctl status RPC failed: {(res.stderr or res.stdout).strip()[:160]}")
+
+    recent_errors = []
+    for d in st["daemons"]:
+        lf = d["log_file"]
+        if not os.path.isfile(lf):
+            continue
+        lines = open(lf, encoding="utf-8", errors="replace").readlines()[-150:]
+        for ln in lines:
+            upper = ln.upper()
+            if any(tok in upper for tok in ("ERROR", "FATAL", "FAULT", "EXCEPTION", "PERMISSION DENIED")):
+                recent_errors.append({"daemon": d["name"], "line": ln.strip()})
+    recent_errors = recent_errors[-10:]
+
+    report = {
+        "ok": len(issues) == 0,
+        "profile": st["profile"],
+        "bench_dir": BENCH_DIR,
+        "layer1_hardware": {
+            "fx3_usb_devices": usb_list,
+            "serial_ports": serial_list,
+            "data_free_gib": free_gib,
+        },
+        "layer2_processes_and_ipc": {
+            "daemons": st["daemons"],
+            "gateway_capabilities": gw_health,
+        },
+        "layer3_subsystem_and_logs": {
+            "daq_status": daq_status,
+            "recent_log_errors": recent_errors,
+        },
+        "issues": issues,
+        "hints": hints,
+    }
+
+    if as_json:
+        print(json.dumps(report, indent=2))
+        return 0 if report["ok"] else 1
+
+    verdict = "HEALTHY" if report["ok"] else f"ATTENTION NEEDED ({len(issues)} issue(s))"
+    print(f"=== Muon Bench 3-Layer Diagnosis [{verdict}] ===")
+    print(f"Profile: {st['profile']} | Path: {BENCH_DIR} | Disk Free: {free_gib} GiB")
+    print("\\n[Layer 1] Hardware, Permissions & Storage:")
+    if usb_list:
+        for u in usb_list:
+            sp_tag = "OK SuperSpeed" if u["superspeed_ok"] else "WARN USB2 Fallback"
+            perm_tag = "RW-OK" if u["rw_permission_ok"] else ("NO-PERM" if u["rw_permission_ok"] is False else "n/a")
+            print(f"  - FX3 USB {u['sysfs']} ({u['vid_pid']}): {u['speed_mbps']} Mbps [{sp_tag}], perm={perm_tag}")
+    else:
+        print("  - FX3 USB: none detected on sysfs (use --mode mock or --replay if running offline)")
+    if serial_list:
+        for sp in serial_list:
+            print(f"  - Serial {sp['device']}: {'RW-OK' if sp['rw_permission_ok'] else 'PERMISSION DENIED'}")
+
+    print("\\n[Layer 2] Slice Daemons, UDS Sockets & HTTP:")
+    for d in st["daemons"]:
+        st_txt = f"UP (pid={d['pid']})" if d["alive"] else "DOWN"
+        sock_txt = f", socket={'OK' if d['rpc_socket_present'] else 'MISSING'}" if d["rpc_socket"] else ""
+        print(f"  - {d['name']:14}: {st_txt}{sock_txt}")
+    if gw_health is not None:
+        print(f"  - Gateway HTTP  : OK (slice_profile={gw_health.get('slice_profile')}, bench_direct_rpc={gw_health.get('bench_direct_domain_rpc')})")
+
+    print("\\n[Layer 3] Subsystem State & Recent Log Errors:")
+    if daq_status:
+        print(
+            f"  - DAQ FSM       : state={daq_status.get('state')} frames={daq_status.get('valid_frames')} "
+            f"drops={daq_status.get('dropped_frames')} crc_err={daq_status.get('crc_errors')} "
+            f"adm_online={daq_status.get('online_adm_mask')}"
+        )
+    if recent_errors:
+        print("  - Recent log alerts:")
+        for item in recent_errors:
+            print(f"      [{item['daemon']}] {item['line']}")
+    else:
+        print("  - Logs          : 0 ERROR/FAULT lines in recent tail")
+
+    if issues:
+        print("\\nActionable Next Steps:")
+        for idx, msg in enumerate(issues, 1):
+            print(f"  {idx}. {msg}")
+        for h in dict.fromkeys(hints):
+            print(f"     -> Hint: {h}")
+    return 0 if report["ok"] else 1
+
+
+def cmd_logs(manifest, daemon_name=None, tail_lines=40):
+    shown = 0
+    for spec in manifest.get("daemons", []):
+        if daemon_name and spec["name"] != daemon_name:
+            continue
+        lf = expand_placeholders(spec["log_file"])
+        print(f"=== {spec['name']} ({lf}) ===")
+        if not os.path.isfile(lf):
+            print("  (log file not created yet)")
+        else:
+            lines = open(lf, encoding="utf-8", errors="replace").readlines()[-tail_lines:]
+            for ln in lines:
+                sys.stdout.write(ln)
+        shown += 1
+    if daemon_name and shown == 0:
+        raise SystemExit(f"unknown daemon '{daemon_name}'")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Muon on-target modular bench controller")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("start")
+    sub.add_parser("stop")
+    sub.add_parser("restart")
+    p_st = sub.add_parser("status")
+    p_st.add_argument("--json", action="store_true")
+    p_dg = sub.add_parser("diagnose")
+    p_dg.add_argument("--json", action="store_true")
+    p_lg = sub.add_parser("logs")
+    p_lg.add_argument("daemon", nargs="?")
+    p_lg.add_argument("-n", "--lines", type=int, default=40)
+    sub.add_parser("env")
+
+    args = ap.parse_args()
+    if args.cmd == "env":
+        print(open(os.path.join(BENCH_DIR, "env.sh"), encoding="utf-8").read(), end="")
+        return 0
+    manifest = load_manifest()
+    if args.cmd == "start":
+        return cmd_start(manifest)
+    if args.cmd == "stop":
+        return cmd_stop(manifest)
+    if args.cmd == "restart":
+        cmd_stop(manifest)
+        return cmd_start(manifest)
+    if args.cmd == "status":
+        return cmd_status(manifest, as_json=args.json)
+    if args.cmd == "diagnose":
+        return cmd_diagnose(manifest, as_json=args.json)
+    if args.cmd == "logs":
+        return cmd_logs(manifest, daemon_name=args.daemon, tail_lines=args.lines)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+"""
+
+
+def format_handoff_card(manifest):
+    """Render the mandatory 5-item human-readable Bench Handoff Card."""
+    host = manifest.get("host") or "localhost"
+    dest = manifest.get("dest") or DEFAULT_BENCH_DEST
+    prof = manifest["profile"]
+    gw = manifest.get("gateway_url") or "(disabled; pass --with-gateway to enable HTTP/WS)"
+    shas = ", ".join(f"{k}:{v['git_sha'][:7]}" for k, v in sorted((manifest.get("repositories") or {}).items()))
+
+    if prof == "daq":
+        manual = (
+            f"`source {dest}/env.sh && muon_daqctl tui` | "
+            "`muon_daqctl board-params` | "
+            f"`muon_daqctl watch {dest}/config/daq_tune.toml` | "
+            "`muon_daqctl tap-raw --count 5`"
+        )
+    elif prof == "daq-pipe":
+        manual = (
+            f"`source {dest}/env.sh && muonctl pipe status` | "
+            f"`muonctl pipe watch {dest}/config/pipeline.toml` | "
+            "`muonctl pipe set <stage.param=val>` | "
+            f"Web `/workbench/` ({gw}/workbench/)"
+        )
+    elif prof == "slowctrl":
+        dom = manifest.get("domain") or "hv"
+        manual = (
+            f"`source {dest}/env.sh && muonctl {dom} status` | "
+            "`muonctl tui` | "
+            "`muonctl hw modbus`"
+        )
+    else:
+        manual = (
+            f"`source {dest}/env.sh && muonctl status` | "
+            "`muonctl actions` | "
+            f"Web `/operator/` & `/workbench/` ({gw})"
+        )
+
+    prefix_cmd = f"ssh {host} " if not is_local_host(host) else ""
+    return (
+        "\n=== Bench Deployment Handoff Card ===\n"
+        f"1. 部署位置 (Host & Path)   : {host}:{dest} (manifest: {dest}/DEPLOYMENT.json)\n"
+        f"2. 激活切片 (Active Slice)  : --profile {prof} | Gateway: {gw} | SHAs: {shas}\n"
+        f"3. 手动操控 (Manual Control): {manual}\n"
+        f"4. 一键排障 (Diagnose/Logs) : `{prefix_cmd}{dest}/benchctl diagnose` | `{prefix_cmd}{dest}/benchctl logs`\n"
+        f"5. 停机清理 (Stop)          : `{prefix_cmd}{dest}/benchctl stop` (or `muon bench stop {host}`)\n"
+    )
+
+
+def _find_installed_rel(sdk_dir, candidates, fallback):
+    for rel in candidates:
+        if os.path.exists(os.path.join(sdk_dir, rel)):
+            return rel
+    for root_d, _, files_d in os.walk(os.path.join(sdk_dir, "share")):
+        for fn in files_d:
+            if fn == "contracts.pb.bin":
+                return os.path.relpath(os.path.join(root_d, fn), sdk_dir)
+    return fallback
+
+
+def bench_deploy(
+    ws,
+    *,
+    host="localhost",
+    profile="daq",
+    dest=DEFAULT_BENCH_DEST,
+    preset="dev",
+    with_gateway=False,
+    gateway_port=8080,
+    domain="hv",
+    board_mode="fx3",
+    board_variant="",
+    replay_file="",
+    no_start=False,
+    dry_run=False,
+    log=print,
+):
+    """Build/stage the minimal slice bundle, deploy to `host:dest`, start slice, and print handoff card."""
+    repos = resolve_slice_repos(profile, with_gateway=with_gateway)
+    tws = worktrees.trunk_workspace(ws)
+    holder = target.current_lease_holder(ws)
+    inv = target.load_bench_inventory(tws.topdir)
+
+    host_meta = None
+    if not is_local_host(host):
+        host_meta = inv.get(host)
+        if host_meta is not None:
+            target.check_lease_available(tws.topdir, holder, host_meta["ssh_alias"])
+            if host_meta.get("eth0_mac") and not dry_run:
+                target.verify_board_identity(host_meta["ssh_alias"], host_meta["eth0_mac"])
+
+    use_gw = with_gateway or profile in ("daq-pipe", "full")
+    gw_host_ip = "127.0.0.1" if is_local_host(host) else ((host_meta or {}).get("reserved_ip") or host)
+    gw_bind = "127.0.0.1" if is_local_host(host) else "0.0.0.0"
+    gw_url = f"http://{gw_host_ip}:{int(gateway_port)}" if use_gw else ""
+
+    daemons = build_slice_daemon_specs(
+        profile,
+        with_gateway=with_gateway,
+        domain=domain,
+        board_mode=board_mode,
+        board_variant=board_variant,
+        replay_file=replay_file,
+        gateway_port=gateway_port,
+        gateway_bind=gw_bind,
+    )
+
+    repo_shas = {}
+    for rname in repos:
+        r = ws.get(rname)
+        if r and r.cloned:
+            repo_shas[rname] = {
+                "git_sha": ops.git(r.abspath, "rev-parse", "HEAD") or "unknown",
+                "branch": ops.git(r.abspath, "branch", "--show-current") or "detached",
+            }
+
+    manifest = {
+        "schema": "muon.bench.deployment.v1",
+        "profile": profile,
+        "host": host,
+        "dest": dest,
+        "deployed_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "with_gateway": use_gw,
+        "gateway_port": int(gateway_port) if use_gw else None,
+        "gateway_url": gw_url,
+        "domain": domain if profile == "slowctrl" else None,
+        "board_mode": board_mode,
+        "board_variant": board_variant,
+        "replay_file": replay_file,
+        "repositories": repo_shas,
+        "daemons": daemons,
+    }
+
+    if dry_run:
+        log(json.dumps(manifest, indent=2))
+        log(format_handoff_card(manifest))
+        return manifest
+
+    is_arm_board = bool(host_meta and str(host_meta.get("arch", "")).lower() in ("aarch64", "arm64"))
+    if not is_arm_board and not is_local_host(host):
+        # Also check target profiles (`ok3568.yml` boards list)
+        for tprof in target.load_targets(ws).values():
+            bcfg = tprof.get("boards") or {}
+            all_b = [*(bcfg.get("verify") or []), *(bcfg.get("bench") or [])]
+            if host in all_b or (host_meta and host_meta.get("ssh_alias") in all_b):
+                if tprof.get("arch") == "aarch64":
+                    is_arm_board = True
+                break
+
+    if is_arm_board:
+        raise WorkspaceError(
+            f"remote ARM64 board '{host}' detected: run `muon target build {' '.join(repos)}` first; "
+            "live physical board deploy requires explicit board confirmation"
+        )
+
+    if is_local_host(host):
+        abs_dest = os.path.abspath(os.path.expanduser(dest))
+        manifest["dest"] = abs_dest
+        if os.path.isfile(os.path.join(abs_dest, "benchctl")) and os.path.isfile(os.path.join(abs_dest, "DEPLOYMENT.json")):
+            subprocess.run([os.path.join(abs_dest, "benchctl"), "stop"], check=False)
+
+        os.makedirs(abs_dest, exist_ok=True)
+        cpp_repos = [r for r in repos if r != "ui"]
+        dist.stage_native_sdk_prefix(ws, abs_dest, repos=cpp_repos, preset=preset, log=log)
+        if "ui" in repos:
+            ui_repo = ws.get("ui")
+            if ui_repo and ui_repo.cloned:
+                web_src = os.path.join(ui_repo.abspath, "build", preset, "web_dist")
+                if not os.path.isdir(web_src):
+                    alt_web = os.path.join(ui_repo.abspath, "web", "dist")
+                    if not os.path.isdir(alt_web):
+                        subprocess.run(
+                            ["npm", "--prefix", os.path.join(ui_repo.abspath, "web"), "run", "build"],
+                            check=True,
+                        )
+                    web_src = alt_web
+                if os.path.isdir(web_src):
+                    dst_web = os.path.join(abs_dest, "share", "muon_gateway", "web")
+                    os.makedirs(os.path.dirname(dst_web), exist_ok=True)
+                    if os.path.isdir(dst_web):
+                        shutil.rmtree(dst_web)
+                    shutil.copytree(web_src, dst_web)
+
+        # Install pure-Python `muon_sdk` directly into `<dest>/python_site` for instant scripting!
+        inst_repo = ws.get("instrument")
+        if inst_repo and inst_repo.cloned:
+            py_pkg = os.path.join(inst_repo.abspath, "sdk", "python", "muon_sdk")
+            if os.path.isdir(py_pkg):
+                dst_py = os.path.join(abs_dest, "python_site", "muon_sdk")
+                if os.path.isdir(dst_py):
+                    shutil.rmtree(dst_py)
+                shutil.copytree(py_pkg, dst_py)
+
+        for sub in ("config", "run", "logs", "data", "data/raw", "data/tracks"):
+            os.makedirs(os.path.join(abs_dest, sub), exist_ok=True)
+
+        cfg_dir = os.path.join(abs_dest, "config")
+        # Write slice-minimal configs
+        if profile in ("daq", "daq-pipe", "full"):
+            daq_tune_path = os.path.join(cfg_dir, "daq_tune.toml")
+            if not os.path.isfile(daq_tune_path):
+                with open(daq_tune_path, "w", encoding="utf-8") as fh:
+                    fh.write(
+                        "# Hot-reloadable DAQ bench tuning parameters (`muon_daqctl watch config/daq_tune.toml`)\n"
+                        "trigger_layers = 3\n"
+                        "fired_strips = 2\n"
+                        "window_ticks = 28\n"
+                        "deadtime_ticks = 0\n"
+                        "adc_gain_code = 15\n"
+                        "per_adm_k_sigma = [4.0, 4.0, 4.0]\n"
+                    )
+        if profile in ("daq-pipe", "full"):
+            src_topo = os.path.join(abs_dest, "share", "muon_core", "topologies", "T1_standard_muon.toml")
+            if os.path.isfile(src_topo):
+                shutil.copy2(src_topo, os.path.join(cfg_dir, "pipeline.toml"))
+        if profile in ("slowctrl", "full"):
+            dmap_path = os.path.join(cfg_dir, "device_map.toml")
+            if not os.path.isfile(dmap_path):
+                with open(dmap_path, "w", encoding="utf-8") as fh:
+                    fh.write('schema_version = 2\n\n[boards]\n\n# Add board & domain bindings here\n')
+        if use_gw:
+            desc_rel = _find_installed_rel(
+                abs_dest,
+                ("share/muon_contracts/contracts.pb.bin", "share/muon_contracts/descriptors/contracts.pb.bin"),
+                "share/muon_contracts/contracts.pb.bin",
+            )
+            web_rel = _find_installed_rel(
+                abs_dest,
+                ("share/muon_gateway/web", "share/muon_ui/web"),
+                "share/muon_gateway/web",
+            )
+            with open(os.path.join(cfg_dir, "gateway.toml"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    render_gateway_toml(
+                        profile,
+                        bench_dir_expr=abs_dest,
+                        gateway_bind=gw_bind,
+                        gateway_port=gateway_port,
+                        domain=domain,
+                        descriptor_rel=desc_rel,
+                        web_rel=web_rel,
+                    )
+                )
+            with open(os.path.join(cfg_dir, "gateway_url.txt"), "w", encoding="utf-8") as fh:
+                fh.write(gw_url + "\n")
+
+        with open(os.path.join(abs_dest, "DEPLOYMENT.json"), "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh, indent=2)
+            fh.write("\n")
+
+        env_path = os.path.join(abs_dest, "env.sh")
+        with open(env_path, "w", encoding="utf-8") as fh:
+            fh.write(render_env_sh())
+        os.chmod(env_path, 0o755)
+
+        bctl_path = os.path.join(abs_dest, "benchctl")
+        with open(bctl_path, "w", encoding="utf-8") as fh:
+            fh.write(render_benchctl_script())
+        os.chmod(bctl_path, 0o755)
+
+        if not no_start:
+            rc = subprocess.run([bctl_path, "start"]).returncode
+            if rc != 0:
+                raise RuntimeError(f"slice '{profile}' failed startup check; run `{bctl_path} diagnose`")
+        log(format_handoff_card(manifest))
+        return manifest
+
+    # Remote x86_64 SSH bench host deployment
+    stage_tmp = os.path.join(ws.topdir, "build", "bench_stage", profile)
+    if os.path.isdir(stage_tmp):
+        shutil.rmtree(stage_tmp)
+    bench_deploy(
+        ws,
+        host="localhost",
+        profile=profile,
+        dest=stage_tmp,
+        preset=preset,
+        with_gateway=with_gateway,
+        gateway_port=gateway_port,
+        domain=domain,
+        board_mode=board_mode,
+        board_variant=board_variant,
+        replay_file=replay_file,
+        no_start=True,
+        log=log,
+    )
+    ssh_target = host_meta["ssh_alias"] if host_meta else host
+    remote_dest_expr = dest
+    subprocess.run(
+        ["ssh", ssh_target, f"if [ -x {remote_dest_expr}/benchctl ]; then {remote_dest_expr}/benchctl stop || true; fi && mkdir -p {remote_dest_expr}"],
+        check=True,
+    )
+    remote_abs = subprocess.check_output(
+        ["ssh", ssh_target, f"cd {remote_dest_expr} && pwd"], text=True
+    ).strip()
+    manifest["host"] = ssh_target
+    manifest["dest"] = remote_abs
+    if use_gw:
+        desc_rel = _find_installed_rel(
+            stage_tmp,
+            ("share/muon_contracts/contracts.pb.bin",),
+            "share/muon_contracts/contracts.pb.bin",
+        )
+        web_rel = _find_installed_rel(
+            stage_tmp,
+            ("share/muon_gateway/web",),
+            "share/muon_gateway/web",
+        )
+        with open(os.path.join(stage_tmp, "config", "gateway.toml"), "w", encoding="utf-8") as fh:
+            fh.write(
+                render_gateway_toml(
+                    profile,
+                    bench_dir_expr=remote_abs,
+                    gateway_bind="0.0.0.0",
+                    gateway_port=gateway_port,
+                    domain=domain,
+                    descriptor_rel=desc_rel,
+                    web_rel=web_rel,
+                )
+            )
+        with open(os.path.join(stage_tmp, "config", "gateway_url.txt"), "w", encoding="utf-8") as fh:
+            fh.write(gw_url + "\n")
+    with open(os.path.join(stage_tmp, "DEPLOYMENT.json"), "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2)
+        fh.write("\n")
+
+    subprocess.run(["rsync", "-a", "--delete", f"{stage_tmp}/", f"{ssh_target}:{remote_abs}/"], check=True)
+    if not no_start:
+        rc = subprocess.run(["ssh", ssh_target, f"{shlex.quote(remote_abs)}/benchctl start"]).returncode
+        if rc != 0:
+            raise RuntimeError(f"remote slice '{profile}' failed startup; run `muon bench diagnose {ssh_target}`")
+    log(format_handoff_card(manifest))
+    return manifest
+
+
+def run_benchctl(ws, subcmd, *, host="localhost", dest=DEFAULT_BENCH_DEST, extra_args=()):
+    """Invoke `benchctl <subcmd>` locally or over SSH."""
+    if is_local_host(host):
+        abs_dest = os.path.abspath(os.path.expanduser(dest))
+        bctl = os.path.join(abs_dest, "benchctl")
+        if not os.path.isfile(bctl):
+            raise WorkspaceError(f"no bench deployment found at {abs_dest} (missing benchctl)")
+        return subprocess.run([bctl, subcmd, *extra_args]).returncode
+
+    tws = worktrees.trunk_workspace(ws)
+    inv = target.load_bench_inventory(tws.topdir)
+    host_meta = inv.get(host)
+    ssh_target = host_meta["ssh_alias"] if host_meta else host
+    if subcmd in ("stop", "restart", "start") and host_meta is not None:
+        target.check_lease_available(tws.topdir, target.current_lease_holder(ws), ssh_target)
+    quoted_extra = " ".join(shlex.quote(str(a)) for a in extra_args)
+    return subprocess.run(
+        ["ssh", ssh_target, f"{dest}/benchctl {shlex.quote(subcmd)} {quoted_extra}"],
+    ).returncode
