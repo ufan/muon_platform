@@ -146,6 +146,9 @@ def test_unquarantined_violations_fail_each_invariant(tmp_path):
     )
     # INV-ARCH-06: retired duplicate types.ts in ui/web/packages/protocol/src/
     _write(str(top / "ui" / "web" / "packages" / "protocol" / "src" / "types.ts"), "export type Old = 1;\n")
+    # INV-ARCH-03 implicit mock in production UI & INV-ARCH-07 retired DIY exporter
+    _write(str(top / "ui" / "web" / "apps" / "lab-desktop" / "src" / "sneaky.ts"), "export class SneakyFakeClient {}\n")
+    _write(str(top / "ui" / "desktop" / "src" / "export_writers.cc"), 'const char* kMagic = "StreamerInfo";\n')
 
     oks, _ = _run_checks(ws)
     failed = [m for ok, m, _ in oks if not ok]
@@ -162,6 +165,9 @@ def test_unquarantined_violations_fail_each_invariant(tmp_path):
     assert any("INV-ARCH-05: configure-time nested `execute_process(... --build ...)` in core/CMakeLists.txt" in m for m in failed)
     assert any("INV-ARCH-05: hardcoded developer path `/home/alice/` in core/CMakeLists.txt" in m for m in failed)
     assert any("INV-ARCH-06: retired duplicate control-plane/contract file still exists: ui/web/packages/protocol/src/types.ts" in m for m in failed)
+    assert any("INV-ARCH-03: production runtime defines unapproved mock/fabrication symbol `class SneakyFakeClient`" in m for m in failed)
+    assert any("INV-ARCH-07: retired DIY desktop exporter still exists: ui/desktop/src/export_writers.cc" in m for m in failed)
+    assert any("INV-ARCH-07: DIY Parquet/ROOT binary container encoder `\"StreamerInfo\"` outside Muon::Io" in m for m in failed)
     assert not any("package_consumer.cmake" in m or "vm_ok.cmake" in m for m in failed)
 
 

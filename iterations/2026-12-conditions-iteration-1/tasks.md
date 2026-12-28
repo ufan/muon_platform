@@ -6,7 +6,7 @@ Statuses: `todo | draft | provisional | blocked: owner | blocked: external | don
 
 ---
 
-## 1. Stage & `/swarm` Orchestration Rules (`platform/work/lanes.md` §4)
+## 1. Stage & `/swarm` Orchestration Rules (`platform/governance/lanes.md` §4)
 
 1. **Never** pass `workspace:"share"` or `workspace:"branch"` to `swarm(action="add")` at the multi-repo workspace root (`muon_wkspc/` has no top-level `.git`). **Always use `workspace:"inherit"`**:
    - **Same-repo concurrent workers (`S1` and `S2` touching `core/`):** Coordinator creates isolated lanes from committed `lane/conditions-arch` via `muon wt create cond-s1-w1 core --branch lane/cond-s1-w1 --repo-base core=lane/conditions-arch` (etc.). Each worker edits **only** its assigned directory slice ([contracts.md](contracts.md) §4), runs `muon verify core`, and commits on its worker branch. Coordinator merges verified branches onto `lane/conditions-arch`, runs full `muon verify` + `build/asan` + `build/tsan`, and removes temporary worker lanes (`muon wt rm`).

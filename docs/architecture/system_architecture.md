@@ -46,7 +46,7 @@ HV / gas / LV / pose / environment / vibration -> domain services -> instrument 
 | Environment | Internal (`env/internal`) and external (`env/external`) temperature, humidity and optional barometric pressure. |
 | Vibration | Internal (`vibration/internal` detector-box shock/microphonics) and external (`vibration/external` ambient/TBM rock) mechanical dynamics (`a`, `v`, `d`, dominant `Hz`). |
 | Instrument | Sole top-level coordinator and runtime boundary in field (`Autonomous`), lab (`ManualHold`) and OEM embedded hosts: 4-region `InstrumentCore` supervision (`SafetySupervisor` × `CampaignLifecycle` × `Authority` × `OperationalContext`), validated/atomic `ConfigService`, daemon-free `inproc://` `Muon::InstrumentSdk` (C++17 + C ABI), optional operational context/ring fusion (`muon_regimed`), deadband `ConditionsBridge` + `ExtrinsicsSynthesizer`, pure-consumer TSDB projection (`muon_telem_tap` + `Fluent Bit`), and dual-plane `muonctl`. |
-| Core | Standalone hardware-free and backbone-free scientific SDK (`MuonCore`) & `muon-pipe` / `muon-legacy-convert` CLIs: `Preprocess` (`DecodedBoardFrame` + `ConditionsSlice` stages), `Conditions` v3 (`SqliteConditionsStore` + `ConditionDocument`), `Calibration`, `Recon`, `Muon::Qc` data quality control, and multi-backend `Muon::Io`. |
+| Core | Standalone hardware-free and backbone-free scientific SDK (`MuonCore`) & `muon-pipe` / `muon-legacy-convert` CLIs: `Preprocess` (`DecodedBoardFrame` + `ConditionsSlice` stages), `Conditions` v3 (`SqliteConditionsStore` + `ConditionDocument`), `Calibration`, `Recon`, open-set pre-inversion `Muon::Observables`, `Muon::Qc` data quality control, and multi-backend `Muon::Io`. |
 | UI & Applications | Five persona-separated operator/analyst surfaces (`muon-monitor`, multi-window `muon-operator`, pluggable `muon-workbench` + workstation `Workbench Replay`, dual-plane/2-mode `muonctl`, dual-topology `muon-desktop`), 3-tier external SDKs (`OpenAPI/AsyncAPI`, `@muon/client`, `@muon/elements`), application products (density inversion, anomaly maps, reports) and digital twin ([ADR-007](../adr/ADR-007_digital_twin.md), [ADR-022](../adr/ADR-022_omnichannel_capability_adaptive_ui_and_lab_desktop.md)). |
 
 Cooling and dehumidification are out of scope. Repository boundaries: [repository model](repository_model.md).
@@ -90,21 +90,21 @@ iteration ([engineering process §1](../../governance/engineering_process.md#1-d
 ### 5.1 Chain
 
 ```text
- detector ──USB/FX3──▶ daq ──raw stream──▶ preprocess ──board frames──▶ recon ──events/hits/tracks──▶ imaging
-                        │                  (decode, CRC,               (event building,               (rates, flux,
-                        │                   validation)                 hits, tracking)                opacity)
+ detector ──USB/FX3──▶ daq ──raw stream──▶ preprocess ──board frames──▶ recon ──EDM objects──▶ observables
+                        │                  (decode, CRC,               (event building,         (pre-inversion
+                        │                   validation)                 hits, tracking, …)       physical quantities)
                         └──▶ raw persistence (immutable)                       └──▶ analysis
  replay ──same raw-stream contract──▶ preprocess …
 ```
 
-`daq` lives in `daq/`; `preprocess`, `recon`, `conditions`, `calibration`, and `qc` live in the hardware-free `core/` SDK (`MuonCore`), and shared binary codecs (`WireFx3`), `.proto` IDLs, and JSON Schemas live in `contracts/`. The device ↔ host wire protocol belongs to `contracts/wire/fx3` and the DAQ hardware reference (`daq/doc/`). Density inversion and other application products are a separate layer downstream of imaging (§5.2).
+`daq` lives in `daq/`; `preprocess`, `recon`, `observables`, `conditions`, `calibration`, and `qc` live in the hardware-free `core/` SDK (`MuonCore`), and shared binary codecs (`WireFx3`), `.proto` IDLs, and JSON Schemas live in `contracts/`. The device ↔ host wire protocol belongs to `contracts/wire/fx3` and the DAQ hardware reference (`daq/doc/`). Tomographic density inversion, 2D/3D imaging, and other prior-dependent application products are a separate layer downstream of `observables` (§5.2) and are outside `MuonCore`.
 
 | Module | Responsibility |
 |---|---|
 | daq | Command acquisition hardware via typed `TriggerThresholdConfig` objects (`IBoardAdapter` encodes board-specific registers and echoes `active_threshold_sha256`); produce raw bytes, `/daq/clock_corr`, and 1-hour `.mcap` segments (100% conditions-blind). |
 | preprocess | Decode raw frames into lossless validated `DecodedBoardFrame` records (framing, CRC, malformed or lost frames, feeding `Muon::Qc` / `muon-pipe`), followed by `CondSlotId`-resolved `ConditionsSlice` stages (pedestal subtraction, `CommonModeFilter`, Townsend `GasGainNormalizer`, `ZeroSuppressor`, and `planar.channel_map` view mapping). Raw bytes never reach event building. |
-| recon | Build events and reconstruct hits, clusters and tracks from validated/calibrated records and `ConditionsSlice` (`Condition Set` × `ConditionsEvalMode`: `step_hold` parity or `bracketed_interp` interpolation). The published event frame is the canonical handoff; diagnostics and metrics are side outputs. The event-builder spec is staged in [daq](../../../daq/doc/specs/event-builder.md) until the recon module exists. |
-| imaging | Compute physics products from tracks and epoch-segmented `ExposureEpochSummary` (`IAcceptanceModel` active-channel/efficiency × live-time acceptance): rates, angular flux, opacity. |
+| recon | Build events and reconstruct detector/kinematic EDM representations (hits, clusters, planar/3D tracks, scattering/timing/charge features) from validated/calibrated records and `ConditionsSlice` (`Condition Set` × `ConditionsEvalMode`: `step_hold` parity or `bracketed_interp` interpolation). The published event frame is the canonical handoff; diagnostics and metrics are side outputs. |
+| observables | Derive open-set, unambiguous pre-application physical and detector observables directly from upstream EDM columns and resolved `Conditions` / `ExposureEpochSummary` (`IAcceptanceModel` active-channel/efficiency × live-time acceptance) — e.g. exposure, rates, angular flux, relative transmission/opacity, and kinematic/detector distributions — without external-prior tomographic inversion. |
 | analysis | Validate, calibrate and study outputs. |
 | conditions | Resolve open-set geometry, mapping, calibration and continuous operating-state validity windows (`IOVs`) into immutable `CondSlotId`-indexed `ConditionsSlice` snapshots (§6, [ADR-026](../adr/ADR-026_unified_conditions_architecture_iov_and_precedence.md)..[ADR-029](../adr/ADR-029_calibration_lifecycle_management_certificates_and_cascade_governance.md)). |
 
@@ -116,9 +116,9 @@ The chain falls into three stages by purpose. Stages group modules; they are not
 
 | Stage | Content | Modules | Role |
 |---|---|---|---|
-| Event reconstruction | raw data → decoded records → events, hits, clusters, tracks | daq, preprocess, recon | mandatory; common to every application |
-| Physics products | muography quantities: rates, angular flux, opacity | imaging | mandatory; the minimum value, common to every application |
-| Application products | use-case products: density models, anomaly maps, risk indicators, reports | application layer, outside the scientific chain | value-added; may fuse other data (geology, BIM, surveys, telemetry) |
+| Event reconstruction | raw data → decoded records → events, hits, clusters, tracks, and future reconstructed EDM features | daq, preprocess, recon | mandatory; common to every application |
+| Physics observables | unambiguous directly-derived pre-application quantities (exposure, rates, angular flux, relative transmission/opacity, kinematic & detector distributions) | observables | mandatory; open-set (`Muon::Component`) and free of external-prior inversion |
+| Application products | prior-dependent inversion & use-case products: tomographic imaging/density models, anomaly maps, risk indicators, reports | application layer, outside the scientific chain | value-added; fuses external priors (DEM, geology, BIM, surveys) |
 
 Event reconstruction and physics products run online and offline on shared code.
 
@@ -131,7 +131,7 @@ Checked before an upstream contract is frozen.
 | Raw stream (daq → preprocess) | preprocess, persistence, replay | byte-exact capture, run metadata, loss markers | chunking for several, possibly disconnected consumers |
 | Board frames (preprocess → recon) | event builder | event key, source/chip/channel identity, timestamps, validation flags ([draft](../../../core/contracts/science/pipeline/README.md)) | late, duplicate and timeout policy |
 | Event frames (recon → downstream) | hit building, monitoring, persistence | status and reason, source coverage, host timestamps | schema, per-consumer payload |
-| Tracks (recon → imaging, analysis) | imaging, analysis | direction, reference-plane position, fit quality, time | uncertainty model, selection flags |
+| Reconstructed EDM (`recon → observables, analysis`) | observables, analysis | open-set `BatchFrame` columns (tracks, clusters, hits, future 3D/scattering/timing features), fit quality, time | uncertainty model, selection flags |
 
 ### 5.4 Boundary test for a new module
 
@@ -184,5 +184,5 @@ not performed.
 | Topic | State |
 |---|---|
 | Slow-control service interfaces | Deferred. When started: transport-independent, Modbus host adapters first, and each domain states which protection lives in the device and which in its controller. |
-| Physics-products module (imaging) | Home not decided: core or its own repository. |
+| Physics-observables module (`Muon::Observables`) | Settled in `core/observables/`: open-set pre-inversion observables (`Muon::Component` registry consuming arbitrary upstream EDM columns + `Conditions`/`ExposureEpochSummary`); tomographic inversion/imaging stays strictly in downstream applications. |
 | C++ standard | Component builds decide (C++17 toolchain today); no workspace-wide standard yet. |

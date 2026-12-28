@@ -392,11 +392,15 @@ items:
     severity: ARCH
     failure_class: fake_data_shortcut
     phase: phase-3b
-    status: open
-    repos: [core, ui]
-    title: "Add Muon::Imaging and streaming McapFileSource + standard Muon::Io exports in core/; strip DesktopEngine shadow engine and 1372-LOC DIY Parquet/ROOT writers"
+    status: resolved
+    resolved_commit: "core:ef1ca03, instrument:273d739, ui:ab2ea37, platform:HEAD"
+    repos: [core, instrument, ui, platform]
+    title: "Add open-set Muon::Observables, streaming McapFileSource, and ADR-016 Option-A Muon::Io exports in core/; strip DesktopEngine shadow engine and DIY Parquet/ROOT binary encoders"
     evidence:
       - platform/docs/audits/2026-12-27-post-4lane-system-audit.md
-    quarantined_checks:
-      - "INV-ARCH-03:ui/desktop/src/desktop_engine.cc"
-      - "INV-GOV-03:unlanded:system-stabilization-iteration-1/SS-3"
+    quarantined_checks: []
+    mechanized_as:
+      kind: doctor_invariant
+      target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-03,INV-ARCH-07"
+      verification: "muon doctor (100% [ok], 0 quarantined items) + muon build --test (101/101) + muon verify platform core instrument ui + jw-x86-verify remote asan/tsan + jw-ok3568-dev ARM64 cross-build"
+      lesson: "Keep Muon::Observables open-set and strictly pre-inversion over BatchFrame columns, centralize all dataset/observable serialization in Muon::Io with honest CompiledExportFormats() discovery (zero DIY Parquet/ROOT byte-packers), and forbid synthetic RNG/fake data or implicit mocks across non-simulator runtime paths via INV-ARCH-03 and INV-ARCH-07."

@@ -81,6 +81,10 @@ class RemoteVerifyTests(unittest.TestCase):
         self.assertEqual(args.jobs, 4)
         self.assertEqual(args.targets, ["muon_backbone"])
 
+        ws_args = parser.parse_args(["build", "--preset", "workstation-full", "--test"])
+        self.assertEqual(ws_args.preset, "workstation-full")
+        self.assertTrue(ws_args.test)
+
     def test_cli_parses_remote_with_explicit_host(self):
         parser = cli.build_parser()
         args = parser.parse_args(["verify", "--remote", "custom-host", "--preset", "asan", "contracts"])

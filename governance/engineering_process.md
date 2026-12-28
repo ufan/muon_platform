@@ -9,7 +9,27 @@ changed and hardened. Procedures are in the [developer guide](developer_guide.md
 
 - **Bottom-up, one domain at a time**, from the coarse map in
   [scientific data path](../docs/architecture/system_architecture.md#5-scientific-data-path). Order of the scientific chain:
-  DAQ → preprocess → recon → imaging/analysis. Hardware domains start when their iteration starts.
+  DAQ → preprocess → recon → observables/analysis. Hardware domains start when their iteration starts.
+- **Tiered pre-execution planning gate (plan before code):** trivial single-file fixes and read-only
+  queries may execute directly after reading target source and `muon doctor`. Any multi-file,
+  cross-repository, architectural, schema/contract, or controlled-capability (`OpenSpec`) change
+  MUST inspect ground-truth source code and governing ADRs/specs first, then present and persist a
+  4-part plan (ground-truth gaps, ADR/OpenSpec prerequisites, ordered edits + legacy retirement +
+  mechanized anti-regression check, and `T1/T2/T3` verification gates) for Owner alignment before
+  mutating production code.
+- **Engineering integrity & explicit mock/simulator lifecycle (zero silent fabrication):** NEVER
+  fabricate synthetic/random/hardcoded data, `EnsureNonEmpty*` fallback payloads, silent no-op `"OK"`
+  responses, disguised stub state machines, or bespoke DIY binary format encoders to make UIs look
+  populated or tests pass; empty inputs or uncompiled optional SDKs must emit `0` records or report
+  capabilities/errors honestly. Mocks and simulators are permitted ONLY in two explicit cases:
+  1. *Explicitly requested simulator/mock:* requested directly by the Owner, strictly bounded,
+     isolated from production hardware/science paths (e.g. `muon-sim`), with a stated retirement or
+     isolation plan.
+  2. *Explicit boundary-protocol placeholder:* temporary seam needed before the real backend exists,
+     which MUST be unmistakably named (`*Stub`/`*Mock`/`sim://`), explicitly disclosed to the Owner
+     in the plan and delivery report (and tracked in `docs/audits/tech_debt_ledger.yml` or iteration
+     tasks), and immediately deleted or moved into `tests/` / `muon-sim` (or escalated for Owner
+     retirement sign-off) as soon as the real implementation lands.
 - **Strangler fig:** each new domain replaces its legacy stage while the chain keeps working.
 - **Domain iteration playbook** (skill `muon-domain-iteration`): scope → legacy archaeology →
   golden data → to-be spec and contracts (baseline, §4) → skeleton and failing tests → implement → differential

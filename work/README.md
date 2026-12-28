@@ -55,7 +55,7 @@ safe autonomous work queues. Concurrent writers use separate worktrees/checkouts
 use the same task branch name across repositories involved in that assignment. Manage opt-in
 multi-repo lanes (`.worktrees/<lane>/`), runtime port/IPC envelopes, bench hardware leases,
 `/swarm` worker worktrees, and `gh issue` cross-lane bug packets with `muon wt` — see
-[lanes.md](lanes.md). A user or coordinator assigns non-overlapping scopes and integrates results.
+[../governance/lanes.md](../governance/lanes.md). A user or coordinator assigns non-overlapping scopes and integrates results.
 Do not commit another session's changes.
 
 A worker reports its task ID, result, commit(s), verification, blockers, proposed `show` decision requests and

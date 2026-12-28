@@ -175,26 +175,75 @@ def _upstream_deps_closure(repo_name):
     return [r for r in remote_verify.NATIVE_REPO_ORDER if r in needed]
 
 
+def _resolve_repo_cmake_preset(repo_dir, preset):
+    """Return `preset` if defined in `repo_dir/CMakePresets.json`, else fall back to `'dev'`."""
+    if preset == "dev":
+        return "dev"
+    pfile = os.path.join(repo_dir, "CMakePresets.json")
+    if not os.path.isfile(pfile):
+        return preset
+    try:
+        with open(pfile, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        names = {x.get("name") for x in (doc.get("configurePresets") or []) if isinstance(x, dict)}
+        return preset if preset in names else "dev"
+    except (OSError, ValueError):
+        return preset
+
+
 def _stage_repo_to_prefix(repo, eff_preset, stage_dir, verify_env, bj, nice_prefix, log=print):
     """Incrementally configure, build, and install a standalone repo into the shared stage prefix."""
-    bdir = os.path.join(repo.abspath, "build", eff_preset)
+    repo_preset = _resolve_repo_cmake_preset(repo.abspath, eff_preset)
+    bdir = os.path.join(repo.abspath, "build", repo_preset)
     cmd = (
-        f"cmake -S . -B {json.dumps(bdir)} --preset {eff_preset} && "
+        f"cmake -S . -B {json.dumps(bdir)} --preset {repo_preset} && "
         f"cmake --build {json.dumps(bdir)} -j {bj} && "
         f"cmake --install {json.dumps(bdir)} --prefix {json.dumps(stage_dir)} >/dev/null"
     )
-    log(f"=== stage upstream {repo.path} ({eff_preset}) -> {stage_dir}")
+    log(f"=== stage upstream {repo.path} ({repo_preset}) -> {stage_dir}")
     sys.stdout.flush()
     run_cmd = [*nice_prefix, "sh", "-c", cmd] if nice_prefix else cmd
     return subprocess.run(run_cmd, shell=not nice_prefix, cwd=repo.abspath, env=verify_env).returncode == 0
 
 
+def _purge_repo_from_stage_prefix(repo, eff_preset, stage_dir):
+    """Remove previously staged shared libraries of `repo` from `stage_dir/lib*` before configuring
+    `repo`, preventing `CMAKE_BUILD_RPATH` from shadowing freshly built in-tree `.so` targets."""
+    prefix_map = {
+        "contracts": ("libmuon_contracts_",),
+        "backbone": ("libmuon_backbone",),
+        "core": ("libmuon_core_",),
+        "daq": ("libmuon_daq",),
+        "gateway": ("libmuon_gateway",),
+        "instrument": ("libmuon_instrument", "libmuon_hal", "libmuon_domains", "libmuon_online_pipe",
+                       "libmuon_config_service", "libmuon_telem_tap", "libmuon_workbench_replay"),
+    }
+    pfxs = prefix_map.get(repo.path, ())
+    if not pfxs:
+        return
+    for lib_sub in ("lib", "lib64"):
+        ldir = os.path.join(stage_dir, lib_sub)
+        if not os.path.isdir(ldir):
+            continue
+        try:
+            names = os.listdir(ldir)
+        except OSError:
+            continue
+        for fn in names:
+            if fn.startswith(pfxs):
+                try:
+                    os.unlink(os.path.join(ldir, fn))
+                except OSError:
+                    pass
+
+
 def _install_repo_to_prefix(repo, eff_preset, stage_dir, verify_env, nice_prefix, log=print):
-    bdir = os.path.join(repo.abspath, "build", eff_preset)
+    repo_preset = _resolve_repo_cmake_preset(repo.abspath, eff_preset)
+    bdir = os.path.join(repo.abspath, "build", repo_preset)
     if not os.path.isfile(os.path.join(bdir, "cmake_install.cmake")):
         return True
     cmd = f"cmake --install {json.dumps(bdir)} --prefix {json.dumps(stage_dir)} >/dev/null"
-    log(f"=== install {repo.path} ({eff_preset}) -> {stage_dir}")
+    log(f"=== install {repo.path} ({repo_preset}) -> {stage_dir}")
     sys.stdout.flush()
     run_cmd = [*nice_prefix, "sh", "-c", cmd] if nice_prefix else cmd
     return subprocess.run(run_cmd, shell=not nice_prefix, cwd=repo.abspath, env=verify_env).returncode == 0
@@ -202,8 +251,8 @@ def _install_repo_to_prefix(repo, eff_preset, stage_dir, verify_env, nice_prefix
 
 def build_superbuild(ws, targets=(), *, preset="dev", test=False, clean=False, jobs=None, log=print):
     """Build (and optionally test) the unified pure-CMake workspace Superbuild (ADR-031)."""
-    if preset not in remote_verify.VALID_PRESETS:
-        raise ValueError(f"unsupported preset '{preset}' (valid: {', '.join(remote_verify.VALID_PRESETS)})")
+    if preset not in remote_verify.LOCAL_PRESETS:
+        raise ValueError(f"unsupported preset '{preset}' (valid: {', '.join(remote_verify.LOCAL_PRESETS)})")
     sb_src = os.path.join(ws.platform_dir, "cmake", "superbuild")
     if not os.path.isfile(os.path.join(sb_src, "CMakeLists.txt")):
         raise RuntimeError(f"Superbuild CMakeLists.txt not found at {sb_src}")
@@ -322,8 +371,10 @@ def verify(repos, log=print, ws=None, *, preset=None, throttle_local=True):
                 staged_in_run.add(dep_name)
             if not deps_ok:
                 continue
-        if eff_preset != "dev":
-            cmd = re.sub(r"(--preset(?:\s+|=))dev\b", rf"\g<1>{eff_preset}", cmd)
+            _purge_repo_from_stage_prefix(r, eff_preset, stage_dir)
+        repo_preset = _resolve_repo_cmake_preset(r.abspath, eff_preset)
+        if repo_preset != "dev":
+            cmd = re.sub(r"(--preset(?:\s+|=))dev\b", rf"\g<1>{repo_preset}", cmd)
         if throttle_local:
             # Replace unbounded `-j` (without number) in repo verify commands with safe cap.
             cmd = re.sub(r"(--build\b[^;&|]*?)\s-j(?=\s|$|&&|;|\|)", rf"\1 -j {bj}", cmd)

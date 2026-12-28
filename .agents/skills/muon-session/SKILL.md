@@ -26,7 +26,7 @@ description: Orient and hand off muon workspace sessions, including discussion, 
 - Respect the request's intent: discussion and backup do not authorize iteration implementation.
 - Act within your assigned role. Never review or approve work you authored.
 - Announce each additional repository changed. Use the same task branch name across changed repos.
-- Concurrent writers use isolated worktrees/checkouts (`muon wt`, `platform/work/lanes.md`); the index
+- Concurrent writers use isolated worktrees/checkouts (`muon wt`, `platform/governance/lanes.md`); the index
   provides no claims or locks. Conventional single-session work in trunk remains first-class.
 - Inside a lane (`.worktrees/<lane>/`): edit only `[rw]` repositories; never modify `[ro]` worktrees
   directly (promote first via `muon wt add-repo <lane> <repo>`), source `.muon/lane.env` /
@@ -38,7 +38,7 @@ description: Orient and hand off muon workspace sessions, including discussion, 
   (`.muon/bench/leases.yml`).
 - In `/swarm` sessions on this multi-repo workspace: always pass `workspace:"inherit"` (never
   `share`/`branch` at the workspace root); for concurrent writers on the same repository, create
-  per-worker lanes with `muon wt create` under `.worktrees/` (`platform/work/lanes.md` §4).
+  per-worker lanes with `muon wt create` under `.worktrees/` (`platform/governance/lanes.md` §4).
 - Record agreed durable decisions in an ADR, or in `platform/governance/decision_log.md` if they pass its log
   test. A document edit with a clear commit message is the record for decisions that document captures.
 

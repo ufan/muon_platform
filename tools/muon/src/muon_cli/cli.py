@@ -50,8 +50,8 @@ def build_parser():
                    help="inside a lane, verify all non-ignored repos instead of only [rw] repos")
     v.add_argument("--remote", nargs="?", const=remote_verify.DEFAULT_REMOTE_HOST, default=None, metavar="HOST",
                    help=f"offload build/test (incl. asan/tsan) to remote KVM VM (default: {remote_verify.DEFAULT_REMOTE_HOST})")
-    v.add_argument("--preset", choices=remote_verify.VALID_PRESETS, default=None,
-                   help="CMake preset for --remote (default: dev) or local throttling advisory")
+    v.add_argument("--preset", choices=remote_verify.LOCAL_PRESETS, default=None,
+                   help="CMake preset for --remote (dev/release/asan/tsan) or local verify (incl. workstation-full)")
     v.add_argument("--with-deps", action="store_true", dest="with_deps",
                    help="with --remote, also verify upstream dependency repos in topological order")
     v.add_argument("--filter", dest="test_filter", help="with --remote, regex filter on CTest name")
@@ -68,8 +68,8 @@ def build_parser():
     b.add_argument("repos", nargs="+")
 
     bld = sub.add_parser("build", help="build (and optionally test) the workspace CMake Superbuild (ADR-031)")
-    bld.add_argument("--preset", choices=remote_verify.VALID_PRESETS, default="dev",
-                     help="Superbuild CMake preset (default: dev)")
+    bld.add_argument("--preset", choices=remote_verify.LOCAL_PRESETS, default="dev",
+                     help="Superbuild CMake preset (default: dev; use workstation-full for local ROOT+Arrow)")
     bld.add_argument("--test", action="store_true", help="run CTest on the Superbuild after building")
     bld.add_argument("--clean", action="store_true", help="wipe build/superbuild/<preset> before configuring")
     bld.add_argument("-j", "--jobs", type=int, default=None, help="override parallel build jobs")
