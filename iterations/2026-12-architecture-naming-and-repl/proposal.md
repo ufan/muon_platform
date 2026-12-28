@@ -1,6 +1,6 @@
 # Architecture Naming, Three-Bus Unification & Interactive REPL Iteration
 
-Status: active
+Status: completed
 Owner: project owner (human)
 Affected repositories: `platform`, `contracts`, `backbone`, `gateway`, `core`, `daq`, `instrument`, `ui` (shared branch `refactor/three-bus-naming-and-repl`)
 Requirements: `SYS`, `WS-004`, `backbone:FR-001..003`, `daq:FR-006`, `GW-004`, `instrument:FR-006..009`, `ui:FR-001..012`

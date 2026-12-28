@@ -12,5 +12,5 @@ Statuses: `todo | draft | provisional | blocked: owner | blocked: external | don
 
 ## Next
 
-- Pending Owner merge review for shared branch `refactor/three-bus-naming-and-repl` across all 8 product repositories (`platform`, `contracts`, `backbone`, `core`, `daq`, `gateway`, `instrument`, `ui`), then mark `architecture-naming-and-repl` `completed` in `platform/work/index.yml`.
+- Merged onto `main` across all 8 product repositories on Owner approval (2026-12-29); iteration `architecture-naming-and-repl` marked `completed` in `platform/work/index.yml`.
 - Optional physical FX3 bench maneuver validation on `shentie-device-3` / `muon-150test` when hardware bench lease is scheduled.
