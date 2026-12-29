@@ -15,7 +15,7 @@ Inputs: the domain in scope and its rows in `platform/docs/legacy_inventory.md`.
    - control flow and state (sequencing, timeouts, retries);
    - failure modes and how they are handled or ignored;
    - implicit knowledge (magic numbers, hardware quirks, physics assumptions), each with `repo:path:line@commit`.
-3. List discrepancies with the authoritative references (e.g. `core/daq/ref/` for hardware). Do not resolve them silently:
+3. List discrepancies with the authoritative references (e.g. `daq/ref/` for hardware). Do not resolve them silently:
    each becomes a `show` decision request in the iteration's proposal (with a recommendation), or a
    `blocked: external` item when only the hardware or firmware side can answer.
 4. Write a golden-data plan in `<iteration>/golden-data.md`:
