@@ -557,15 +557,23 @@ items:
   - id: TD-QUAL-09
     severity: P1
     failure_class: conditions_iov_ux
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "core:827aa49,core:8d5b143"
     repos: [core]
     title: "Offline muon-pipe --overlay <cand.db> requires explicit --valid-from-utc-ns 0 + LATEST_RECONCILED on undated MCAPs and is silently ignored alongside --conditions-package"
     evidence:
       - core/cli/src/muon_pipe_main.cc:420-480
       - core/calibration/src/calib_v3_helpers.hh
+      - core/conditions/src/v3/provider.cc
+      - core/pipeline/src/pipeline_compiler.cc
       - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-09)"
+      verification: "muon verify core + remote jw-x86-verify ASan/TSan"
+      lesson: "Candidate overlays must default valid_from_ns to the probed source dataset start UTC (0 when undated), seed PipelineCompiler probe_timestamps from IDataSource, resolve across LIVE_ONLINE and LATEST_RECONCILED alongside --conditions-package, and warn explicitly when 0 overlay windows match."
 
   - id: TD-QUAL-10
     severity: P2
@@ -627,16 +635,24 @@ items:
   - id: TD-QUAL-14
     severity: P1
     failure_class: conditions_hardware_gain_desync
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "core:827aa49,core:8d5b143"
     repos: [core]
     title: "GasGainNormalizer and Muon::Qc read static adc_fc_per_lsb from planar.channel_map instead of auto-scaling or cross-checking self-describing WireFx3 trailer 0x82 REG0[7:0] (adc_gain_code F)"
     evidence:
-      - core/preprocess/src/gas_gain_normalizer.cc
-      - core/monitoring/src/qc_evaluator.cc
-      - core/io/src/fx3_frame_decoder.cc
+      - core/edm/include/muon/edm/readout_edm.hh
+      - core/preprocess/src/stages/gas_gain_normalizer.cc
+      - core/recon/src/stages/trigger_event_builder.cc
+      - core/qc/src/qc_engine.cc
+      - core/qc/src/builtin_qc_components.cc
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-14)"
+      verification: "muon verify core + remote jw-x86-verify ASan/TSan"
+      lesson: "When readout frames carry self-describing hardware gain/configuration trailers (0x82 REG0[7:0]), charge normalization and QC saturation thresholds must auto-reconcile per-(adm,chip) physical gain via event-aligned diagnostic columns and surface mismatch telemetry against static conditions tables."
 
   - id: TD-QUAL-15
     severity: P1
@@ -660,91 +676,140 @@ items:
   - id: TD-QUAL-16
     severity: P2
     failure_class: cli_ergonomics
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "core:827aa49"
     repos: [core]
     title: "Inconsistent input and convention CLI flags across muon-pipe subcommands (calibrate/align/tune -i, run --input only, qc -r/--run-dir only, build-thresholds implicit convention inside --policy)"
     evidence:
       - core/cli/src/muon_pipe_main.cc
+      - core/cli/src/calib_commands.cc
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-16)"
+      verification: "muon verify core + remote jw-x86-verify ASan/TSan"
+      lesson: "All sibling subcommands of a multi-stage pipeline CLI must accept uniform -i/--input flags and expose orthogonal --convention + --k-sigma flags alongside named policy presets."
 
   - id: TD-QUAL-17
     severity: P2
     failure_class: cli_ergonomics
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "daq:ec66533,daq:0da1e54,instrument:679c84b,instrument:c5547fa"
     repos: [daq, instrument]
     title: "muonctl daq configure vs start-run use 5 divergent flag pairs for identical concepts (--work-mode/--mode, --data-dir/--mcap-dir, --recording/--record-mcap, --fired-strips/--threshold-count, --threshold-file/--threshold-csv)"
     evidence:
+      - daq/src/hmi/daq_hmi_cli.cc
       - instrument/apps/muonctl_main.cc
-      - daq/apps/muon_daqctl_main.cc
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "daq/tests/td_qual_17_cli_flag_parity_test.cc (daq_td_qual_17_cli_flag_parity_test) + instrument/tests/wave2_qual_remediations_test.cc (instrument.TD-QUAL-17)"
+      verification: "muon verify daq instrument + remote jw-x86-verify ASan/TSan"
+      lesson: "Configure and start-run CLI subcommands (both local IPC and Gateway --url tunnel) must accept identical option names/aliases for shared acquisition parameters and forward top-level --break-glass consistently."
 
   - id: TD-QUAL-18
     severity: P2
     failure_class: cli_ergonomics
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "instrument:679c84b,instrument:c5547fa"
     repos: [instrument]
     title: "muonctl lacks a first-class fault-reset subcommand to clear FAULT_CAUSE_BREAK_GLASS after local calibration, and domain --json outputs mix nested ({hv:...}) vs flat top-level schemas"
     evidence:
       - instrument/apps/muonctl_main.cc
+      - instrument/apps/muonctl_shell.cc
       - instrument/instrument_core/src/instrument_core.cc:693-726
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/tests/wave2_qual_remediations_test.cc (instrument.TD-QUAL-18)"
+      verification: "muon verify instrument + remote jw-x86-verify ASan/TSan"
+      lesson: "Every latched coordinator fault recovery transition (SafetyAck, FaultReset) must have a first-class muonctl subcommand supporting both local ipc:// break-glass and remote --url Gateway RPC tunneling."
 
   - id: TD-QUAL-19
     severity: P1
     failure_class: cli_contract_mismatch
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "core:827aa49"
     repos: [core]
     title: "muon-pipe calibrate --help advertises Baseline run dir input but passing a multi-segment run directory fails with MCAP read failed (unlike align/tune)"
     evidence:
+      - core/io/src/mcap_io.cc
+      - core/cli/src/calib_commands.cc
       - core/cli/src/muon_pipe_main.cc
-      - core/calibration/src/pedestal_calibrator.cc
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-19)"
+      verification: "muon verify core + remote jw-x86-verify ASan/TSan"
+      lesson: "Calibration verbs accepting raw captures must expand run directories and repeatable -i segment lists via MultiSegmentChunkSource with kRawChunkFlagRunStart demuxer boundary resets between segments."
 
   - id: TD-QUAL-20
     severity: P2
     failure_class: calibration_closure_ux
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "core:827aa49,core:8d5b143"
     repos: [core]
     title: "Single-pass muon-pipe align -> tune shifts ClusterCentroidFitter log_w0 enough to push pre-tune studentized pull_mean into WARN; tune should auto-run a post-tune alignment polish"
     evidence:
       - core/calibration/src/chamber_response_tuner.cc
-      - core/calibration/src/detector_aligner.cc
+      - core/cli/src/muon_pipe_main.cc
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-20)"
+      verification: "muon verify core + remote jw-x86-verify ASan/TSan"
+      lesson: "Updating charge-sharing centroid parameters (log_w0, pos_sigma_scale) shifts cluster centroids by tens of microns; chamber-response tuning must automatically execute a post-tune alignment polish pass so studentized pull means close near zero in one command."
 
   - id: TD-QUAL-21
     severity: P1
     failure_class: conditions_db_path_contract
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "core:827aa49,core:8d5b143,instrument:679c84b,instrument:edbbe74"
     repos: [core, instrument]
     title: "Offline muon-pipe conditions init --db <P> treats <P> as a SQLite file whereas online muon-piped/muon-stationd --conditions-db <P> treat <P> as a directory and append /conditions.db"
     evidence:
-      - core/cli/src/muon_pipe_main.cc
-      - core/conditions/src/conditions_provider.cc
+      - core/conditions/include/muon/conditions/v3/store.hh
+      - core/conditions/src/v3/store.cc
+      - instrument/include/muon/instrument/conditions_path.hh
+      - instrument/src/conditions_bridge.cc
       - instrument/online_pipe/src/online_pipe_app.cc
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-21) + instrument/tests/wave2_qual_remediations_test.cc (instrument.TD-QUAL-21)"
+      verification: "muon verify core instrument + remote jw-x86-verify ASan/TSan"
+      lesson: "Offline CLI tools and online daemons sharing a SQLite conditions store must resolve both directory paths (<dir>/conditions.db) and explicit SQLite file paths (<file>.db/.sqlite/regular file) through a single shared path resolver."
 
   - id: TD-QUAL-22
     severity: P1
     failure_class: safety_domain_blast_radius
-    phase: next-iteration
-    status: open
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "instrument:679c84b,instrument:c5547fa"
     repos: [instrument]
     title: "StationCoreHost::SafetyPreempt(SAFE_STANDBY) unconditionally calls gas_->SafeStandby() (closing 15 sccm Ar/iC4H10 gas flow) even on HV-only overcurrent/standby events"
     evidence:
-      - instrument/src/station_core_host.cc:494-507
-      - instrument/domains/src/controllers.cc:750-754
+      - instrument/instrument_core/include/muon/instrument_core/types.hh
+      - instrument/instrument_core/src/instrument_core.cc
+      - instrument/src/station_core_host.cc:494-512
+      - instrument/apps/muonctl_main.cc
       - platform/tools/qual/commission_detector.py:589-622
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/tests/wave2_qual_remediations_test.cc (instrument.TD-QUAL-22)"
+      verification: "muon verify instrument + remote jw-x86-verify ASan/TSan"
+      lesson: "SAFE_STANDBY preemption must be domain-scoped: non-gas soft interlocks (HV trip, condensation, shock, operator standby) ramp HV to 0 V while preserving continuous chamber purge gas, whereas gas-domain hazards (including secondary gas hazards arriving during an active non-gas interlock) and ABORT immediately actuate gas protection."
