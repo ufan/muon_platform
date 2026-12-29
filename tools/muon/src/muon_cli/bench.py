@@ -179,6 +179,7 @@ def build_slice_daemon_specs(
                 "--daq-state", "ipc://{run_dir}/muon-daq.state.ipc",
                 "--pipe-control", "ipc://{run_dir}/muon-pipe.control.ipc",
                 "--pipe-state", "ipc://{run_dir}/muon-pipe.state.ipc",
+                "--telem-control", "none",
             ],
             "control_socket": "{run_dir}/muon-station.control.ipc",
             "state_socket": "{run_dir}/muon-station.state.ipc",
@@ -212,6 +213,7 @@ def render_gateway_toml(
     domain="hv",
     descriptor_rel="share/muon_contracts/contracts.pb.bin",
     web_rel="share/muon_gateway/web",
+    allow_insecure_dev=False,
 ):
     """Render a slice-scoped `gateway.toml` (`bench_direct_domain_rpc = true` only when `profile != 'full'`)."""
     bench_direct = "true" if profile != "full" else "false"
@@ -245,6 +247,7 @@ def render_gateway_toml(
     state_arr = ", ".join(json.dumps(x) for x in state_eps)
     topic_arr = ", ".join(json.dumps(x) for x in topics)
     ctrl_block = "\n".join(ctrl_lines)
+    sec_block = "[security]\nallow_insecure_dev = true\n\n" if allow_insecure_dev else ""
 
     return (
         "schema_version = 1\n"
@@ -257,6 +260,7 @@ def render_gateway_toml(
         f'bundle_stage_dir = "{bench_dir_expr}/run"\n'
         f"bench_direct_domain_rpc = {bench_direct}\n"
         f'slice_profile = "{profile}"\n\n'
+        f"{sec_block}"
         "[backbone]\n"
         f'descriptor_file = "{bench_dir_expr}/{descriptor_rel}"\n'
         "control_timeout_ms = 5000\n"
@@ -270,7 +274,12 @@ def render_gateway_toml(
     )
 
 
-def render_env_sh():
+def render_env_sh(*, detector="", threshold_convention=""):
+    extra_lines = ""
+    if detector:
+        extra_lines += f'export MUON_PIPE_DETECTOR={shlex.quote(detector)}\n'
+    if threshold_convention:
+        extra_lines += f'export MUON_DAQ_THRESHOLD_CONVENTION={shlex.quote(threshold_convention)}\n'
     return """#!/usr/bin/env sh
 # Source this file for zero-flag manual bench control:
 #   source ~/muon-bench/env.sh
@@ -280,7 +289,7 @@ export PATH="$BENCH_DIR/bin:$PATH"
 export LD_LIBRARY_PATH="$BENCH_DIR/lib:$BENCH_DIR/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PYTHONPATH="$BENCH_DIR/lib/python:$BENCH_DIR/python_site${PYTHONPATH:+:$PYTHONPATH}"
 export MUON_IPC_DIR="$BENCH_DIR/run"
-if [ -f "$BENCH_DIR/run/muon-daq.control.ipc" ] || [ -f "$BENCH_DIR/DEPLOYMENT.json" ]; then
+""" + extra_lines + """if [ -f "$BENCH_DIR/run/muon-daq.control.ipc" ] || [ -f "$BENCH_DIR/DEPLOYMENT.json" ]; then
   export MUON_DAQ_CONTROL="ipc://$BENCH_DIR/run/muon-daq.control.ipc"
   export MUON_DAQ_STATE="ipc://$BENCH_DIR/run/muon-daq.state.ipc"
   export MUON_DAQ_DATA="ipc://$BENCH_DIR/run/muon-daq.data.ipc"
@@ -353,6 +362,10 @@ def runtime_env(manifest):
     env["MUON_TELEM_CONTROL"] = f"ipc://{run_dir}/muon-telem.control.ipc"
     if manifest.get("gateway_url"):
         env["MUON_GATEWAY_URL"] = manifest["gateway_url"]
+    if manifest.get("detector"):
+        env["MUON_PIPE_DETECTOR"] = manifest["detector"]
+    if manifest.get("threshold_convention"):
+        env["MUON_DAQ_THRESHOLD_CONVENTION"] = manifest["threshold_convention"]
     return env
 
 
@@ -527,6 +540,18 @@ def probe_usb_and_serial():
         })
     serial_ports = []
     for sp in sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*")):
+        serial_ports.append({"device": sp, "rw_permission_ok": os.access(sp, os.R_OK | os.W_OK)})
+    for sp in sorted(glob.glob("/dev/ttyS[0-9]*")):
+        tty_name = os.path.basename(sp)
+        drv_path = f"/sys/class/tty/{tty_name}/device/driver"
+        type_path = f"/sys/class/tty/{tty_name}/type"
+        if not os.path.exists(drv_path):
+            continue
+        try:
+            if os.path.isfile(type_path) and open(type_path, encoding="utf-8").read().strip() == "0":
+                continue
+        except OSError:
+            continue
         serial_ports.append({"device": sp, "rw_permission_ok": os.access(sp, os.R_OK | os.W_OK)})
     return usb_findings, serial_ports
 
@@ -796,6 +821,61 @@ def _find_installed_rel(sdk_dir, candidates, fallback):
     return fallback
 
 
+def sync_bench_bundle_to_remote(stage_tmp, ssh_target, remote_abs, *, log=print):
+    """Sync staged bench bundle to `ssh_target:remote_abs` while preserving `data/`, `logs/`, and `run/`.
+
+    Uses `rsync --delete --exclude=data --exclude=logs --exclude=run` when `rsync` is present on
+    both local and remote hosts; automatically falls back to streaming `tar -czf - | ssh ... tar -xzf -`
+    for minimal embedded Buildroot targets without `rsync`.
+    """
+    local_has_rsync = bool(shutil.which("rsync"))
+    remote_has_rsync = False
+    if local_has_rsync:
+        probe = subprocess.run(
+            ["ssh", ssh_target, "command -v rsync >/dev/null 2>&1"],
+            capture_output=True,
+        )
+        remote_has_rsync = probe.returncode == 0
+
+    if local_has_rsync and remote_has_rsync:
+        subprocess.run(
+            [
+                "rsync",
+                "-a",
+                "--delete",
+                "--exclude=data",
+                "--exclude=logs",
+                "--exclude=run",
+                f"{stage_tmp}/",
+                f"{ssh_target}:{remote_abs}/",
+            ],
+            check=True,
+        )
+        return "rsync"
+
+    log(f"=== [bench] remote rsync unavailable on {ssh_target}; streaming bundle via tar|ssh (preserving data/ & logs/)")
+    clean_cmd = (
+        f"mkdir -p {shlex.quote(remote_abs)} {shlex.quote(remote_abs)}/data {shlex.quote(remote_abs)}/logs {shlex.quote(remote_abs)}/run && "
+        f"rm -rf {shlex.quote(remote_abs)}/bin {shlex.quote(remote_abs)}/lib {shlex.quote(remote_abs)}/lib64 "
+        f"{shlex.quote(remote_abs)}/share {shlex.quote(remote_abs)}/python_site {shlex.quote(remote_abs)}/config && "
+        f"tar -C {shlex.quote(remote_abs)} -xzf -"
+    )
+    tar_proc = subprocess.Popen(
+        ["tar", "-C", stage_tmp, "--exclude=./data", "--exclude=./logs", "--exclude=./run", "-czf", "-", "."],
+        stdout=subprocess.PIPE,
+    )
+    try:
+        ssh_proc = subprocess.run(["ssh", ssh_target, clean_cmd], stdin=tar_proc.stdout, check=True)
+        _ = ssh_proc
+    finally:
+        if tar_proc.stdout:
+            tar_proc.stdout.close()
+        tar_rc = tar_proc.wait()
+    if tar_rc != 0:
+        raise RuntimeError(f"local tar stream exited with rc={tar_rc}")
+    return "tar_ssh"
+
+
 def bench_deploy(
     ws,
     *,
@@ -809,11 +889,22 @@ def bench_deploy(
     board_mode="fx3",
     board_variant="",
     replay_file="",
+    config_bundle="",
+    detector="",
+    threshold_convention="",
+    insecure_dev=False,
     no_start=False,
     dry_run=False,
     log=print,
 ):
     """Build/stage the minimal slice bundle, deploy to `host:dest`, start slice, and print handoff card."""
+    if threshold_convention and threshold_convention not in ("field_relative", "lab_absolute"):
+        raise ValueError(
+            f"invalid threshold_convention '{threshold_convention}' (expected field_relative or lab_absolute)"
+        )
+    if config_bundle and not os.path.isdir(os.path.expanduser(config_bundle)):
+        raise ValueError(f"config_bundle directory not found: {config_bundle}")
+
     repos = resolve_slice_repos(profile, with_gateway=with_gateway)
     tws = worktrees.trunk_workspace(ws)
     holder = target.current_lease_holder(ws)
@@ -826,6 +917,9 @@ def bench_deploy(
             target.check_lease_available(tws.topdir, holder, host_meta["ssh_alias"])
             if host_meta.get("eth0_mac") and not dry_run:
                 target.verify_board_identity(host_meta["ssh_alias"], host_meta["eth0_mac"])
+        else:
+            custom_key = host if host.startswith("custom:") else f"custom:{host}"
+            target.check_lease_available(tws.topdir, holder, custom_key)
 
     use_gw = with_gateway or profile in ("daq-pipe", "full")
     gw_host_ip = "127.0.0.1" if is_local_host(host) else ((host_meta or {}).get("reserved_ip") or host)
@@ -865,6 +959,10 @@ def bench_deploy(
         "board_mode": board_mode,
         "board_variant": board_variant,
         "replay_file": replay_file,
+        "config_bundle": os.path.abspath(os.path.expanduser(config_bundle)) if config_bundle else "",
+        "detector": detector,
+        "threshold_convention": threshold_convention,
+        "insecure_dev": bool(insecure_dev),
         "repositories": repo_shas,
         "daemons": daemons,
     }
@@ -933,6 +1031,20 @@ def bench_deploy(
             os.makedirs(os.path.join(abs_dest, sub), exist_ok=True)
 
         cfg_dir = os.path.join(abs_dest, "config")
+        if config_bundle:
+            bundle_abs = os.path.abspath(os.path.expanduser(config_bundle))
+            for item in sorted(os.listdir(bundle_abs)):
+                if item == "gateway.toml":
+                    continue
+                src_item = os.path.join(bundle_abs, item)
+                dst_item = os.path.join(cfg_dir, item)
+                if os.path.isdir(src_item):
+                    if os.path.isdir(dst_item):
+                        shutil.rmtree(dst_item)
+                    shutil.copytree(src_item, dst_item)
+                elif os.path.isfile(src_item):
+                    shutil.copy2(src_item, dst_item)
+
         # Write slice-minimal configs
         if profile in ("daq", "daq-pipe", "full"):
             daq_tune_path = os.path.join(cfg_dir, "daq_tune.toml")
@@ -948,9 +1060,10 @@ def bench_deploy(
                         "per_adm_k_sigma = [4.0, 4.0, 4.0]\n"
                     )
         if profile in ("daq-pipe", "full"):
+            dst_pipe_toml = os.path.join(cfg_dir, "pipeline.toml")
             src_topo = os.path.join(abs_dest, "share", "muon_core", "topologies", "T1_standard_muon.toml")
-            if os.path.isfile(src_topo):
-                shutil.copy2(src_topo, os.path.join(cfg_dir, "pipeline.toml"))
+            if not os.path.isfile(dst_pipe_toml) and os.path.isfile(src_topo):
+                shutil.copy2(src_topo, dst_pipe_toml)
         if profile in ("slowctrl", "full"):
             dmap_path = os.path.join(cfg_dir, "device_map.toml")
             if not os.path.isfile(dmap_path):
@@ -977,6 +1090,7 @@ def bench_deploy(
                         domain=domain,
                         descriptor_rel=desc_rel,
                         web_rel=web_rel,
+                        allow_insecure_dev=insecure_dev,
                     )
                 )
             with open(os.path.join(cfg_dir, "gateway_url.txt"), "w", encoding="utf-8") as fh:
@@ -988,7 +1102,7 @@ def bench_deploy(
 
         env_path = os.path.join(abs_dest, "env.sh")
         with open(env_path, "w", encoding="utf-8") as fh:
-            fh.write(render_env_sh())
+            fh.write(render_env_sh(detector=detector, threshold_convention=threshold_convention))
         os.chmod(env_path, 0o755)
 
         bctl_path = os.path.join(abs_dest, "benchctl")
@@ -1019,10 +1133,14 @@ def bench_deploy(
         board_mode=board_mode,
         board_variant=board_variant,
         replay_file=replay_file,
+        config_bundle=config_bundle,
+        detector=detector,
+        threshold_convention=threshold_convention,
+        insecure_dev=insecure_dev,
         no_start=True,
         log=log,
     )
-    ssh_target = host_meta["ssh_alias"] if host_meta else host
+    ssh_target = host_meta["ssh_alias"] if host_meta else (host[len("custom:") :] if host.startswith("custom:") else host)
     remote_dest_expr = dest
     subprocess.run(
         ["ssh", ssh_target, f"if [ -x {remote_dest_expr}/benchctl ]; then {remote_dest_expr}/benchctl stop || true; fi && mkdir -p {remote_dest_expr}"],
@@ -1054,6 +1172,7 @@ def bench_deploy(
                     domain=domain,
                     descriptor_rel=desc_rel,
                     web_rel=web_rel,
+                    allow_insecure_dev=insecure_dev,
                 )
             )
         with open(os.path.join(stage_tmp, "config", "gateway_url.txt"), "w", encoding="utf-8") as fh:
@@ -1062,7 +1181,7 @@ def bench_deploy(
         json.dump(manifest, fh, indent=2)
         fh.write("\n")
 
-    subprocess.run(["rsync", "-a", "--delete", f"{stage_tmp}/", f"{ssh_target}:{remote_abs}/"], check=True)
+    sync_bench_bundle_to_remote(stage_tmp, ssh_target, remote_abs, log=log)
     if not no_start:
         rc = subprocess.run(["ssh", ssh_target, f"{shlex.quote(remote_abs)}/benchctl start"]).returncode
         if rc != 0:
@@ -1083,9 +1202,10 @@ def run_benchctl(ws, subcmd, *, host="localhost", dest=DEFAULT_BENCH_DEST, extra
     tws = worktrees.trunk_workspace(ws)
     inv = target.load_bench_inventory(tws.topdir)
     host_meta = inv.get(host)
-    ssh_target = host_meta["ssh_alias"] if host_meta else host
-    if subcmd in ("stop", "restart", "start") and host_meta is not None:
-        target.check_lease_available(tws.topdir, target.current_lease_holder(ws), ssh_target)
+    ssh_target = host_meta["ssh_alias"] if host_meta else (host[len("custom:") :] if host.startswith("custom:") else host)
+    if subcmd in ("stop", "restart", "start"):
+        lease_key = host_meta["ssh_alias"] if host_meta is not None else (host if host.startswith("custom:") else f"custom:{host}")
+        target.check_lease_available(tws.topdir, target.current_lease_holder(ws), lease_key)
     quoted_extra = " ".join(shlex.quote(str(a)) for a in extra_args)
     return subprocess.run(
         ["ssh", ssh_target, f"{dest}/benchctl {shlex.quote(subcmd)} {quoted_extra}"],

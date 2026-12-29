@@ -56,6 +56,11 @@ def test_slice_repo_minimization_and_gateway_quarantine():
     assert "--state-endpoint" in full_specs["telemd"]["args"]
     assert "--control-endpoint" in full_specs["telemd"]["args"]
     assert "--state-sub" not in full_specs["telemd"]["args"]
+    # BENCH-QUAL-01: stationd in --profile full must disable internal telem-control bind so
+    # inherited MUON_TELEM_CONTROL in env.sh/benchctl never collides with external muon-telemd.
+    st_args = full_specs["stationd"]["args"]
+    assert "--telem-control" in st_args
+    assert st_args[st_args.index("--telem-control") + 1] == "none"
 
     # Non-full slices opt into bench_direct_domain_rpc = true; full keeps ADR-025 false!
     gw_daq = bench.render_gateway_toml("daq", bench_dir_expr="/opt/bench")
@@ -173,3 +178,72 @@ def test_build_python_wheels_pure_and_abi3(tmp_path):
     import pytest
     with pytest.raises(ValueError, match="x86_64 hosts only"):
         dist.build_python_wheels(str(py_src), str(tmp_path / "arm_wheels"), arch_tag="aarch64")
+
+
+def test_bench_config_options_and_bundle_nonbase_runtime_libs(tmp_path, monkeypatch):
+    # 1. CLI & env/gateway rendering for --config-bundle, --detector, --threshold-convention, --insecure-dev
+    parser = cli.build_parser()
+    a_dep = parser.parse_args(
+        [
+            "bench",
+            "deploy",
+            "jw-muon-150test",
+            "--profile",
+            "full",
+            "--detector",
+            "150only",
+            "--threshold-convention",
+            "lab_absolute",
+            "--insecure-dev",
+            "--dry-run",
+        ]
+    )
+    assert a_dep.detector == "150only"
+    assert a_dep.threshold_convention == "lab_absolute"
+    assert a_dep.insecure_dev is True
+
+    env_txt = bench.render_env_sh(detector="150only", threshold_convention="lab_absolute")
+    assert "MUON_PIPE_DETECTOR=150only" in env_txt
+    assert "MUON_DAQ_THRESHOLD_CONVENTION=lab_absolute" in env_txt
+
+    gw_dev = bench.render_gateway_toml("full", bench_dir_expr="/opt/bench", allow_insecure_dev=True)
+    assert "allow_insecure_dev = true" in gw_dev
+
+    # 2. BENCH-QUAL-02: bundle_nonbase_runtime_libs copies non-base third-party libs (libzmq/libmodbus)
+    #    while ignoring base glibc/system libs (libc/libstdc++/libusb-1.0).
+    sdk_dir = tmp_path / "sdk"
+    (sdk_dir / "bin").mkdir(parents=True)
+    (sdk_dir / "lib").mkdir(parents=True)
+    fake_exe = sdk_dir / "bin" / "muon-stationd"
+    fake_exe.write_bytes(b"\x7fELFdummy")
+    fake_sys_lib = tmp_path / "usr_lib"
+    fake_sys_lib.mkdir()
+    real_zmq = fake_sys_lib / "libzmq.so.5.2.5"
+    real_zmq.write_bytes(b"zmq_so")
+    soname_zmq = fake_sys_lib / "libzmq.so.5"
+    soname_zmq.symlink_to(real_zmq.name)
+    real_modbus = fake_sys_lib / "libmodbus.so.5.1.0"
+    real_modbus.write_bytes(b"modbus_so")
+    soname_modbus = fake_sys_lib / "libmodbus.so.5"
+    soname_modbus.symlink_to(real_modbus.name)
+    fake_libc = fake_sys_lib / "libc.so.6"
+    fake_libc.write_bytes(b"libc_so")
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd and cmd[0] == "ldd":
+            out = (
+                f"\tlibzmq.so.5 => {soname_zmq} (0x00007f01)\n"
+                f"\tlibmodbus.so.5 => {soname_modbus} (0x00007f02)\n"
+                f"\tlibc.so.6 => {fake_libc} (0x00007f03)\n"
+            )
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+        raise AssertionError(f"unexpected subprocess.run: {cmd}")
+
+    monkeypatch.setattr(dist.subprocess, "run", fake_run)
+    bundled = dist.bundle_nonbase_runtime_libs(str(sdk_dir), log=lambda *_: None)
+    assert bundled == ["libmodbus.so.5", "libzmq.so.5"]
+    assert (sdk_dir / "lib" / "libzmq.so.5.2.5").is_file()
+    assert (sdk_dir / "lib" / "libzmq.so.5").is_symlink()
+    assert (sdk_dir / "lib" / "libmodbus.so.5.1.0").is_file()
+    assert (sdk_dir / "lib" / "libmodbus.so.5").is_symlink()
+    assert not (sdk_dir / "lib" / "libc.so.6").exists()

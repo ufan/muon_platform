@@ -155,6 +155,74 @@ def generate_sbom_dict(ws, *, arch_tag=None):
     }
 
 
+NONBASE_RUNTIME_LIB_PREFIXES = (
+    "libzmq.so",
+    "libmodbus.so",
+    "libpgm-",
+    "libpgm.so",
+    "libnorm.so",
+    "libsodium.so",
+    "libbsd.so",
+    "libmd.so",
+)
+
+
+def bundle_nonbase_runtime_libs(sdk_dir, *, log=print):
+    """Copy non-base third-party runtime shared libraries (`libzmq`, `libmodbus`, ...) into `<sdk_dir>/lib/`.
+
+    Clean Ubuntu 24.04 bench/OEM hosts do not preinstall `libzmq5` or `libmodbus5`, while our
+    binaries carry `$ORIGIN/../lib` RPATH. Keep glibc, `libstdc++`, `libgcc_s`, `libusb-1.0`,
+    and base OS system libraries unbundled so host ABI compatibility is preserved.
+    """
+    if not shutil.which("ldd"):
+        return []
+    lib_dir = os.path.join(sdk_dir, "lib")
+    os.makedirs(lib_dir, exist_ok=True)
+
+    elf_targets = []
+    for sub in ("bin", "lib", "lib64"):
+        sdir = os.path.join(sdk_dir, sub)
+        if not os.path.isdir(sdir):
+            continue
+        for fn in sorted(os.listdir(sdir)):
+            fp = os.path.join(sdir, fn)
+            if os.path.isfile(fp) and not os.path.islink(fp):
+                elf_targets.append(fp)
+
+    bundled = []
+    seen_sonames = set(os.listdir(lib_dir))
+    for target_fp in elf_targets:
+        res = subprocess.run(["ldd", target_fp], capture_output=True, text=True)
+        if res.returncode != 0:
+            continue
+        for raw_line in res.stdout.splitlines():
+            line = raw_line.strip()
+            if "=>" not in line:
+                continue
+            lhs, rhs = line.split("=>", 1)
+            soname = lhs.strip()
+            if not any(soname.startswith(pfx) for pfx in NONBASE_RUNTIME_LIB_PREFIXES):
+                continue
+            if soname in seen_sonames:
+                continue
+            resolved = rhs.strip().split(" (", 1)[0].strip()
+            if not resolved or resolved == "not found" or not os.path.isfile(resolved):
+                continue
+            real_src = os.path.realpath(resolved)
+            real_name = os.path.basename(real_src)
+            dst_real = os.path.join(lib_dir, real_name)
+            if not os.path.exists(dst_real):
+                shutil.copy2(real_src, dst_real)
+            dst_soname = os.path.join(lib_dir, soname)
+            if real_name != soname and not os.path.exists(dst_soname):
+                os.symlink(real_name, dst_soname)
+            seen_sonames.add(soname)
+            bundled.append(soname)
+    if bundled:
+        log(f"=== [dist] bundled non-base runtime libraries into {lib_dir}: {', '.join(sorted(bundled))}")
+    return sorted(bundled)
+
+
 def stage_native_sdk_prefix(ws, sdk_dir, *, repos=None, preset="dev", log=print):
     """Install selected native/web repos in topological order into `sdk_dir`."""
     wanted = list(repos or remote_verify.NATIVE_REPO_ORDER)
@@ -185,6 +253,7 @@ def stage_native_sdk_prefix(ws, sdk_dir, *, repos=None, preset="dev", log=print)
             continue
         if not ops._stage_repo_to_prefix(repo, preset, sdk_dir, env, bj, nice_prefix, log=log):
             raise RuntimeError(f"failed staging repository '{rname}' (preset={preset}) -> {sdk_dir}")
+    bundle_nonbase_runtime_libs(sdk_dir, log=log)
     return ordered
 
 

@@ -11,7 +11,7 @@
 #      where `kind` is one of:
 #      doctor_invariant | cmake_link_assert | schema_ci | openspec_contract | adr_or_process | regression_test
 schema_version: 1
-updated: "2026-12-27"
+updated: "2026-12-29"
 baseline_audit: platform/docs/audits/2026-12-27-post-4lane-system-audit.md
 
 items:
@@ -404,3 +404,203 @@ items:
       target: "platform/tools/muon/src/muon_cli/governance.py:INV-ARCH-03,INV-ARCH-07"
       verification: "muon doctor (100% [ok], 0 quarantined items) + muon build --test (101/101) + muon verify platform core instrument ui + jw-x86-verify remote asan/tsan + jw-ok3568-dev ARM64 cross-build"
       lesson: "Keep Muon::Observables open-set and strictly pre-inversion over BatchFrame columns, centralize all dataset/observable serialization in Muon::Io with honest CompiledExportFormats() discovery (zero DIY Parquet/ROOT byte-packers), and forbid synthetic RNG/fake data or implicit mocks across non-simulator runtime paths via INV-ARCH-03 and INV-ARCH-07."
+
+  # ---------------------------------------------------------------------------
+  # 2026-12-29 Three-Bench + Offline muon-pipe Full-Stack Qualification Findings
+  # (platform/docs/audits/2026-12-29-three-bench-system-qualification.md)
+  # ---------------------------------------------------------------------------
+  - id: TD-QUAL-01
+    severity: P1
+    failure_class: deploy_build_drift
+    phase: bench-qual-2026-12
+    status: resolved
+    resolved_commit: "platform:HEAD"
+    repos: [platform]
+    title: "muon bench --profile full stationd inherits MUON_TELEM_CONTROL and collides with external muon-telemd UDS socket"
+    evidence:
+      - platform/tools/muon/src/muon_cli/bench.py:166-197
+      - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+    quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "platform/tools/muon/tests/test_bench_and_dist.py:test_slice_repo_minimization_and_gateway_quarantine"
+      verification: "muon verify platform (89/89 pytest passed)"
+      lesson: "When launching both external muon-telemd and muon-stationd inside an environment exporting MUON_TELEM_CONTROL for CLI discovery, pass --telem-control none explicitly to stationd."
+
+  - id: TD-QUAL-02
+    severity: P1
+    failure_class: deploy_build_drift
+    phase: bench-qual-2026-12
+    status: resolved
+    resolved_commit: "platform:HEAD"
+    repos: [platform]
+    title: "x86_64 OEM/bench SDK staging omits non-base libzmq.so.5 and libmodbus.so.5 required on clean Ubuntu 24.04 bench hosts"
+    evidence:
+      - platform/tools/muon/src/muon_cli/dist.py:182-254
+      - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+    quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "platform/tools/muon/tests/test_bench_and_dist.py:test_bench_config_options_and_bundle_nonbase_runtime_libs"
+      verification: "muon verify platform (bundle_nonbase_runtime_libs copies libzmq/libmodbus SONAMEs while excluding glibc/base OS libs)"
+      lesson: "Bundle non-base third-party shared libraries (libzmq, libmodbus, libpgm, libnorm, libsodium) into <sdk>/lib/ alongside $ORIGIN/../lib RPATH binaries while keeping glibc/base OS libraries unbundled."
+
+  - id: TD-QUAL-03
+    severity: P1
+    failure_class: deploy_build_drift
+    phase: bench-qual-2026-12
+    status: resolved
+    resolved_commit: "platform:HEAD"
+    repos: [platform]
+    title: "muon bench deploy rsync --delete wipes remote data/ & logs/, fails on rsync-less Buildroot SBCs, skips custom:<host> leases, and misses /dev/ttyS* UARTs"
+    evidence:
+      - platform/tools/muon/src/muon_cli/bench.py:555-580
+      - platform/tools/muon/src/muon_cli/bench.py:805-1085
+      - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+    quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "platform/tools/muon/tests/test_bench_and_dist.py:test_bench_config_options_and_bundle_nonbase_runtime_libs"
+      verification: "muon verify platform"
+      lesson: "Exclude data/, logs/, and run/ when syncing slice upgrades, provide a streaming tar|ssh fallback for minimal embedded rootfs images, enforce custom:<host> bench leases, probe driver-backed /dev/ttyS* UARTs, and support --config-bundle/--detector/--threshold-convention."
+
+  - id: TD-QUAL-04
+    severity: P1
+    failure_class: config_contract_drift
+    phase: bench-qual-2026-12
+    status: resolved
+    resolved_commit: "instrument:249be23, platform:HEAD"
+    repos: [platform, instrument]
+    title: "station_validate.py allows non-canonical underscore UDS socket names under --strict and shentie_device_4/gateway.toml collides with Node-RED port 1880"
+    evidence:
+      - platform/tools/muon/src/muon_cli/station_validate.py:145-182
+      - instrument/config/shentie_device_4/gateway.toml:8
+    quarantined_checks: []
+    mechanized_as:
+      kind: schema_ci
+      target: "platform/tools/muon/src/muon_cli/station_validate.py:IPC_NONCANONICAL_UDS_NAME + test_station_validate.py"
+      verification: "muon verify platform + muon station validate --strict across all 4 station bundles"
+      lesson: "Enforce ADR-033 canonical UDS basenames (muon-<service>.<control|state|data>.ipc) in station_validate.py and keep muon-gatewayd on 18080 where legacy Node-RED occupies 1880."
+
+  - id: TD-QUAL-05
+    severity: P1
+    failure_class: cli_silent_fallback
+    phase: bench-qual-2026-12
+    status: resolved
+    resolved_commit: "core:e9ece4e"
+    repos: [core]
+    title: "muon-pipe build-thresholds silently ignores invalid --policy strings and non-positive --k-sigma (<= 0), exiting rc=0 with field_tbm_4sigma"
+    evidence:
+      - core/cli/src/calib_commands.cc:503-540
+      - core/cli/src/muon_pipe_main.cc:3204-3206
+    quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/mcap_standalone_and_provenance_test.cc:BENCH-QUAL-05"
+      verification: "muon verify core + remote jw-x86-verify ASan/TSan"
+      lesson: "Never silently fall back to a default physics threshold policy when an invalid --policy or non-positive --k-sigma is explicitly passed on the CLI; fail fast with kCalibExitUsage (rc=2)."
+
+  - id: TD-QUAL-06
+    severity: P1
+    failure_class: concurrency_eof_drain
+    phase: bench-qual-2026-12
+    status: resolved
+    resolved_commit: "core:e9ece4e"
+    repos: [core]
+    title: "muon-pipe run -j 1 with 13 active --tap attachments exits Phase-1 graph.wait_for_all() prematurely when external tap threads hold max_inflight ReadoutDepot leases"
+    evidence:
+      - core/pipeline/src/pipeline_compiler.cc:1985-1992
+      - core/pipeline/src/pipeline_compiler.cc:2600-2620
+    quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/phase3_science_audit_and_plugins_test.cc:BENCH-QUAL-06"
+      verification: "muon verify core + remote jw-x86-verify ASan/TSan + cosmic_shentie4.mcap -j 1 13-tap retest (119/119 batches, 1416/1416 tracks)"
+      lesson: "When external TapDispatcher threads hold FrameLeases that gate a TBB limiter_node, guard Phase-1 completion on active_non_loop_sources == 0 || failed, route limiter decrementer pulses through arena.execute, and clear depot recycle callbacks before limiter_node destruction."
+
+  - id: TD-QUAL-07
+    severity: P2
+    failure_class: input_validation_gap
+    phase: bench-qual-2026-12
+    status: resolved
+    resolved_commit: "daq:d852dab"
+    repos: [daq]
+    title: "DaqService.SetThresholds accepts an empty DaqSetThresholdsRequest{} and sets clear_chip_thresholds=true instead of returning 400 INVALID_PARAMETERS"
+    evidence:
+      - daq/src/core/daq_daemon.cc:5595-5625
+    quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "daq/tests/daq_daemon_e2e_test.cc:BENCH-QUAL-07"
+      verification: "muon verify daq + remote jw-x86-verify ASan/TSan"
+      lesson: "Require at least one explicit threshold source (thresholds_file, non-empty threshold_config, mode, or k_sigma) in DaqService.SetThresholds and reserve explicit chip clearing to DaqConfigureRequest."
+
+  - id: TD-QUAL-08
+    severity: P2
+    failure_class: cli_routing_gap
+    phase: bench-qual-2026-12
+    status: resolved
+    resolved_commit: "instrument:249be23"
+    repos: [instrument]
+    title: "muonctl --url <gw> pipe {status,topology} ignores --url and dials local /tmp/muon-pipe.control.ipc"
+    evidence:
+      - instrument/apps/muonctl_main.cc:3435-3452
+    quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/apps/muonctl_main.cc (RunGatewayCliArgs HTTP tunnel for pipe status/topology) + muon verify instrument"
+      verification: "muon verify instrument + remote jw-x86-verify ASan/TSan"
+      lesson: "Subcommands supporting remote Gateway inspection must honor top-level --url whenever no explicit local UDS endpoint override (--endpoint/--pipe-control/--control-endpoint) is passed."
+
+  - id: TD-QUAL-09
+    severity: P1
+    failure_class: conditions_iov_ux
+    phase: next-iteration
+    status: open
+    repos: [core]
+    title: "Offline muon-pipe --overlay <cand.db> requires explicit --valid-from-utc-ns 0 + LATEST_RECONCILED on undated MCAPs and is silently ignored alongside --conditions-package"
+    evidence:
+      - core/cli/src/muon_pipe_main.cc:420-480
+      - core/calibration/src/calib_v3_helpers.hh
+      - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-10
+    severity: P2
+    failure_class: replay_boundary_ux
+    phase: next-iteration
+    status: open
+    repos: [instrument, daq]
+    title: "Online muon-piped holds 1 partial readout batch after non-EOS StopRun on looped replay, and muon-daq-replayd --loop defaults to raw wraparound timestamps instead of --clock live"
+    evidence:
+      - instrument/online_pipe/src/online_pipe_app.cc
+      - daq/apps/muon_replay_main.cc
+      - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-11
+    severity: P2
+    failure_class: cli_ergonomics
+    phase: next-iteration
+    status: open
+    repos: [instrument]
+    title: "muonctl domains is empty under stationd --role coordinator, missing topology prints stderr WARN in --json mode, and top-level --break-glass before daq verb is not forwarded"
+    evidence:
+      - instrument/apps/muonctl_main.cc
+      - instrument/src/station_core_host.cc
+      - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-12
+    severity: P2
+    failure_class: cli_ergonomics
+    phase: next-iteration
+    status: open
+    repos: [core]
+    title: "muon-pipe polish: list-stages duplicate alias lines, -i short flag on run/convert/qc & --tap rate_hz=0, inspect truncated-MCAP indicator, and tune binomial sigma_eff"
+    evidence:
+      - core/cli/src/muon_pipe_main.cc
+      - core/io/src/mcap_io.cc
+      - core/calibration/src/chamber_response_tuner.cc
+      - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+    quarantined_checks: []

@@ -220,6 +220,15 @@ def build_parser():
                          help="muon-daqd --mode value (default: fx3; use mock for offline rehearsal)")
     bch_dep.add_argument("--board-variant", default="", help="optional muon-daqd --board-variant override")
     bch_dep.add_argument("--replay", default="", help="optional .mcap input file for daq-pipe replay mode")
+    bch_dep.add_argument("--config-bundle", default="", dest="config_bundle",
+                         help="optional station config directory (e.g. instrument/config/shentie_device_4) to seed <dest>/config/")
+    bch_dep.add_argument("--detector", default="",
+                         help="optional detector model preset exported into env.sh/benchctl (e.g. shentie, 150only)")
+    bch_dep.add_argument("--threshold-convention", choices=("field_relative", "lab_absolute"), default="",
+                         dest="threshold_convention",
+                         help="optional MUON_DAQ_THRESHOLD_CONVENTION exported into env.sh/benchctl")
+    bch_dep.add_argument("--insecure-dev", action="store_true", dest="insecure_dev",
+                         help="set [security] allow_insecure_dev = true in slice gateway.toml for trusted lab benches")
     bch_dep.add_argument("--no-start", action="store_true", help="stage files without starting daemons")
     bch_dep.add_argument("--dry-run", action="store_true", help="print manifest and handoff card without deploying")
 
@@ -538,6 +547,10 @@ def main(argv=None):
                     board_mode=args.board_mode,
                     board_variant=args.board_variant,
                     replay_file=args.replay,
+                    config_bundle=args.config_bundle,
+                    detector=args.detector,
+                    threshold_convention=args.threshold_convention,
+                    insecure_dev=args.insecure_dev,
                     no_start=args.no_start,
                     dry_run=args.dry_run,
                 )

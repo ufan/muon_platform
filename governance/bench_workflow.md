@@ -53,6 +53,11 @@ muon bench deploy --profile daq-pipe [--replay testdata/golden/.../capture.mcap]
 # Deploy single slow-control domain slice
 muon bench deploy --profile slowctrl --domain hv --with-gateway [host]
 
+# Seed machine-specific station configs, detector model & threshold convention (e.g. hybrid coexistence alongside Node-RED :1880)
+muon bench deploy --profile full --port 18080 \
+  --config-bundle instrument/config/shentie_device_4 \
+  --detector shentie --threshold-convention field_relative [host]
+
 # Check live status, run 3-layer first-aid diagnostics, tail logs, or stop cleanly
 muon bench status [host]
 muon bench diagnose [host]

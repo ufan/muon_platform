@@ -723,3 +723,26 @@ bogus_binding_key = 3
     assert "DEVMAP_UNKNOWN_BUS_KEY" in codes
     assert "DEVMAP_UNKNOWN_BOARD_KEY" in codes
     assert "DEVMAP_UNKNOWN_BINDING_KEY" in codes
+
+
+def test_validate_noncanonical_uds_ipc_socket_names_flagged_in_strict_mode(tmp_path: pathlib.Path) -> None:
+    # BENCH-QUAL-04: legacy underscore UDS names (`muon_daq_rpc.ipc`) or wrong bus suffixes
+    # must emit IPC_NONCANONICAL_UDS_NAME (failing --strict) across gateway.toml and station_topology.toml.
+    b_uds = tmp_path / "noncanonical_uds"
+    _write_valid_bundle(b_uds)
+    (b_uds / "gateway.toml").write_text(
+        (b_uds / "gateway.toml").read_text(encoding="utf-8").replace(
+            "muon-daq.control.ipc", "muon_daq_rpc.ipc"
+        ),
+        encoding="utf-8",
+    )
+    (b_uds / "station_topology.toml").write_text(
+        (b_uds / "station_topology.toml").read_text(encoding="utf-8").replace(
+            "muon-daq.control.ipc", "muon_daq_rpc.ipc"
+        ),
+        encoding="utf-8",
+    )
+    rep = station_validate.validate_station_bundle(b_uds)
+    assert rep.ok(strict=False)
+    assert not rep.ok(strict=True)
+    assert any(f.code == "IPC_NONCANONICAL_UDS_NAME" for f in rep.findings)

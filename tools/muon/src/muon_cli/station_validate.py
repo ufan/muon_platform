@@ -145,6 +145,37 @@ VALID_GATEWAY_UI_APPS = {
     "lab-desktop",
 }
 
+CANONICAL_UDS_BASENAME_RE = re.compile(r"^muon-[a-z0-9-]+\.(?:control|state|data)\.ipc$")
+
+
+def _validate_ipc_uri_canonical(
+    uri: str,
+    expected_bus: str | None,
+    field_desc: str,
+    file_name: str,
+    report: ValidationReport,
+) -> None:
+    if not uri.startswith("ipc://"):
+        return
+    sock_path = uri[len("ipc://") :]
+    bname = os.path.basename(sock_path)
+    if not CANONICAL_UDS_BASENAME_RE.match(bname):
+        _add(
+            report,
+            "WARN",
+            "IPC_NONCANONICAL_UDS_NAME",
+            f"{field_desc}='{uri}' does not follow ADR-033 canonical UDS naming 'muon-<service>.<control|state|data>.ipc'",
+            file_name,
+        )
+    elif expected_bus and not bname.endswith(f".{expected_bus}.ipc"):
+        _add(
+            report,
+            "WARN",
+            "IPC_NONCANONICAL_UDS_NAME",
+            f"{field_desc}='{uri}' uses wrong bus suffix (expected '.{expected_bus}.ipc' per ADR-033)",
+            file_name,
+        )
+
 
 def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
     allowed_top = {"schema_version", "station_id", "http", "security", "backbone", "ui", "logging"}
@@ -206,12 +237,20 @@ def _validate_gateway(gw: dict[str, Any], report: ValidationReport) -> None:
             for svc, uri in ctrls.items():
                 if not isinstance(uri, str) or not uri.strip():
                     _add(report, "ERROR", "GATEWAY_BAD_CONTROL_URI", f"control_endpoints['{svc}'] must be a non-empty URI", "gateway.toml")
+                else:
+                    _validate_ipc_uri_canonical(
+                        uri.strip(), "control", f"control_endpoints['{svc}']", "gateway.toml", report
+                    )
         if not isinstance(states, list) or not states:
             _add(report, "ERROR", "GATEWAY_EMPTY_STATE", "[backbone].state_endpoints must be a non-empty list", "gateway.toml")
         else:
             for idx, uri in enumerate(states):
                 if not isinstance(uri, str) or not uri.strip():
                     _add(report, "ERROR", "GATEWAY_BAD_STATE_URI", f"state_endpoints[{idx}] must be a non-empty URI", "gateway.toml")
+                else:
+                    _validate_ipc_uri_canonical(
+                        uri.strip(), "state", f"state_endpoints[{idx}]", "gateway.toml", report
+                    )
 
     sec = gw.get("security")
     if sec is not None:
@@ -780,6 +819,30 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
                     pres = dcfg.get("presence")
                     if pres not in VALID_PRESENCE:
                         _add(report, "ERROR", "TOPO_BAD_PRESENCE", f"domains.{slot_name}.presence='{pres}' invalid", "station_topology.toml")
+                    if "rpc_endpoint" in dcfg:
+                        _add(
+                            report,
+                            "WARN",
+                            "IPC_NONCANONICAL_UDS_NAME",
+                            f"domains.{slot_name} uses retired key 'rpc_endpoint'; migrate to 'control_endpoint' (ADR-033)",
+                            "station_topology.toml",
+                        )
+                    if pres != "disabled":
+                        for ep_key, bus_kind in (
+                            ("control_endpoint", "control"),
+                            ("rpc_endpoint", "control"),
+                            ("state_endpoint", "state"),
+                            ("data_endpoint", "data"),
+                        ):
+                            ep_val = dcfg.get(ep_key)
+                            if isinstance(ep_val, str) and ep_val.strip():
+                                _validate_ipc_uri_canonical(
+                                    ep_val.strip(),
+                                    bus_kind,
+                                    f"domains.{slot_name}.{ep_key}",
+                                    "station_topology.toml",
+                                    report,
+                                )
 
                 for dname, dcfg in domains.items():
                     if not isinstance(dcfg, dict):

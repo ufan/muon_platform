@@ -33,6 +33,7 @@ Point-by-point hotfixes drift back whenever a new session starts without chat hi
 | Date | Report | Mode | Scope |
 |---|---|---|---|
 | 2026-12-27 | [2026-12-27-post-4lane-system-audit.md](2026-12-27-post-4lane-system-audit.md) | `Mode A + Mode B` (panoramic health + first-principles challenge) | All 8 product repositories on `main` after 4-lane integration (`conditions-arch`, `domain-arch`, `ui-arch`, `daq`) |
+| 2026-12-29 | [2026-12-29-three-bench-system-qualification.md](2026-12-29-three-bench-system-qualification.md) | `Mode D + Mode C + Mode X` (3-bench hardware FMEA + offline `muon-pipe` 13-stage physics/parity qualification) | Physical qualification across `jw-muon-150test` (`150only`, `lab_absolute`), `shentie-device-4` (`shentie`, `field_relative`, live Node-RED coexistence), `ok3568-device-1` (`aarch64` Buildroot SBC), and all 16 `muon-pipe` subcommands (`T01`–`T32`) |
 
 ## Ledger
 
