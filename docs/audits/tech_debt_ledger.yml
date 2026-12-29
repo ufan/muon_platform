@@ -611,13 +611,140 @@ items:
     severity: P1
     failure_class: detector_working_point_and_dedx_study
     phase: bench-qual-2026-12-campaign
-    status: open
+    status: in_progress
     repos: [platform, core, daq]
-    title: "shentie-device-4 L1 S-Curve threshold working-point optimization, >=6h flat-sky cosmic campaign vs 4-day legacy dataset comparison, and dE/dx ADC dynamic-range special study"
+    title: "shentie-device-4 L1.5 full HV/ADAS1128/S-Curve working-point optimization (DONE: F*=30, HV*=875/880/865/975V, k*=3.25, 13/13 SCIENCE_READY), >=6h flat-sky cosmic campaign (ACTIVE: longrun-20261229-opt-F30-k3p25) vs 4-day legacy dataset comparison, and dE/dx ADC dynamic-range special study"
     evidence:
       - platform/governance/qualification_and_qc_standard.md
+      - platform/tools/qual/commission_detector.py
       - platform/tools/qual/scurve_threshold_scan.py
       - platform/tools/qual/generate_qc_atlas.py
       - core/edm/include/muon/edm/planar_edm.hh
       - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-14
+    severity: P1
+    failure_class: conditions_hardware_gain_desync
+    phase: next-iteration
+    status: open
+    repos: [core]
+    title: "GasGainNormalizer and Muon::Qc read static adc_fc_per_lsb from planar.channel_map instead of auto-scaling or cross-checking self-describing WireFx3 trailer 0x82 REG0[7:0] (adc_gain_code F)"
+    evidence:
+      - core/preprocess/src/gas_gain_normalizer.cc
+      - core/monitoring/src/qc_evaluator.cc
+      - core/io/src/fx3_frame_decoder.cc
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-15
+    severity: P1
+    failure_class: bench_deploy_hardware_handoff
+    phase: bench-qual-2026-12-campaign
+    status: resolved
+    resolved_commit: "platform:69115b8"
+    repos: [platform]
+    title: "muon bench deploy --profile full lacked --station-mode gen1, automatic muon-mbusd spawning for shared Modbus-TCP gateways, station_topology.toml /tmp IPC re-homing, and custom: host prefix stripping"
+    evidence:
+      - platform/tools/muon/src/muon_cli/bench.py
+      - platform/tools/muon/src/muon_cli/cli.py
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "platform/tools/muon/tests/test_bench_and_dist.py + platform/tools/muon/tests/test_commission_detector.py"
+      verification: "muon verify platform"
+      lesson: "Modular bench deployments (--profile full/slowctrl) must derive shared Modbus-TCP bus daemons from device_map.toml, rewrite all IPC socket URIs inside station_topology.toml into <bench_dir>/run, and support explicit gen1 + read-only hardware adoption."
+
+  - id: TD-QUAL-16
+    severity: P2
+    failure_class: cli_ergonomics
+    phase: next-iteration
+    status: open
+    repos: [core]
+    title: "Inconsistent input and convention CLI flags across muon-pipe subcommands (calibrate/align/tune -i, run --input only, qc -r/--run-dir only, build-thresholds implicit convention inside --policy)"
+    evidence:
+      - core/cli/src/muon_pipe_main.cc
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-17
+    severity: P2
+    failure_class: cli_ergonomics
+    phase: next-iteration
+    status: open
+    repos: [daq, instrument]
+    title: "muonctl daq configure vs start-run use 5 divergent flag pairs for identical concepts (--work-mode/--mode, --data-dir/--mcap-dir, --recording/--record-mcap, --fired-strips/--threshold-count, --threshold-file/--threshold-csv)"
+    evidence:
+      - instrument/apps/muonctl_main.cc
+      - daq/apps/muon_daqctl_main.cc
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-18
+    severity: P2
+    failure_class: cli_ergonomics
+    phase: next-iteration
+    status: open
+    repos: [instrument]
+    title: "muonctl lacks a first-class fault-reset subcommand to clear FAULT_CAUSE_BREAK_GLASS after local calibration, and domain --json outputs mix nested ({hv:...}) vs flat top-level schemas"
+    evidence:
+      - instrument/apps/muonctl_main.cc
+      - instrument/instrument_core/src/instrument_core.cc:693-726
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-19
+    severity: P1
+    failure_class: cli_contract_mismatch
+    phase: next-iteration
+    status: open
+    repos: [core]
+    title: "muon-pipe calibrate --help advertises Baseline run dir input but passing a multi-segment run directory fails with MCAP read failed (unlike align/tune)"
+    evidence:
+      - core/cli/src/muon_pipe_main.cc
+      - core/calibration/src/pedestal_calibrator.cc
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-20
+    severity: P2
+    failure_class: calibration_closure_ux
+    phase: next-iteration
+    status: open
+    repos: [core]
+    title: "Single-pass muon-pipe align -> tune shifts ClusterCentroidFitter log_w0 enough to push pre-tune studentized pull_mean into WARN; tune should auto-run a post-tune alignment polish"
+    evidence:
+      - core/calibration/src/chamber_response_tuner.cc
+      - core/calibration/src/detector_aligner.cc
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-21
+    severity: P1
+    failure_class: conditions_db_path_contract
+    phase: next-iteration
+    status: open
+    repos: [core, instrument]
+    title: "Offline muon-pipe conditions init --db <P> treats <P> as a SQLite file whereas online muon-piped/muon-stationd --conditions-db <P> treat <P> as a directory and append /conditions.db"
+    evidence:
+      - core/cli/src/muon_pipe_main.cc
+      - core/conditions/src/conditions_provider.cc
+      - instrument/online_pipe/src/online_pipe_app.cc
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-22
+    severity: P1
+    failure_class: safety_domain_blast_radius
+    phase: next-iteration
+    status: open
+    repos: [instrument]
+    title: "StationCoreHost::SafetyPreempt(SAFE_STANDBY) unconditionally calls gas_->SafeStandby() (closing 15 sccm Ar/iC4H10 gas flow) even on HV-only overcurrent/standby events"
+    evidence:
+      - instrument/src/station_core_host.cc:494-507
+      - instrument/domains/src/controllers.cc:750-754
+      - platform/tools/qual/commission_detector.py:589-622
+      - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
     quarantined_checks: []
