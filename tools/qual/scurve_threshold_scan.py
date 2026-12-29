@@ -183,6 +183,7 @@ def main() -> int:
     ap.add_argument("--k-values", default="2.5,2.75,3.0,3.25,3.5,3.75,4.0,4.5,5.0")
     ap.add_argument("--fired-strips", type=int, default=2)
     ap.add_argument("--trigger-layers", type=int, default=3)
+    ap.add_argument("--adc-gain-code", type=int, default=0, help="Optional ADAS1128 REG0 F[7:0] gain code (1..255)")
     ap.add_argument("--active-adms", type=int, default=3, help="Active ADM boards per trigger event (default: 3)")
     ap.add_argument("--dwell-s", type=float, default=15.0)
     ap.add_argument("--hv-on", action="store_true", default=True)
@@ -198,16 +199,28 @@ def main() -> int:
 
     muonctl = str(bench_dir / "bin" / "muonctl")
     muon_pipe = str(bench_dir / "bin" / "muon-pipe")
+    run_dir = bench_dir / "run"
     env = dict(os.environ)
     env["MUON_BENCH_DIR"] = str(bench_dir)
-    env["MUON_IPC_DIR"] = str(bench_dir / "run")
+    env["MUON_IPC_DIR"] = str(run_dir)
+    env["MUON_DAQ_CONTROL"] = f"ipc://{run_dir}/muon-daq.control.ipc"
+    env["MUON_DAQ_STATE"] = f"ipc://{run_dir}/muon-daq.state.ipc"
+    env["MUON_PIPE_CONTROL"] = f"ipc://{run_dir}/muon-pipe.control.ipc"
+    env["MUON_PIPE_STATE"] = f"ipc://{run_dir}/muon-pipe.state.ipc"
     env["PATH"] = f"{bench_dir / 'bin'}:{env.get('PATH', '/usr/bin:/bin')}"
-    env["LD_LIBRARY_PATH"] = f"{bench_dir / 'lib'}:{bench_dir / 'lib64'}:{env.get('LD_LIBRARY_PATH', '')}"
+    ld_parts = [str(bench_dir / "lib"), str(bench_dir / "lib64")]
+    if (run_dir / "missing_syslibs").is_dir():
+        ld_parts.append(str(run_dir / "missing_syslibs"))
+    if env.get("LD_LIBRARY_PATH"):
+        ld_parts.append(env["LD_LIBRARY_PATH"])
+    env["LD_LIBRARY_PATH"] = ":".join(ld_parts)
 
     policy = "field_tbm_4sigma" if args.convention == "field_relative" else "lab_3sigma"
     k_list = [float(x.strip()) for x in args.k_values.split(",") if x.strip()]
 
-    subprocess.run([muonctl, "daq", "prepare"], env=env, check=True)
+    subprocess.run([muonctl, "daq", "--break-glass", "stop-run"], env=env, check=False)
+    time.sleep(1.2)
+    subprocess.run([muonctl, "daq", "--break-glass", "prepare"], env=env, check=True)
     points: list[dict[str, Any]] = []
 
     for k_val in k_list:
@@ -227,30 +240,30 @@ def main() -> int:
             bcmd.extend(["--conditions-package", args.conditions_package])
         subprocess.run(bcmd, env=env, check=True)
 
-        subprocess.run(
-            [
-                muonctl, "daq", "configure",
-                "--threshold-convention", args.convention,
-                "--threshold-file", str(th_wire),
-                "--trigger-layers", str(args.trigger_layers),
-                "--threshold-count", str(args.fired_strips),
-            ],
-            env=env,
-            check=True,
-        )
+        cfg_cmd = [
+            muonctl, "daq", "--break-glass", "configure",
+            "--work-mode", "cosmic",
+            "--threshold-convention", args.convention,
+            "--threshold-file", str(th_wire),
+            "--trigger-layers", str(args.trigger_layers),
+            "--threshold-count", str(args.fired_strips),
+        ]
+        if args.adc_gain_code > 0:
+            cfg_cmd.extend(["--adc-gain-code", str(args.adc_gain_code)])
+        subprocess.run(cfg_cmd, env=env, check=True)
 
         c0 = _daq_counters(muonctl, env)
         p0 = _pipe_counters(muonctl, env)
         t0 = time.monotonic()
         subprocess.run(
-            [muonctl, "daq", "start-run", "--mode", "cosmic", "--no-record-mcap"],
+            [muonctl, "daq", "--break-glass", "start-run", "--mode", "cosmic", "--no-record-mcap"],
             env=env,
             check=True,
         )
         time.sleep(max(1.0, args.dwell_s))
-        subprocess.run([muonctl, "daq", "stop-run"], env=env, check=True)
+        subprocess.run([muonctl, "daq", "--break-glass", "stop-run"], env=env, check=True)
         dt = max(1e-3, time.monotonic() - t0)
-        time.sleep(0.35)
+        time.sleep(1.2)
         c1 = _daq_counters(muonctl, env)
         p1 = _pipe_counters(muonctl, env)
 

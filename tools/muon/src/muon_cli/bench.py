@@ -15,13 +15,49 @@ import os
 import shlex
 import shutil
 import subprocess
+import tomllib
 
 from . import dist, ops, target, worktrees
 from .workspace import WorkspaceError
 
 VALID_BENCH_PROFILES = ("daq", "daq-pipe", "slowctrl", "full")
 VALID_SLOWCTRL_DOMAINS = ("hv", "lv", "gas", "env", "vibration", "pose")
+VALID_STATION_MODES = ("auto", "gen1", "sim")
 DEFAULT_BENCH_DEST = "~/muon-bench"
+
+
+def discover_shared_modbus_buses(device_map_path):
+    """Return sorted list of shared bus IDs requiring `muon-mbusd` from `device_map.toml`."""
+    if not device_map_path or not os.path.isfile(device_map_path):
+        return []
+    try:
+        with open(device_map_path, "rb") as fh:
+            doc = tomllib.load(fh)
+    except Exception:
+        return []
+    buses = doc.get("buses")
+    if not isinstance(buses, dict):
+        return []
+    shared_ids = []
+    for bus_id, bcfg in sorted(buses.items()):
+        if isinstance(bcfg, dict) and bcfg.get("shared") is True and str(bcfg.get("mux_listen_uri") or "").strip():
+            shared_ids.append(bus_id)
+    return shared_ids
+
+
+def rewrite_topology_ipc_dir(topology_path, bench_dir_expr):
+    """Rewrite canonical `/tmp/muon-*.ipc` endpoints in a copied `station_topology.toml` to `<bench_dir>/run/`."""
+    if not topology_path or not os.path.isfile(topology_path):
+        return
+    txt = open(topology_path, encoding="utf-8").read()
+    run_prefix = f"ipc://{bench_dir_expr}/run/muon-"
+    updated = txt.replace("ipc:///tmp/muon-", run_prefix)
+    # Also handle re-homing from local staging path when preparing remote bundle.
+    import re
+    updated = re.sub(r"ipc://[^\"'\s]+/run/muon-", run_prefix, updated)
+    if updated != txt:
+        with open(topology_path, "w", encoding="utf-8") as fh:
+            fh.write(updated)
 
 
 def resolve_slice_repos(profile, *, with_gateway=False):
@@ -62,12 +98,32 @@ def build_slice_daemon_specs(
     replay_file="",
     gateway_port=8080,
     gateway_bind="0.0.0.0",
+    station_mode="sim",
+    station_read_only=False,
+    shared_modbus_buses=(),
+    has_topology_toml=False,
+    has_campaign_toml=False,
 ):
     """Build ordered daemon launch specs relative to `<dest>` (`$BENCH_DIR`)."""
     if profile not in VALID_BENCH_PROFILES:
         raise ValueError(f"unsupported profile '{profile}'")
     use_gw = with_gateway or profile in ("daq-pipe", "full")
     specs = []
+
+    if profile in ("slowctrl", "full") and station_mode == "gen1":
+        for bus_id in shared_modbus_buses:
+            bus_slug = bus_id.replace("/", "-")
+            specs.append({
+                "name": f"mbusd-{bus_slug}",
+                "binary": "bin/muon-mbusd",
+                "args": [
+                    "--config", "{config_dir}/device_map.toml",
+                    "--bus", bus_id,
+                ],
+                "control_socket": "",
+                "state_socket": "",
+                "log_file": f"{{logs_dir}}/mbusd-{bus_slug}.log",
+            })
 
     if profile in ("daq", "daq-pipe", "full"):
         if profile == "daq-pipe" and replay_file:
@@ -136,16 +192,23 @@ def build_slice_daemon_specs(
                 f"invalid slowctrl domain '{domain}' (expected one of {', '.join(VALID_SLOWCTRL_DOMAINS)} or <type>/<inst>)"
             )
         dom_slug = domain.replace("/", "-")
+        dom_args = [
+            "--domain", domain,
+            "--device-map", "{config_dir}/device_map.toml",
+            "--control-endpoint", f"ipc://{{run_dir}}/muon-{dom_slug}.control.ipc",
+            "--state-endpoint", f"ipc://{{run_dir}}/muon-{dom_slug}.state.ipc",
+            "--no-require-lease",
+        ]
+        if station_mode == "gen1":
+            dom_args.extend(["--mode", "gen1"])
+        elif station_mode == "sim":
+            dom_args.extend(["--mode", "sim"])
+        if station_read_only:
+            dom_args.append("--read-only")
         specs.append({
             "name": f"domaind-{dom_slug}",
             "binary": "bin/muon-domaind",
-            "args": [
-                "--domain", domain,
-                "--device-map", "{config_dir}/device_map.toml",
-                "--control-endpoint", f"ipc://{{run_dir}}/muon-{dom_slug}.control.ipc",
-                "--state-endpoint", f"ipc://{{run_dir}}/muon-{dom_slug}.state.ipc",
-                "--no-require-lease",
-            ],
+            "args": dom_args,
             "control_socket": f"{{run_dir}}/muon-{dom_slug}.control.ipc",
             "state_socket": f"{{run_dir}}/muon-{dom_slug}.state.ipc",
             "log_file": f"{{logs_dir}}/domaind-{dom_slug}.log",
@@ -167,21 +230,41 @@ def build_slice_daemon_specs(
             "state_socket": "",
             "log_file": "{logs_dir}/telemd.log",
         })
+        st_args = [
+            "--config-dir", "{config_dir}",
+            "--db-dir", "{data_dir}/db",
+            "--conditions-db", "{data_dir}/db/conditions",
+            "--work-dir", "{data_dir}/station_work",
+            "--daq-output-dir", "{data_dir}/raw",
+            "--calib-bin", "{bench_dir}/bin/muon-pipe",
+            "--ipc-dir", "{run_dir}",
+            "--control-endpoint", "ipc://{run_dir}/muon-station.control.ipc",
+            "--state-endpoint", "ipc://{run_dir}/muon-station.state.ipc",
+            "--daq-control", "ipc://{run_dir}/muon-daq.control.ipc",
+            "--daq-state", "ipc://{run_dir}/muon-daq.state.ipc",
+            "--pipe-control", "ipc://{run_dir}/muon-pipe.control.ipc",
+            "--pipe-state", "ipc://{run_dir}/muon-pipe.state.ipc",
+            "--telem-control", "none",
+        ]
+        if station_mode == "gen1":
+            st_args.extend([
+                "--role", "full",
+                "--mode", "gen1",
+                "--device-map", "{config_dir}/device_map.toml",
+                "--adopt-running",
+            ])
+        else:
+            st_args.extend(["--mode", "sim"])
+        if has_topology_toml:
+            st_args.extend(["--topology", "{config_dir}/station_topology.toml"])
+        if has_campaign_toml:
+            st_args.extend(["--config", "{config_dir}/campaign.toml"])
+        if station_read_only:
+            st_args.append("--read-only")
         specs.append({
             "name": "stationd",
             "binary": "bin/muon-stationd",
-            "args": [
-                "--config-dir", "{config_dir}",
-                "--work-dir", "{data_dir}/station_work",
-                "--ipc-dir", "{run_dir}",
-                "--control-endpoint", "ipc://{run_dir}/muon-station.control.ipc",
-                "--state-endpoint", "ipc://{run_dir}/muon-station.state.ipc",
-                "--daq-control", "ipc://{run_dir}/muon-daq.control.ipc",
-                "--daq-state", "ipc://{run_dir}/muon-daq.state.ipc",
-                "--pipe-control", "ipc://{run_dir}/muon-pipe.control.ipc",
-                "--pipe-state", "ipc://{run_dir}/muon-pipe.state.ipc",
-                "--telem-control", "none",
-            ],
+            "args": st_args,
             "control_socket": "{run_dir}/muon-station.control.ipc",
             "state_socket": "{run_dir}/muon-station.state.ipc",
             "log_file": "{logs_dir}/stationd.log",
@@ -985,6 +1068,8 @@ def bench_deploy(
     config_bundle="",
     detector="",
     threshold_convention="",
+    station_mode="auto",
+    station_read_only=False,
     insecure_dev=False,
     bundle_system_deps=False,
     no_start=False,
@@ -996,8 +1081,23 @@ def bench_deploy(
         raise ValueError(
             f"invalid threshold_convention '{threshold_convention}' (expected field_relative or lab_absolute)"
         )
-    if config_bundle and not os.path.isdir(os.path.expanduser(config_bundle)):
+    if station_mode not in VALID_STATION_MODES:
+        raise ValueError(
+            f"invalid station_mode '{station_mode}' (expected one of {', '.join(VALID_STATION_MODES)})"
+        )
+    bundle_abs = os.path.abspath(os.path.expanduser(config_bundle)) if config_bundle else ""
+    if bundle_abs and not os.path.isdir(bundle_abs):
         raise ValueError(f"config_bundle directory not found: {config_bundle}")
+
+    bundle_dmap = os.path.join(bundle_abs, "device_map.toml") if bundle_abs else ""
+    has_dmap = bool(bundle_dmap and os.path.isfile(bundle_dmap))
+    has_topo = bool(bundle_abs and os.path.isfile(os.path.join(bundle_abs, "station_topology.toml")))
+    has_camp = bool(bundle_abs and os.path.isfile(os.path.join(bundle_abs, "campaign.toml")))
+    if station_mode == "auto":
+        resolved_station_mode = "gen1" if (has_dmap and board_mode == "fx3" and not replay_file) else "sim"
+    else:
+        resolved_station_mode = station_mode
+    shared_buses = discover_shared_modbus_buses(bundle_dmap) if resolved_station_mode == "gen1" else []
 
     repos = resolve_slice_repos(profile, with_gateway=with_gateway)
     tws = worktrees.trunk_workspace(ws)
@@ -1016,7 +1116,8 @@ def bench_deploy(
             target.check_lease_available(tws.topdir, holder, custom_key)
 
     use_gw = with_gateway or profile in ("daq-pipe", "full")
-    gw_host_ip = "127.0.0.1" if is_local_host(host) else ((host_meta or {}).get("reserved_ip") or host)
+    raw_host = host[len("custom:") :] if host.startswith("custom:") else host
+    gw_host_ip = "127.0.0.1" if is_local_host(host) else ((host_meta or {}).get("reserved_ip") or raw_host)
     gw_bind = "127.0.0.1" if is_local_host(host) else "0.0.0.0"
     gw_url = f"http://{gw_host_ip}:{int(gateway_port)}" if use_gw else ""
 
@@ -1029,6 +1130,11 @@ def bench_deploy(
         replay_file=replay_file,
         gateway_port=gateway_port,
         gateway_bind=gw_bind,
+        station_mode=resolved_station_mode,
+        station_read_only=station_read_only,
+        shared_modbus_buses=shared_buses,
+        has_topology_toml=has_topo,
+        has_campaign_toml=has_camp,
     )
 
     repo_shas = {}
@@ -1053,9 +1159,12 @@ def bench_deploy(
         "board_mode": board_mode,
         "board_variant": board_variant,
         "replay_file": replay_file,
-        "config_bundle": os.path.abspath(os.path.expanduser(config_bundle)) if config_bundle else "",
+        "config_bundle": bundle_abs,
         "detector": detector,
         "threshold_convention": threshold_convention,
+        "station_mode": resolved_station_mode,
+        "station_read_only": bool(station_read_only),
+        "shared_modbus_buses": shared_buses,
         "insecure_dev": bool(insecure_dev),
         "bundle_system_deps": bool(bundle_system_deps),
         "repositories": repo_shas,
@@ -1133,8 +1242,7 @@ def bench_deploy(
             os.makedirs(os.path.join(abs_dest, sub), exist_ok=True)
 
         cfg_dir = os.path.join(abs_dest, "config")
-        if config_bundle:
-            bundle_abs = os.path.abspath(os.path.expanduser(config_bundle))
+        if bundle_abs:
             for item in sorted(os.listdir(bundle_abs)):
                 if item == "gateway.toml":
                     continue
@@ -1146,6 +1254,7 @@ def bench_deploy(
                     shutil.copytree(src_item, dst_item)
                 elif os.path.isfile(src_item):
                     shutil.copy2(src_item, dst_item)
+            rewrite_topology_ipc_dir(os.path.join(cfg_dir, "station_topology.toml"), abs_dest)
 
         # Write slice-minimal configs
         if profile in ("daq", "daq-pipe", "full"):
@@ -1238,6 +1347,8 @@ def bench_deploy(
         config_bundle=config_bundle,
         detector=detector,
         threshold_convention=threshold_convention,
+        station_mode=resolved_station_mode,
+        station_read_only=station_read_only,
         insecure_dev=insecure_dev,
         bundle_system_deps=bundle_system_deps,
         no_start=True,
@@ -1254,6 +1365,7 @@ def bench_deploy(
     ).strip()
     manifest["host"] = ssh_target
     manifest["dest"] = remote_abs
+    rewrite_topology_ipc_dir(os.path.join(stage_tmp, "config", "station_topology.toml"), remote_abs)
     if use_gw:
         desc_rel = _find_installed_rel(
             stage_tmp,

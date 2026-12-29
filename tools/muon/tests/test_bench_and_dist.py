@@ -254,3 +254,60 @@ def test_bench_config_options_and_isolated_fallback_system_runtime_libs(tmp_path
     assert (sdk_dir / "lib" / "fallback" / "libmodbus.so.5.1.0").is_file()
     assert (sdk_dir / "lib" / "fallback" / "libmodbus.so.5").is_symlink()
     assert not (sdk_dir / "lib" / "fallback" / "libc.so.6").exists()
+
+
+def test_hardware_slowctrl_mbusd_autodiscovery_and_topology_ipc_rehoming(tmp_path):
+    cfg_dir = tmp_path / "shentie4_cfg"
+    cfg_dir.mkdir()
+    dmap = cfg_dir / "device_map.toml"
+    dmap.write_text(
+        'schema_version = 1\n'
+        'machine_id = "shentie-device-4"\n'
+        '[buses.bus_hv_rtu]\n'
+        'uri = "rtu:///dev/ttyS0?baud=19200&parity=N&data=8&stop=1"\n'
+        'shared = false\n'
+        '[buses.bus_box_tcp]\n'
+        'uri = "tcp://192.168.0.7:1330"\n'
+        'shared = true\n'
+        'mux_listen_uri = "tcp://127.0.0.1:15330"\n'
+        '[buses.bus_ext_tcp]\n'
+        'uri = "tcp://192.168.0.7:1331"\n'
+        'shared = true\n'
+        'mux_listen_uri = "tcp://127.0.0.1:15331"\n',
+        encoding="utf-8",
+    )
+    topo = cfg_dir / "station_topology.toml"
+    topo.write_text(
+        'schema_version = 1\n'
+        '[domains.hv]\n'
+        'presence = "required"\n'
+        'control_endpoint = "ipc:///tmp/muon-station.control.ipc"\n'
+        'state_endpoint = "ipc:///tmp/muon-station.state.ipc"\n',
+        encoding="utf-8",
+    )
+
+    shared = bench.discover_shared_modbus_buses(str(dmap))
+    assert shared == ["bus_box_tcp", "bus_ext_tcp"]
+
+    specs = bench.build_slice_daemon_specs(
+        "full",
+        station_mode="gen1",
+        station_read_only=True,
+        shared_modbus_buses=shared,
+        has_topology_toml=True,
+        has_campaign_toml=True,
+    )
+    names = [s["name"] for s in specs]
+    # Shared mbusd proxies MUST start before stationd!
+    assert names[:2] == ["mbusd-bus_box_tcp", "mbusd-bus_ext_tcp"]
+    st = next(s for s in specs if s["name"] == "stationd")
+    assert "--mode" in st["args"] and st["args"][st["args"].index("--mode") + 1] == "gen1"
+    assert "--role" in st["args"] and st["args"][st["args"].index("--role") + 1] == "full"
+    assert "--adopt-running" in st["args"]
+    assert "--read-only" in st["args"]
+
+    bench.rewrite_topology_ipc_dir(str(topo), "/home/muon/muon-bench")
+    rewritten = topo.read_text(encoding="utf-8")
+    assert "ipc:///home/muon/muon-bench/run/muon-station.control.ipc" in rewritten
+    assert "ipc:///tmp/" not in rewritten
+

@@ -229,6 +229,11 @@ def build_parser():
     bch_dep.add_argument("--threshold-convention", choices=("field_relative", "lab_absolute"), default="",
                          dest="threshold_convention",
                          help="optional MUON_DAQ_THRESHOLD_CONVENTION exported into env.sh/benchctl")
+    bch_dep.add_argument("--station-mode", choices=bench.VALID_STATION_MODES, default="auto",
+                         dest="station_mode",
+                         help="slow-control plant mode for stationd/domaind: auto (gen1 when device_map.toml present & fx3) | gen1 | sim")
+    bch_dep.add_argument("--station-read-only", action="store_true", dest="station_read_only",
+                         help="launch stationd/domaind in --read-only commissioning observe mode (zero Modbus writes)")
     bch_dep.add_argument("--insecure-dev", action="store_true", dest="insecure_dev",
                          help="set [security] allow_insecure_dev = true in slice gateway.toml for trusted lab benches")
     bch_dep.add_argument("--bundle-system-deps", action="store_true", dest="bundle_system_deps",
@@ -555,6 +560,8 @@ def main(argv=None):
                     config_bundle=args.config_bundle,
                     detector=args.detector,
                     threshold_convention=args.threshold_convention,
+                    station_mode=args.station_mode,
+                    station_read_only=args.station_read_only,
                     insecure_dev=args.insecure_dev,
                     bundle_system_deps=args.bundle_system_deps,
                     no_start=args.no_start,
