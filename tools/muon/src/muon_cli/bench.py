@@ -1,11 +1,12 @@
-"""Modular Bench Slice Deployment & 3-Layer First-Aid Diagnostics (`muon bench`).
+"""Developer Inner-Loop Modular Bench Slice Deployment & 3-Layer First-Aid Diagnostics (`muon bench`).
 
-Deploys only the minimal vertical slice matching the engineer's goal (`daq`, `daq-pipe`,
-`slowctrl`, or `full`) into a deterministic layout (`~/muon-bench/` by default) with:
-  - `DEPLOYMENT.json` (slice profile, deployed UTC, Git SHAs, active daemons, endpoints)
-  - `env.sh` (`source ~/muon-bench/env.sh` for zero-flag CLI/Python manual maneuvering)
-  - `benchctl` (standalone on-target Python 3 lifecycle & 3-layer `diagnose` script)
-  - Mandatory 5-item Bench Handoff Card printed after every deployment.
+Scope & Architectural Boundary:
+  - `muon bench` is strictly a **developer / lab-bench inner-loop SSH convenience tool** for rapid
+    hardware bring-up and subsystem tuning (`~/muon-bench/`), streaming tarballs over standard
+    POSIX `tar | ssh` with zero `rsync` requirement on target hosts.
+  - Formal release packaging (`muon dist`) and production system service templates
+    (`muon deploy systemd`) are strictly decoupled from `muon bench` and make zero SSH/rsync
+    transport assumptions.
 """
 
 import datetime
@@ -286,7 +287,15 @@ def render_env_sh(*, detector="", threshold_convention=""):
 BENCH_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE:-$0}")" && pwd)"
 export MUON_BENCH_DIR="$BENCH_DIR"
 export PATH="$BENCH_DIR/bin:$PATH"
-export LD_LIBRARY_PATH="$BENCH_DIR/lib:$BENCH_DIR/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [ -x "$BENCH_DIR/benchctl" ]; then
+  "$BENCH_DIR/benchctl" prepare-syslibs >/dev/null 2>&1 || true
+fi
+_MUON_LD="$BENCH_DIR/lib:$BENCH_DIR/lib64"
+if [ -d "$BENCH_DIR/run/missing_syslibs" ]; then
+  _MUON_LD="$_MUON_LD:$BENCH_DIR/run/missing_syslibs"
+fi
+export LD_LIBRARY_PATH="${_MUON_LD}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+unset _MUON_LD
 export PYTHONPATH="$BENCH_DIR/lib/python:$BENCH_DIR/python_site${PYTHONPATH:+:$PYTHONPATH}"
 export MUON_IPC_DIR="$BENCH_DIR/run"
 """ + extra_lines + """if [ -f "$BENCH_DIR/run/muon-daq.control.ipc" ] || [ -f "$BENCH_DIR/DEPLOYMENT.json" ]; then
@@ -332,7 +341,102 @@ def load_manifest():
         return json.load(fh)
 
 
+def probe_and_prepare_missing_syslibs():
+    \"\"\"Check host OS libraries FIRST (ignoring BENCH_DIR); symlink ONLY missing SONAMEs from `lib/fallback/`.
+
+    Guarantees preinstalled system libraries in `/usr/lib` are NEVER shadowed or hijacked, even when
+    optional `lib/fallback/` was staged via `--bundle-system-deps` for air-gapped hosts.
+    \"\"\"
+    required = [
+        ("libzmq.so.5", "libzmq5"),
+        ("libmodbus.so.5", "libmodbus5"),
+        ("libprotobuf.so.32", "libprotobuf32t64"),
+        ("libtbb.so.12", "libtbb12"),
+        ("libsqlite3.so.0", "libsqlite3-0"),
+        ("libzstd.so.1", "libzstd1"),
+    ]
+    clean_env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
+    probe_code = (
+        "import ctypes, json, sys\\n"
+        "res = {}\\n"
+        "for s in sys.argv[1:]:\\n"
+        "    try:\\n"
+        "        ctypes.CDLL(s)\\n"
+        "        res[s] = True\\n"
+        "    except OSError:\\n"
+        "        res[s] = False\\n"
+        "print(json.dumps(res))\\n"
+    )
+    host_present = {}
+    try:
+        out = subprocess.check_output(
+            [sys.executable, "-c", probe_code, *[s for s, _ in required]],
+            env=clean_env,
+            text=True,
+        )
+        host_present = json.loads(out)
+    except Exception:
+        host_present = {s: True for s, _ in required}
+
+    fb_dir = os.path.join(BENCH_DIR, "lib", "fallback")
+    miss_dir = os.path.join(BENCH_DIR, "run", "missing_syslibs")
+    if os.path.isdir(miss_dir):
+        shutil.rmtree(miss_dir)
+
+    unresolved = []
+    fallback_activated = []
+    if os.path.isdir(fb_dir):
+        # Discover any extra transitive fallback libs (e.g. libpgm/libnorm/libsodium) needed ONLY if missing on host
+        fb_candidates = sorted(
+            fn for fn in os.listdir(fb_dir)
+            if ".so" in fn and os.path.exists(os.path.join(fb_dir, fn))
+        )
+    else:
+        fb_candidates = []
+
+    extra_probe = [fn for fn in fb_candidates if fn not in host_present]
+    if extra_probe:
+        try:
+            out2 = subprocess.check_output(
+                [sys.executable, "-c", probe_code, *extra_probe],
+                env=clean_env,
+                text=True,
+            )
+            host_present.update(json.loads(out2))
+        except Exception:
+            pass
+
+    for soname, apt_pkg in required:
+        if host_present.get(soname, False):
+            continue
+        fb_src = os.path.join(fb_dir, soname)
+        if os.path.exists(fb_src):
+            os.makedirs(miss_dir, exist_ok=True)
+            dst = os.path.join(miss_dir, soname)
+            if not os.path.exists(dst):
+                os.symlink(os.path.realpath(fb_src), dst)
+            fallback_activated.append(soname)
+        else:
+            unresolved.append({"soname": soname, "apt_package": apt_pkg})
+
+    if fallback_activated:
+        for fn in fb_candidates:
+            if host_present.get(fn, False):
+                continue
+            dst = os.path.join(miss_dir, fn)
+            if not os.path.exists(dst):
+                os.symlink(os.path.realpath(os.path.join(fb_dir, fn)), dst)
+
+    return {
+        "host_present": host_present,
+        "fallback_activated": sorted(fallback_activated),
+        "unresolved": unresolved,
+        "missing_syslibs_dir": miss_dir if os.path.isdir(miss_dir) else "",
+    }
+
+
 def runtime_env(manifest):
+    syslib_info = probe_and_prepare_missing_syslibs()
     env = dict(os.environ)
     run_dir = os.path.join(BENCH_DIR, "run")
     env["MUON_BENCH_DIR"] = BENCH_DIR
@@ -341,6 +445,7 @@ def runtime_env(manifest):
         p for p in (
             os.path.join(BENCH_DIR, "lib"),
             os.path.join(BENCH_DIR, "lib64"),
+            syslib_info["missing_syslibs_dir"],
             env.get("LD_LIBRARY_PATH", ""),
         ) if p
     )
@@ -558,6 +663,7 @@ def probe_usb_and_serial():
 
 def cmd_diagnose(manifest, as_json=False):
     st = collect_status(manifest)
+    syslibs = probe_and_prepare_missing_syslibs()
     usb_list, serial_list = probe_usb_and_serial()
     data_dir = os.path.join(BENCH_DIR, "data")
     os.makedirs(data_dir, exist_ok=True)
@@ -566,6 +672,14 @@ def cmd_diagnose(manifest, as_json=False):
 
     issues = []
     hints = []
+
+    if syslibs["unresolved"]:
+        miss_names = ", ".join(x["soname"] for x in syslibs["unresolved"])
+        apt_pkgs = " ".join(sorted({x["apt_package"] for x in syslibs["unresolved"]}))
+        issues.append(f"Missing host system runtime libraries: {miss_names}")
+        hints.append(
+            f"Install system packages (`sudo apt install -y {apt_pkgs}`) or redeploy bench slice with `--bundle-system-deps`."
+        )
 
     # Layer 1 checks
     if st["profile"] in ("daq", "daq-pipe", "full"):
@@ -636,6 +750,7 @@ def cmd_diagnose(manifest, as_json=False):
             "fx3_usb_devices": usb_list,
             "serial_ports": serial_list,
             "data_free_gib": free_gib,
+            "system_runtime_libs": syslibs,
         },
         "layer2_processes_and_ipc": {
             "daemons": st["daemons"],
@@ -732,8 +847,12 @@ def main():
     p_lg.add_argument("daemon", nargs="?")
     p_lg.add_argument("-n", "--lines", type=int, default=40)
     sub.add_parser("env")
+    sub.add_parser("prepare-syslibs")
 
     args = ap.parse_args()
+    if args.cmd == "prepare-syslibs":
+        print(json.dumps(probe_and_prepare_missing_syslibs(), indent=2))
+        return 0
     if args.cmd == "env":
         print(open(os.path.join(BENCH_DIR, "env.sh"), encoding="utf-8").read(), end="")
         return 0
@@ -822,38 +941,13 @@ def _find_installed_rel(sdk_dir, candidates, fallback):
 
 
 def sync_bench_bundle_to_remote(stage_tmp, ssh_target, remote_abs, *, log=print):
-    """Sync staged bench bundle to `ssh_target:remote_abs` while preserving `data/`, `logs/`, and `run/`.
+    """Stream developer bench slice to `ssh_target:remote_abs` over POSIX `tar | ssh` (zero `rsync` dependency).
 
-    Uses `rsync --delete --exclude=data --exclude=logs --exclude=run` when `rsync` is present on
-    both local and remote hosts; automatically falls back to streaming `tar -czf - | ssh ... tar -xzf -`
-    for minimal embedded Buildroot targets without `rsync`.
+    Preserves remote `data/`, `logs/`, and `run/` directories across slice upgrades (`daq -> daq-pipe -> full`).
+    Note: This helper belongs exclusively to the developer inner-loop `muon bench` tool; formal OEM/release
+    distributions (`muon dist`) never assume SSH or rsync transport.
     """
-    local_has_rsync = bool(shutil.which("rsync"))
-    remote_has_rsync = False
-    if local_has_rsync:
-        probe = subprocess.run(
-            ["ssh", ssh_target, "command -v rsync >/dev/null 2>&1"],
-            capture_output=True,
-        )
-        remote_has_rsync = probe.returncode == 0
-
-    if local_has_rsync and remote_has_rsync:
-        subprocess.run(
-            [
-                "rsync",
-                "-a",
-                "--delete",
-                "--exclude=data",
-                "--exclude=logs",
-                "--exclude=run",
-                f"{stage_tmp}/",
-                f"{ssh_target}:{remote_abs}/",
-            ],
-            check=True,
-        )
-        return "rsync"
-
-    log(f"=== [bench] remote rsync unavailable on {ssh_target}; streaming bundle via tar|ssh (preserving data/ & logs/)")
+    log(f"=== [bench] streaming slice bundle to {ssh_target}:{remote_abs} via tar|ssh (preserving data/ & logs/)")
     clean_cmd = (
         f"mkdir -p {shlex.quote(remote_abs)} {shlex.quote(remote_abs)}/data {shlex.quote(remote_abs)}/logs {shlex.quote(remote_abs)}/run && "
         f"rm -rf {shlex.quote(remote_abs)}/bin {shlex.quote(remote_abs)}/lib {shlex.quote(remote_abs)}/lib64 "
@@ -865,8 +959,7 @@ def sync_bench_bundle_to_remote(stage_tmp, ssh_target, remote_abs, *, log=print)
         stdout=subprocess.PIPE,
     )
     try:
-        ssh_proc = subprocess.run(["ssh", ssh_target, clean_cmd], stdin=tar_proc.stdout, check=True)
-        _ = ssh_proc
+        subprocess.run(["ssh", ssh_target, clean_cmd], stdin=tar_proc.stdout, check=True)
     finally:
         if tar_proc.stdout:
             tar_proc.stdout.close()
@@ -893,6 +986,7 @@ def bench_deploy(
     detector="",
     threshold_convention="",
     insecure_dev=False,
+    bundle_system_deps=False,
     no_start=False,
     dry_run=False,
     log=print,
@@ -963,6 +1057,7 @@ def bench_deploy(
         "detector": detector,
         "threshold_convention": threshold_convention,
         "insecure_dev": bool(insecure_dev),
+        "bundle_system_deps": bool(bundle_system_deps),
         "repositories": repo_shas,
         "daemons": daemons,
     }
@@ -997,7 +1092,14 @@ def bench_deploy(
 
         os.makedirs(abs_dest, exist_ok=True)
         cpp_repos = [r for r in repos if r != "ui"]
-        dist.stage_native_sdk_prefix(ws, abs_dest, repos=cpp_repos, preset=preset, log=log)
+        dist.stage_native_sdk_prefix(
+            ws,
+            abs_dest,
+            repos=cpp_repos,
+            preset=preset,
+            bundle_system_deps=bundle_system_deps,
+            log=log,
+        )
         if "ui" in repos:
             ui_repo = ws.get("ui")
             if ui_repo and ui_repo.cloned:
@@ -1137,6 +1239,7 @@ def bench_deploy(
         detector=detector,
         threshold_convention=threshold_convention,
         insecure_dev=insecure_dev,
+        bundle_system_deps=bundle_system_deps,
         no_start=True,
         log=log,
     )

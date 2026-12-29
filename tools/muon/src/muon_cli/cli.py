@@ -196,6 +196,8 @@ def build_parser():
                      help="optional cross-target profile (e.g. ok3568) to package aarch64 SDK/wheel")
     dst.add_argument("--skip-web", action="store_true", help="skip packing Web OEM .tgz tarballs")
     dst.add_argument("--skip-python", action="store_true", help="skip building Python muon_sdk wheel(s)")
+    dst.add_argument("--bundle-system-deps", action="store_true", dest="bundle_system_deps",
+                     help="optionally stage fallback OS runtime libs into sdk/lib/fallback/ (isolated outside RUNPATH)")
     dst.add_argument("--no-tarball", action="store_true", help="skip creating .tar.gz archive")
     dst.add_argument("--verify-canary", action="store_true",
                      help="run isolated /tmp zero-workspace-source canary across C11/C++17, Python, and Web")
@@ -229,6 +231,8 @@ def build_parser():
                          help="optional MUON_DAQ_THRESHOLD_CONVENTION exported into env.sh/benchctl")
     bch_dep.add_argument("--insecure-dev", action="store_true", dest="insecure_dev",
                          help="set [security] allow_insecure_dev = true in slice gateway.toml for trusted lab benches")
+    bch_dep.add_argument("--bundle-system-deps", action="store_true", dest="bundle_system_deps",
+                         help="stage isolated fallback OS libs into lib/fallback/ (activated ONLY for SONAMEs missing on target host)")
     bch_dep.add_argument("--no-start", action="store_true", help="stage files without starting daemons")
     bch_dep.add_argument("--dry-run", action="store_true", help="print manifest and handoff card without deploying")
 
@@ -528,6 +532,7 @@ def main(argv=None):
                 target_name=args.target_name,
                 skip_web=args.skip_web,
                 skip_python=args.skip_python,
+                bundle_system_deps=args.bundle_system_deps,
                 create_tarball=not args.no_tarball,
                 verify_canary=args.verify_canary,
             )
@@ -551,6 +556,7 @@ def main(argv=None):
                     detector=args.detector,
                     threshold_convention=args.threshold_convention,
                     insecure_dev=args.insecure_dev,
+                    bundle_system_deps=args.bundle_system_deps,
                     no_start=args.no_start,
                     dry_run=args.dry_run,
                 )

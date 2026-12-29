@@ -180,8 +180,8 @@ def test_build_python_wheels_pure_and_abi3(tmp_path):
         dist.build_python_wheels(str(py_src), str(tmp_path / "arm_wheels"), arch_tag="aarch64")
 
 
-def test_bench_config_options_and_bundle_nonbase_runtime_libs(tmp_path, monkeypatch):
-    # 1. CLI & env/gateway rendering for --config-bundle, --detector, --threshold-convention, --insecure-dev
+def test_bench_config_options_and_isolated_fallback_system_runtime_libs(tmp_path, monkeypatch):
+    # 1. CLI & env/gateway rendering for --config-bundle, --detector, --threshold-convention, --insecure-dev, --bundle-system-deps
     parser = cli.build_parser()
     a_dep = parser.parse_args(
         [
@@ -195,22 +195,25 @@ def test_bench_config_options_and_bundle_nonbase_runtime_libs(tmp_path, monkeypa
             "--threshold-convention",
             "lab_absolute",
             "--insecure-dev",
+            "--bundle-system-deps",
             "--dry-run",
         ]
     )
     assert a_dep.detector == "150only"
     assert a_dep.threshold_convention == "lab_absolute"
     assert a_dep.insecure_dev is True
+    assert a_dep.bundle_system_deps is True
 
     env_txt = bench.render_env_sh(detector="150only", threshold_convention="lab_absolute")
     assert "MUON_PIPE_DETECTOR=150only" in env_txt
     assert "MUON_DAQ_THRESHOLD_CONVENTION=lab_absolute" in env_txt
+    assert "prepare-syslibs" in env_txt
 
     gw_dev = bench.render_gateway_toml("full", bench_dir_expr="/opt/bench", allow_insecure_dev=True)
     assert "allow_insecure_dev = true" in gw_dev
 
-    # 2. BENCH-QUAL-02: bundle_nonbase_runtime_libs copies non-base third-party libs (libzmq/libmodbus)
-    #    while ignoring base glibc/system libs (libc/libstdc++/libusb-1.0).
+    # 2. stage_fallback_system_runtime_libs NEVER pollutes <sdk>/lib/ (keeping DT_RUNPATH pure Muon .so
+    #    so preinstalled host system libs are never hijacked), staging ONLY into <sdk>/lib/fallback/.
     sdk_dir = tmp_path / "sdk"
     (sdk_dir / "bin").mkdir(parents=True)
     (sdk_dir / "lib").mkdir(parents=True)
@@ -240,10 +243,14 @@ def test_bench_config_options_and_bundle_nonbase_runtime_libs(tmp_path, monkeypa
         raise AssertionError(f"unexpected subprocess.run: {cmd}")
 
     monkeypatch.setattr(dist.subprocess, "run", fake_run)
-    bundled = dist.bundle_nonbase_runtime_libs(str(sdk_dir), log=lambda *_: None)
+    bundled = dist.stage_fallback_system_runtime_libs(str(sdk_dir), log=lambda *_: None)
     assert bundled == ["libmodbus.so.5", "libzmq.so.5"]
-    assert (sdk_dir / "lib" / "libzmq.so.5.2.5").is_file()
-    assert (sdk_dir / "lib" / "libzmq.so.5").is_symlink()
-    assert (sdk_dir / "lib" / "libmodbus.so.5.1.0").is_file()
-    assert (sdk_dir / "lib" / "libmodbus.so.5").is_symlink()
-    assert not (sdk_dir / "lib" / "libc.so.6").exists()
+    # Pure <sdk>/lib/ MUST NOT contain libzmq or libmodbus!
+    assert not (sdk_dir / "lib" / "libzmq.so.5").exists()
+    assert not (sdk_dir / "lib" / "libmodbus.so.5").exists()
+    # Isolated <sdk>/lib/fallback/ holds the opt-in fallback SONAMEs.
+    assert (sdk_dir / "lib" / "fallback" / "libzmq.so.5.2.5").is_file()
+    assert (sdk_dir / "lib" / "fallback" / "libzmq.so.5").is_symlink()
+    assert (sdk_dir / "lib" / "fallback" / "libmodbus.so.5.1.0").is_file()
+    assert (sdk_dir / "lib" / "fallback" / "libmodbus.so.5").is_symlink()
+    assert not (sdk_dir / "lib" / "fallback" / "libc.so.6").exists()

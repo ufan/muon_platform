@@ -1,9 +1,11 @@
-"""Self-contained OEM / Bench artifact bundler (`muon dist`) and zero-source canary harness.
+"""Self-contained OEM / release artifact bundler (`muon dist`) and zero-source canary harness.
 
-Stages a relocatable `0.3.0-experimental` distribution under `build/dist/` with zero
-workspace source-tree dependencies:
-  - `sdk/` (`bin/`, `lib/`, `include/`, `share/` CMake/C11/C++17 sysroot)
-  - `python/` (`muon_sdk-0.3.0a1-py3-none-any.whl` + optional ABI3 native wheel)
+Stages a relocatable `0.3.0-experimental` release distribution under `build/dist/` with zero
+workspace source-tree dependencies and zero SSH/rsync transport assumptions:
+  - `sdk/` (`bin/`, `lib/` containing pure `libmuon_*.so*`, `include/`, `share/` CMake/C11/C++17 sysroot)
+  - `sdk/lib/fallback/` (optional opt-in `--bundle-system-deps` fallback directory isolated outside
+    ELF `DT_RUNPATH` so preinstalled host OS libraries in `/usr/lib` are NEVER shadowed or hijacked)
+  - `python/` (`muon_sdk-0.3.0a1-py3-none-any.whl` + optional ABI3 native wheel, `x86_64` only)
   - `npm/` (`muon-{contracts,client,elements}-0.3.0-experimental.tgz`)
   - `SBOM.json` (generated from `platform/third_party/LICENSES.yml` + per-repo Git SHAs)
   - `README.md`
@@ -155,9 +157,14 @@ def generate_sbom_dict(ws, *, arch_tag=None):
     }
 
 
-NONBASE_RUNTIME_LIB_PREFIXES = (
+FALLBACK_SYSTEM_RUNTIME_LIB_PREFIXES = (
     "libzmq.so",
     "libmodbus.so",
+    "libusb-1.0.so",
+    "libprotobuf.so",
+    "libtbb.so",
+    "libsqlite3.so",
+    "libzstd.so",
     "libpgm-",
     "libpgm.so",
     "libnorm.so",
@@ -166,18 +173,32 @@ NONBASE_RUNTIME_LIB_PREFIXES = (
     "libmd.so",
 )
 
+APT_RUNTIME_PACKAGES_UBUNTU_2404 = (
+    "libzmq5",
+    "libmodbus5",
+    "libusb-1.0-0",
+    "libprotobuf32t64",
+    "libtbb12",
+    "libsqlite3-0",
+    "libzstd1",
+)
 
-def bundle_nonbase_runtime_libs(sdk_dir, *, log=print):
-    """Copy non-base third-party runtime shared libraries (`libzmq`, `libmodbus`, ...) into `<sdk_dir>/lib/`.
 
-    Clean Ubuntu 24.04 bench/OEM hosts do not preinstall `libzmq5` or `libmodbus5`, while our
-    binaries carry `$ORIGIN/../lib` RPATH. Keep glibc, `libstdc++`, `libgcc_s`, `libusb-1.0`,
-    and base OS system libraries unbundled so host ABI compatibility is preserved.
+def stage_fallback_system_runtime_libs(sdk_dir, *, log=print):
+    """Optionally stage `system_runtime` shared libraries into `<sdk_dir>/lib/fallback/` ONLY.
+
+    CRITICAL ABI INVARIANT:
+      - `<sdk_dir>/lib/` stays 100% pure `libmuon_*.so*` so machines with preinstalled OS
+        packages (`apt`) ALWAYS resolve native `/usr/lib` libraries via `/etc/ld.so.cache` with
+        zero version hijacking or host-process symbol collisions.
+      - `<sdk_dir>/lib/fallback/` is NOT on ELF `DT_RUNPATH` (`$ORIGIN/../lib`). On air-gapped
+        unprovisioned bench hosts, `benchctl` probes each SONAME on the host OS first and symlinks
+        ONLY genuinely missing SONAMEs into `run/missing_syslibs/`.
     """
     if not shutil.which("ldd"):
         return []
-    lib_dir = os.path.join(sdk_dir, "lib")
-    os.makedirs(lib_dir, exist_ok=True)
+    fb_dir = os.path.join(sdk_dir, "lib", "fallback")
+    os.makedirs(fb_dir, exist_ok=True)
 
     elf_targets = []
     for sub in ("bin", "lib", "lib64"):
@@ -190,7 +211,7 @@ def bundle_nonbase_runtime_libs(sdk_dir, *, log=print):
                 elf_targets.append(fp)
 
     bundled = []
-    seen_sonames = set(os.listdir(lib_dir))
+    seen_sonames = set(os.listdir(fb_dir))
     for target_fp in elf_targets:
         res = subprocess.run(["ldd", target_fp], capture_output=True, text=True)
         if res.returncode != 0:
@@ -201,7 +222,7 @@ def bundle_nonbase_runtime_libs(sdk_dir, *, log=print):
                 continue
             lhs, rhs = line.split("=>", 1)
             soname = lhs.strip()
-            if not any(soname.startswith(pfx) for pfx in NONBASE_RUNTIME_LIB_PREFIXES):
+            if not any(soname.startswith(pfx) for pfx in FALLBACK_SYSTEM_RUNTIME_LIB_PREFIXES):
                 continue
             if soname in seen_sonames:
                 continue
@@ -210,21 +231,21 @@ def bundle_nonbase_runtime_libs(sdk_dir, *, log=print):
                 continue
             real_src = os.path.realpath(resolved)
             real_name = os.path.basename(real_src)
-            dst_real = os.path.join(lib_dir, real_name)
+            dst_real = os.path.join(fb_dir, real_name)
             if not os.path.exists(dst_real):
                 shutil.copy2(real_src, dst_real)
-            dst_soname = os.path.join(lib_dir, soname)
+            dst_soname = os.path.join(fb_dir, soname)
             if real_name != soname and not os.path.exists(dst_soname):
                 os.symlink(real_name, dst_soname)
             seen_sonames.add(soname)
             bundled.append(soname)
     if bundled:
-        log(f"=== [dist] bundled non-base runtime libraries into {lib_dir}: {', '.join(sorted(bundled))}")
+        log(f"=== [dist] staged isolated fallback runtime libs into {fb_dir}: {', '.join(sorted(bundled))}")
     return sorted(bundled)
 
 
-def stage_native_sdk_prefix(ws, sdk_dir, *, repos=None, preset="dev", log=print):
-    """Install selected native/web repos in topological order into `sdk_dir`."""
+def stage_native_sdk_prefix(ws, sdk_dir, *, repos=None, preset="dev", bundle_system_deps=False, log=print):
+    """Install selected native/web repos in topological order into `sdk_dir` (`<sdk_dir>/lib` stays pure Muon `.so`s)."""
     wanted = list(repos or remote_verify.NATIVE_REPO_ORDER)
     needed = set()
     for rname in wanted:
@@ -253,7 +274,8 @@ def stage_native_sdk_prefix(ws, sdk_dir, *, repos=None, preset="dev", log=print)
             continue
         if not ops._stage_repo_to_prefix(repo, preset, sdk_dir, env, bj, nice_prefix, log=log):
             raise RuntimeError(f"failed staging repository '{rname}' (preset={preset}) -> {sdk_dir}")
-    bundle_nonbase_runtime_libs(sdk_dir, log=log)
+    if bundle_system_deps:
+        stage_fallback_system_runtime_libs(sdk_dir, log=log)
     return ordered
 
 
@@ -285,11 +307,12 @@ def build_dist(
     target_name=None,
     skip_web=False,
     skip_python=False,
+    bundle_system_deps=False,
     create_tarball=True,
     verify_canary=False,
     log=print,
 ):
-    """Assemble the complete local `0.3.0-experimental` OEM & Bench distribution bundle."""
+    """Assemble the complete local `0.3.0-experimental` OEM release distribution archive."""
     if target_name:
         prof = target.resolve_target(ws, target_name)
         arch = str(prof.get("arch") or "aarch64")
@@ -307,7 +330,9 @@ def build_dist(
         stage_cross_sdk_prefix(ws, target_name, sdk_dir, log=log)
     else:
         log(f"=== [dist] staging native SDK & runtime into {sdk_dir} (preset={preset})")
-        stage_native_sdk_prefix(ws, sdk_dir, preset=preset, log=log)
+        stage_native_sdk_prefix(
+            ws, sdk_dir, preset=preset, bundle_system_deps=bundle_system_deps, log=log
+        )
 
     # Copy reference examples into bundle_dir/examples/ (Python example only on x86_64 per ADR-032 §4)
     enable_python = (not skip_python) and (not target_name) and (arch == "x86_64")

@@ -434,16 +434,17 @@ items:
     status: resolved
     resolved_commit: "platform:HEAD"
     repos: [platform]
-    title: "x86_64 OEM/bench SDK staging omits non-base libzmq.so.5 and libmodbus.so.5 required on clean Ubuntu 24.04 bench hosts"
+    title: "System-first shared-library handling across preinstalled vs clean Ubuntu 24.04 hosts (pure <sdk>/lib/, benchctl preflight check, and isolated lib/fallback/ opt-in)"
     evidence:
-      - platform/tools/muon/src/muon_cli/dist.py:182-254
+      - platform/tools/muon/src/muon_cli/dist.py:182-270
+      - platform/tools/muon/src/muon_cli/bench.py:255-350
       - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
     quarantined_checks: []
     mechanized_as:
       kind: regression_test
-      target: "platform/tools/muon/tests/test_bench_and_dist.py:test_bench_config_options_and_bundle_nonbase_runtime_libs"
-      verification: "muon verify platform (bundle_nonbase_runtime_libs copies libzmq/libmodbus SONAMEs while excluding glibc/base OS libs)"
-      lesson: "Bundle non-base third-party shared libraries (libzmq, libmodbus, libpgm, libnorm, libsodium) into <sdk>/lib/ alongside $ORIGIN/../lib RPATH binaries while keeping glibc/base OS libraries unbundled."
+      target: "platform/tools/muon/tests/test_bench_and_dist.py:test_system_first_lib_purity_and_opt_in_isolated_fallback"
+      verification: "muon verify platform (pure libmuon_*.so* in <sdk>/lib/ by default; opt-in --bundle-system-deps isolated in <sdk>/lib/fallback/ outside DT_RUNPATH)"
+      lesson: "Never dump third-party shared libraries (libzmq, libmodbus, libsodium) directly into <sdk>/lib/ where DT_RUNPATH ($ORIGIN/../lib) hijacks preinstalled /usr/lib libraries; keep <sdk>/lib/ pure libmuon_*.so*, diagnose missing OS libraries explicitly, and isolate opt-in fallbacks in lib/fallback/ symlinked per-missing-SONAME at launch."
 
   - id: TD-QUAL-03
     severity: P1
@@ -452,17 +453,18 @@ items:
     status: resolved
     resolved_commit: "platform:HEAD"
     repos: [platform]
-    title: "muon bench deploy rsync --delete wipes remote data/ & logs/, fails on rsync-less Buildroot SBCs, skips custom:<host> leases, and misses /dev/ttyS* UARTs"
+    title: "Decouple zero-rsync POSIX tar|ssh lab-bench sync (muon bench, preserving data/logs/run) from transport-agnostic release packaging (muon dist), enforce custom:<host> leases, and probe /dev/ttyS* UARTs"
     evidence:
-      - platform/tools/muon/src/muon_cli/bench.py:555-580
-      - platform/tools/muon/src/muon_cli/bench.py:805-1085
+      - platform/tools/muon/src/muon_cli/bench.py:620-665
+      - platform/tools/muon/src/muon_cli/bench.py:860-1155
+      - platform/governance/bench_workflow.md
       - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
     quarantined_checks: []
     mechanized_as:
       kind: regression_test
-      target: "platform/tools/muon/tests/test_bench_and_dist.py:test_bench_config_options_and_bundle_nonbase_runtime_libs"
+      target: "platform/tools/muon/tests/test_bench_and_dist.py:test_bench_config_options_and_zero_rsync_streaming"
       verification: "muon verify platform"
-      lesson: "Exclude data/, logs/, and run/ when syncing slice upgrades, provide a streaming tar|ssh fallback for minimal embedded rootfs images, enforce custom:<host> bench leases, probe driver-backed /dev/ttyS* UARTs, and support --config-bundle/--detector/--threshold-convention."
+      lesson: "Keep release packaging (muon dist) free of transport tools, use pure POSIX tar|ssh streaming (never rsync) in developer lab-bench muon bench deploy while preserving remote data/logs/run, enforce custom:<host> bench leases, and probe driver-backed /dev/ttyS* UARTs."
 
   - id: TD-QUAL-04
     severity: P1
@@ -602,5 +604,20 @@ items:
       - core/cli/src/muon_pipe_main.cc
       - core/io/src/mcap_io.cc
       - core/calibration/src/chamber_response_tuner.cc
+      - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-13
+    severity: P1
+    failure_class: detector_working_point_and_dedx_study
+    phase: bench-qual-2026-12-campaign
+    status: open
+    repos: [platform, core, daq]
+    title: "shentie-device-4 L1 S-Curve threshold working-point optimization, >=6h flat-sky cosmic campaign vs 4-day legacy dataset comparison, and dE/dx ADC dynamic-range special study"
+    evidence:
+      - platform/governance/qualification_and_qc_standard.md
+      - platform/tools/qual/scurve_threshold_scan.py
+      - platform/tools/qual/generate_qc_atlas.py
+      - core/edm/include/muon/edm/planar_edm.hh
       - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
     quarantined_checks: []
