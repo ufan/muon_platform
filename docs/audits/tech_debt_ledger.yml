@@ -621,7 +621,7 @@ items:
     phase: bench-qual-2026-12-campaign
     status: in_progress
     repos: [platform, core, daq]
-    title: "shentie-device-4 L1.5 full HV/ADAS1128/S-Curve working-point optimization (DONE: F*=30, HV*=875/880/865/975V, k*=3.25, 13/13 SCIENCE_READY), >=6h flat-sky cosmic campaign (ACTIVE: longrun-20261229-opt-F30-k3p25) vs 4-day legacy dataset comparison, and dE/dx ADC dynamic-range special study"
+    title: "shentie-device-4 L1.5 working-point optimization (DONE), 7.04h Golden Run 1 (SEALED: 115,717 online / 115,708 offline tracks, 13/13 SCIENCE_READY) vs 5-day MongoDB & MuonCore v3 raw re-analysis 3-way study + dE/dx Langau special study (DONE), awaiting Run 2 overnight soak"
     evidence:
       - platform/governance/qualification_and_qc_standard.md
       - platform/tools/qual/commission_detector.py
@@ -630,6 +630,7 @@ items:
       - core/edm/include/muon/edm/planar_edm.hh
       - platform/docs/audits/2026-12-29-three-bench-system-qualification.md
       - platform/docs/audits/2026-12-29-shentie4-l15-commissioning-and-cli-audit.md
+      - platform/docs/audits/2026-12-29-shentie4-5day-3way-comparison-and-dedx-study.md
     quarantined_checks: []
 
   - id: TD-QUAL-14
@@ -813,3 +814,44 @@ items:
       target: "instrument/tests/wave2_qual_remediations_test.cc (instrument.TD-QUAL-22)"
       verification: "muon verify instrument + remote jw-x86-verify ASan/TSan"
       lesson: "SAFE_STANDBY preemption must be domain-scoped: non-gas soft interlocks (HV trip, condensation, shock, operator standby) ramp HV to 0 V while preserving continuous chamber purge gas, whereas gas-domain hazards (including secondary gas hazards arriving during an active non-gas interlock) and ABORT immediately actuate gas protection."
+
+  - id: TD-QUAL-23
+    severity: P1
+    failure_class: conditions_genesis_hv_off_trap
+    phase: bench-qual-2026-12-campaign
+    status: open
+    repos: [core, instrument]
+    title: "ConditionsEditor::InitStore seeds genesis gas.operating_state at valid_from_ns=0 with hv_state='off' (mesh=[0,0,0] V), zeroing PlanarAcceptanceModel expected acceptance (angular_tvd_vs_cos2=1.0) whenever an offline query resolves pre-live-commit IOV"
+    evidence:
+      - core/conditions/src/v3/exposure.cc:151
+      - core/conditions/src/v3/editor.cc
+      - instrument/src/conditions_bridge.cc
+      - platform/docs/audits/2026-12-29-shentie4-5day-3way-comparison-and-dedx-study.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-24
+    severity: P1
+    failure_class: offline_mcap_iov_utc_anchoring
+    phase: bench-qual-2026-12-campaign
+    status: open
+    repos: [core]
+    title: "Offline muon-pipe replay of raw .mcap segments queries ConditionsSlice at FX3 device-relative 8 ns ticks (utc_ns ~ 0) instead of anchoring via MCAP /daq/clock_corr or Message::logTime, and calibrate --out-candidate on raw .dat defaults valid_from_ns to NowUtcNs() ahead of tick-0 frames"
+    evidence:
+      - core/io/src/mcap_io.cc
+      - core/preprocess/src/v3_slice_lookup.hh
+      - core/cli/src/calib_commands.cc
+      - platform/docs/audits/2026-12-29-shentie4-5day-3way-comparison-and-dedx-study.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-25
+    severity: P2
+    failure_class: online_databus_burst_shedding
+    phase: next-iteration
+    status: open
+    repos: [daq, instrument]
+    title: "Transient 20s consumer stall during 7h run (t=+5.73h, seg_0022) shed 131 online DataPublisher chunks (1,606 frames, 0.36%) while raw MCAP disk recording preserved 100% of frames; decouple piped track-MCAP segment fsync from consumer loop and size SlabPool headroom"
+    evidence:
+      - daq/src/daq_daemon.cc
+      - instrument/online_pipe/src/online_pipe_app.cc
+      - platform/docs/audits/2026-12-29-shentie4-5day-3way-comparison-and-dedx-study.md
+    quarantined_checks: []
