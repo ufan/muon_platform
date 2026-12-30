@@ -888,7 +888,8 @@ items:
     severity: P1
     failure_class: slowctrl_single_thread_staleness_interlock
     phase: bench-qual-2026-12-campaign
-    status: open
+    status: resolved
+    resolved_commit: "instrument:8aee2e8,platform:HEAD"
     repos: [instrument, platform]
     title: "StationHost::TickAll ticks all 8 slow-control domains and SQLite telem_historian serially on one thread (with blocking PollRemoteLocalEnv RPC inside HV TickOnce), allowing a 2.48s OS I/O burst (apt-daily-upgrade.service at 06:32:47) to trip zero-debounce 7.0s required_hv_stale(observed_time_out_of_range) SAFETY_STATE_INTERLOCKED; isolate per-physical-bus workers + async historian, track monotonic sample age, and split two-stage stale_warn_s (10s) -> stale_interlock_s (30s)"
     evidence:
@@ -900,3 +901,8 @@ items:
       - platform/tools/muon/src/muon_cli/bench.py
       - platform/docs/audits/2026-12-30-calibration-closure-and-overnight-run2-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "instrument/tests/td_qual_28_slowctrl_staleness_test.cc + platform/tools/muon/tests/{test_systemd_installer.py,test_bench_and_dist.py,test_station_validate.py}"
+      verification: "ctest --test-dir instrument/build/dev -R TD-QUAL-28 --output-on-failure && muon verify platform"
+      lesson: "Isolate slow-control physical Modbus buses and SQLite historian writes onto separate workers, feed cross-domain safety telemetry via lock-free atomic LVC caches, measure hardware sample age on CLOCK_MONOTONIC, and separate transient staleness warnings (stale_warn_s) from sustained loss-of-visibility interlocks (stale_interlock_s) while keeping physical hazards at 0ms."

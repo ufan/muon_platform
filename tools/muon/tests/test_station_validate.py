@@ -185,6 +185,35 @@ def test_validate_rendered_systemd_bundle(tmp_path: pathlib.Path) -> None:
     assert "gateway.toml" in rep.files_checked
 
 
+def test_validate_safety_two_stage_staleness_thresholds(tmp_path: pathlib.Path) -> None:
+    """TD-QUAL-28: station validate enforces positive stale_warn_s/stale_interlock_s and interlock >= warn."""
+    b_bad_order = tmp_path / "b_bad_order"
+    _write_valid_bundle(b_bad_order)
+    topo_path = b_bad_order / "station_topology.toml"
+    topo_path.write_text(
+        topo_path.read_text(encoding="utf-8")
+        + "\n[safety]\nstale_warn_s = 25.0\nstale_interlock_s = 10.0\n",
+        encoding="utf-8",
+    )
+    r_order = station_validate.validate_station_bundle(b_bad_order)
+    assert not r_order.ok()
+    assert any(f.code == "TOPO_STALE_THRESHOLD_ORDER" for f in r_order.findings)
+
+    b_bad_val = tmp_path / "b_bad_val"
+    _write_valid_bundle(b_bad_val)
+    topo_path2 = b_bad_val / "station_topology.toml"
+    topo_path2.write_text(
+        topo_path2.read_text(encoding="utf-8")
+        + "\n[safety]\nstale_warn_s = 0.0\nstale_interlock_s = -5.0\n",
+        encoding="utf-8",
+    )
+    r_val = station_validate.validate_station_bundle(b_bad_val)
+    assert not r_val.ok()
+    codes = {f.code for f in r_val.findings}
+    assert "TOPO_BAD_STALE_WARN" in codes
+    assert "TOPO_BAD_STALE_INTERLOCK" in codes
+
+
 def test_validate_valid_full_bundle_and_cli_json(tmp_path: pathlib.Path, capsys) -> None:
     cfg_dir = tmp_path / "bundle"
     _write_valid_bundle(cfg_dir)

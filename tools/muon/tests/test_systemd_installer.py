@@ -78,6 +78,14 @@ def test_install_systemd_units_system_mode(tmp_path: pathlib.Path) -> None:
     assert f"--spool-path {data_dir}/telem/telemetry_spool.jsonl" in telem_txt
     assert "--max-spool-bytes ${MUON_TELEM_MAX_SPOOL_BYTES}" in telem_txt
     assert "SyslogIdentifier=muon-telemd" in telem_txt
+    # TD-QUAL-28: muon-telemd stays at default priority; DAQ/slow-control/pipeline units get Nice=-5 + IO priority
+    assert "Nice=-5" not in telem_txt
+
+    for prio_unit in ("muon-daqd.service", "muon-stationd.service", "muon-mbusd@.service", "muon-piped.service"):
+        ptxt = (unit_dir / prio_unit).read_text(encoding="utf-8")
+        assert "Nice=-5" in ptxt, f"missing Nice=-5 in {prio_unit}"
+        assert "IOSchedulingClass=best-effort" in ptxt, f"missing IOSchedulingClass in {prio_unit}"
+        assert "IOSchedulingPriority=2" in ptxt, f"missing IOSchedulingPriority in {prio_unit}"
 
     station_txt = (unit_dir / "muon-stationd.service").read_text(encoding="utf-8")
     assert "Environment=MUON_STATION_MODE=gen1" in station_txt
@@ -183,6 +191,7 @@ def test_install_systemd_units_user_mode(tmp_path: pathlib.Path) -> None:
         assert "Group=" not in txt
         assert "SupplementaryGroups=" not in txt
         assert "RuntimeDirectory=" not in txt
+        assert "Nice=-" not in txt
 
     target_txt = (unit_dir / "muon.target").read_text(encoding="utf-8")
     assert "WantedBy=default.target" in target_txt
