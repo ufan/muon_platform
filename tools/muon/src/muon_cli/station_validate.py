@@ -804,6 +804,49 @@ def validate_station_bundle(config_dir: str | os.PathLike[str]) -> ValidationRep
                 "station.extrinsics.cond.toml missing alongside station_topology.toml (OD-05)",
                 "station.extrinsics.cond.toml",
             )
+        safety = topo.get("safety")
+        if safety is not None:
+            if not isinstance(safety, dict):
+                _add(
+                    report,
+                    "ERROR",
+                    "TOPO_BAD_SAFETY",
+                    "[safety] in station_topology.toml must be a TOML table",
+                    "station_topology.toml",
+                )
+            else:
+                sw = safety.get("stale_warn_s")
+                si = safety.get("stale_interlock_s")
+                sw_ok = True
+                si_ok = True
+                if sw is not None:
+                    if isinstance(sw, bool) or not isinstance(sw, (int, float)) or sw <= 0:
+                        sw_ok = False
+                        _add(
+                            report,
+                            "ERROR",
+                            "TOPO_BAD_STALE_WARN",
+                            f"safety.stale_warn_s={sw!r} must be a positive number",
+                            "station_topology.toml",
+                        )
+                if si is not None:
+                    if isinstance(si, bool) or not isinstance(si, (int, float)) or si <= 0:
+                        si_ok = False
+                        _add(
+                            report,
+                            "ERROR",
+                            "TOPO_BAD_STALE_INTERLOCK",
+                            f"safety.stale_interlock_s={si!r} must be a positive number",
+                            "station_topology.toml",
+                        )
+                if sw is not None and si is not None and sw_ok and si_ok and si < sw:
+                    _add(
+                        report,
+                        "ERROR",
+                        "TOPO_STALE_THRESHOLD_ORDER",
+                        f"safety.stale_interlock_s={si} must be >= safety.stale_warn_s={sw}",
+                        "station_topology.toml",
+                    )
         if "domains" in topo and not isinstance(topo["domains"], dict):
             _add(
                 report,

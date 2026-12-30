@@ -704,7 +704,8 @@ def cmd_status(manifest, as_json=False):
 
 def probe_usb_and_serial():
     usb_findings = []
-    for vpath in sorted(glob.glob("/sys/bus/usb/devices/*/idVendor")):
+    usb_glob = os.environ.get("MUON_BENCH_SYSFS_USB_GLOB", "/sys/bus/usb/devices/*/idVendor")
+    for vpath in sorted(glob.glob(usb_glob)):
         try:
             vid = open(vpath, encoding="utf-8").read().strip().lower()
         except OSError:
@@ -744,6 +745,32 @@ def probe_usb_and_serial():
     return usb_findings, serial_ports
 
 
+def probe_host_jitter_timers():
+    units = ("apt-daily-upgrade.timer", "apt-daily.timer", "unattended-upgrades.service")
+    systemctl_bin = os.environ.get("MUON_BENCH_SYSTEMCTL_BIN") or shutil.which("systemctl")
+    if not systemctl_bin:
+        return {"checked": False, "skipped_reason": "systemctl_not_found", "active_units": [], "units": {}}
+    unit_states = {}
+    active_units = []
+    for u in units:
+        en_state = "unknown"
+        act_state = "unknown"
+        try:
+            r_en = subprocess.run([systemctl_bin, "is-enabled", u], capture_output=True, text=True, timeout=2.0)
+            en_state = (r_en.stdout or r_en.stderr).strip().splitlines()[0] if (r_en.stdout or r_en.stderr).strip() else "unknown"
+        except Exception:
+            en_state = "unknown"
+        try:
+            r_act = subprocess.run([systemctl_bin, "is-active", u], capture_output=True, text=True, timeout=2.0)
+            act_state = (r_act.stdout or r_act.stderr).strip().splitlines()[0] if (r_act.stdout or r_act.stderr).strip() else "unknown"
+        except Exception:
+            act_state = "unknown"
+        unit_states[u] = {"enabled": en_state, "active": act_state}
+        if en_state in ("enabled", "enabled-runtime") or act_state in ("active", "activating", "waiting"):
+            active_units.append(u)
+    return {"checked": True, "active_units": active_units, "units": unit_states}
+
+
 def cmd_diagnose(manifest, as_json=False):
     st = collect_status(manifest)
     syslibs = probe_and_prepare_missing_syslibs()
@@ -754,7 +781,29 @@ def cmd_diagnose(manifest, as_json=False):
     free_gib = round(du.free / (1024 ** 3), 2)
 
     issues = []
+    warnings = []
     hints = []
+
+    is_live_fx3_host = (
+        st["profile"] in ("daq", "daq-pipe", "full")
+        and manifest.get("board_mode", "fx3") == "fx3"
+        and not manifest.get("replay_file")
+        and bool(usb_list)
+    )
+    if is_live_fx3_host:
+        jitter_guard = probe_host_jitter_timers()
+        if jitter_guard["active_units"]:
+            units_csv = ", ".join(jitter_guard["active_units"])
+            warnings.append(
+                f"Background OS update unit(s) active on live FX3 DAQ host: {units_csv} "
+                "(can cause multi-second CPU/I/O stalls and USB/Modbus jitter)"
+            )
+            hints.append(
+                "Mask background apt timers on live DAQ IPC hosts: "
+                "`sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service`."
+            )
+    else:
+        jitter_guard = {"checked": False, "skipped_reason": "not_live_fx3_host", "active_units": [], "units": {}}
 
     if syslibs["unresolved"]:
         miss_names = ", ".join(x["soname"] for x in syslibs["unresolved"])
@@ -834,6 +883,7 @@ def cmd_diagnose(manifest, as_json=False):
             "serial_ports": serial_list,
             "data_free_gib": free_gib,
             "system_runtime_libs": syslibs,
+            "host_jitter_guard": jitter_guard,
         },
         "layer2_processes_and_ipc": {
             "daemons": st["daemons"],
@@ -844,6 +894,7 @@ def cmd_diagnose(manifest, as_json=False):
             "recent_log_errors": recent_errors,
         },
         "issues": issues,
+        "warnings": warnings,
         "hints": hints,
     }
 
@@ -888,10 +939,15 @@ def cmd_diagnose(manifest, as_json=False):
     else:
         print("  - Logs          : 0 ERROR/FAULT lines in recent tail")
 
+    if warnings:
+        print("\\nHost Jitter / Advisory Warnings:")
+        for msg in warnings:
+            print(f"  [WARN] {msg}")
     if issues:
         print("\\nActionable Next Steps:")
         for idx, msg in enumerate(issues, 1):
             print(f"  {idx}. {msg}")
+    if issues or warnings:
         for h in dict.fromkeys(hints):
             print(f"     -> Hint: {h}")
     return 0 if report["ok"] else 1

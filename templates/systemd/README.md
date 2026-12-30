@@ -71,3 +71,14 @@ systemctl --user enable --now muon.target
 - `MUON_TRACKS_MAX_RETAINED_SEGMENTS=48` (0 = unlimited)
 - `MUON_TELEM_MAX_ROWS=500000` (periodic `PRAGMA wal_checkpoint(TRUNCATE)` after eviction)
 - `MUON_TELEM_MAX_SPOOL_BYTES=67108864` (64 MiB)
+
+## Industrial IPC Host Jitter Guard (`TD-QUAL-28`)
+
+To prevent background OS maintenance (such as `apt-daily-upgrade.timer` / `unattended-upgrades`) from causing multi-second CPU/I/O stalls on live DAQ/slow-control IPC hosts:
+
+- `muon-daqd.service`, `muon-stationd.service`, `muon-mbusd@.service`, and `muon-piped.service` set `Nice=-5`, `IOSchedulingClass=best-effort`, and `IOSchedulingPriority=2` in `--system` mode (`Nice=-5` is automatically stripped in unprivileged `--user` mode). `muon-telemd.service` remains at default priority so telemetry compaction cannot preempt readout or slow-control.
+- On live FX3 DAQ hosts, `benchctl diagnose` warns if `apt-daily.timer`, `apt-daily-upgrade.timer`, or `unattended-upgrades.service` is active/enabled and recommends masking them during unattended campaigns:
+
+```bash
+sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service
+```

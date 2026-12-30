@@ -311,3 +311,89 @@ def test_hardware_slowctrl_mbusd_autodiscovery_and_topology_ipc_rehoming(tmp_pat
     assert "ipc:///home/muon/muon-bench/run/muon-station.control.ipc" in rewritten
     assert "ipc:///tmp/" not in rewritten
 
+
+def test_benchctl_diagnose_warns_on_active_apt_timers_for_live_fx3_host(tmp_path):
+    """TD-QUAL-28: benchctl diagnose warns (without failing ok) when apt timers are active on live FX3 DAQ hosts."""
+    bdir = tmp_path / "muon-bench"
+    for sub in ("bin", "config", "run", "logs", "data"):
+        (bdir / sub).mkdir(parents=True)
+
+    dummy_bin = bdir / "bin" / "dummy_daqd"
+    dummy_bin.write_text(
+        "#!/usr/bin/env python3\n"
+        "import signal, sys, time\n"
+        "open(sys.argv[1], 'w').write('ok')\n"
+        "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+        "while True:\n"
+        "    time.sleep(0.2)\n",
+        encoding="utf-8",
+    )
+    dummy_bin.chmod(0o755)
+
+    # Synthetic sysfs USB FX3 device (04b4:00f1 at 5000 Mbps)
+    fx3_dir = tmp_path / "sysfs_usb" / "2-1"
+    fx3_dir.mkdir(parents=True)
+    (fx3_dir / "idVendor").write_text("04b4\n", encoding="utf-8")
+    (fx3_dir / "idProduct").write_text("00f1\n", encoding="utf-8")
+    (fx3_dir / "speed").write_text("5000\n", encoding="utf-8")
+
+    # Fake systemctl reporting apt-daily-upgrade.timer as enabled/active
+    fake_systemctl = tmp_path / "fake_systemctl"
+    fake_systemctl.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "action, unit = sys.argv[1], sys.argv[2]\n"
+        "if unit == 'apt-daily-upgrade.timer':\n"
+        "    print('enabled' if action == 'is-enabled' else 'active')\n"
+        "    sys.exit(0)\n"
+        "print('masked' if action == 'is-enabled' else 'inactive')\n"
+        "sys.exit(3)\n",
+        encoding="utf-8",
+    )
+    fake_systemctl.chmod(0o755)
+
+    manifest = {
+        "schema": "muon.bench.deployment.v1",
+        "profile": "daq",
+        "board_mode": "fx3",
+        "host": "localhost",
+        "dest": str(bdir),
+        "deployed_utc": "2026-12-30T00:00:00Z",
+        "gateway_url": "",
+        "repositories": {"daq": {"git_sha": "abcdef123456", "branch": "main"}},
+        "daemons": [
+            {
+                "name": "daqd",
+                "binary": "bin/dummy_daqd",
+                "args": ["{run_dir}/muon-daq.control.ipc"],
+                "control_socket": "{run_dir}/muon-daq.control.ipc",
+                "state_socket": "",
+                "log_file": "{logs_dir}/daqd.log",
+            }
+        ],
+    }
+    (bdir / "DEPLOYMENT.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (bdir / "env.sh").write_text(bench.render_env_sh(), encoding="utf-8")
+    bctl = bdir / "benchctl"
+    bctl.write_text(bench.render_benchctl_script(), encoding="utf-8")
+    bctl.chmod(0o755)
+
+    env = dict(os.environ)
+    env["MUON_BENCH_SYSFS_USB_GLOB"] = str(tmp_path / "sysfs_usb" / "*" / "idVendor")
+    env["MUON_BENCH_SYSTEMCTL_BIN"] = str(fake_systemctl)
+
+    try:
+        subprocess.run([sys.executable, str(bctl), "start"], check=True, env=env)
+        diag_out = subprocess.check_output(
+            [sys.executable, str(bctl), "diagnose", "--json"], text=True, env=env
+        )
+        diag_doc = json.loads(diag_out)
+        assert diag_doc["ok"] is True, diag_doc
+        jg = diag_doc["layer1_hardware"]["host_jitter_guard"]
+        assert jg["checked"] is True
+        assert "apt-daily-upgrade.timer" in jg["active_units"]
+        assert any("apt-daily-upgrade.timer" in w for w in diag_doc["warnings"])
+        assert any("systemctl mask --now" in h for h in diag_doc["hints"])
+    finally:
+        subprocess.run([sys.executable, str(bctl), "stop"], check=False, env=env)
+
