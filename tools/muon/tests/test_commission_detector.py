@@ -120,7 +120,7 @@ def test_td_qual_27_three_stage_closure_plan_and_cli_parser():
     assert "--from-base-survey" in plan["stage1_seed_align"]
     assert "--hot-mask" in plan["stage1_seed_align"]
     assert "--out-alignment" in plan["stage2_tune_and_polish"]
-    assert "--neg-control" in plan["stage2_tune_and_polish"]
+    assert "--negative-control-input" in plan["stage2_tune_and_polish"]
     assert "--emit-hot-mask" in plan["stage3_verify_qc"]
 
     ap = mod.build_parser()

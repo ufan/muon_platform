@@ -494,7 +494,7 @@ def build_three_stage_closure_plan(
     if hot_mask_csv:
         stage2.extend(["--hot-mask", hot_mask_csv])
     if neg_control_input:
-        stage2.extend(["--neg-control", neg_control_input])
+        stage2.extend(["--negative-control-input", neg_control_input])
     if valid_from_utc_ns is not None and valid_from_utc_ns >= 0:
         stage2.extend(["--valid-from-utc-ns", str(valid_from_utc_ns)])
 
@@ -2010,7 +2010,29 @@ def cmd_c5_closure(benv: BenchEnv, args: argparse.Namespace) -> int:
     benv.run_cmd(plan["stage1_seed_align"], check=True)
     benv.run_cmd(plan["stage2_tune_and_polish"], check=True)
     benv.run_cmd(plan["stage3_verify_qc"], check=True)
-    summary = {"ok": True, "stage": "c5-closure", "plan": plan}
+    import sqlite3
+
+    cand_conn = sqlite3.connect(plan["candidate_overlay_db"])
+    try:
+        rows = cand_conn.execute(
+            "SELECT condition_type, payload_sha256, calibration_json "
+            "FROM cond_validity_windows "
+            "WHERE condition_type IN ('planar.alignment', 'planar.chamber_response') "
+            "ORDER BY commit_seq ASC"
+        ).fetchall()
+    finally:
+        cand_conn.close()
+    latest: dict[str, tuple[str, dict[str, Any]]] = {}
+    for ctype, sha, cjson in rows:
+        latest[str(ctype)] = (str(sha), json.loads(cjson) if cjson else {})
+    aln_sha, aln_cert = latest.get("planar.alignment", ("", {}))
+    resp_sha, resp_cert = latest.get("planar.chamber_response", ("", {}))
+    cert_check = verify_acyclic_closure_certificates(
+        aln_cert, resp_cert, align_sha256=aln_sha, response_sha256=resp_sha
+    )
+    if not cert_check["ok"]:
+        raise RuntimeError(f"C5 acyclic certificate verification failed: {cert_check['errors']}")
+    summary = {"ok": True, "stage": "c5-closure", "plan": plan, "certificate_check": cert_check}
     (work_dir / "c5_closure_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
     return 0
