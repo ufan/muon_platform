@@ -51,6 +51,7 @@ guides live in [`governance/`](../governance/README.md).
 | [instrument_management_bus.md](notes/instrument_management_bus.md) | proposed | Future custom slow-control protocol (COBS/protobuf RPC); not decided, see ADR-014. |
 | [agent_coordination_options.md](notes/agent_coordination_options.md) | reference | Agent-coordination tool research (2026-10-24). |
 | [parallel_session_workspaces.md](notes/parallel_session_workspaces.md) | proposed | Isolation before writing, attempt ownership, lifecycle/cleanup, resource caveats and existing-tool integration for concurrent sessions. |
+| [testdata_tiering_and_knowledge_ssot_plan.md](notes/testdata_tiering_and_knowledge_ssot_plan.md) | proposed | Execution & handoff plan for two-tier testdata (T1 local + T2 jw-srv-dev), one-way testdata -> study/sources lineage, Dual-SSOT experience deduplication, and muon doctor INV-GOV-05 cross-repo reference checks. |
 
 Outside `docs/`, the platform repository holds the workspace machinery: `repos/` (the repositories, in vcs2l
 format), `tools/muon/` (the `muon` CLI), `AGENTS.md` (rules for all AI tools), `iterations/` (system-level
