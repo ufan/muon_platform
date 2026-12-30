@@ -8,6 +8,9 @@ programmatic checks:
                 clean merged `.worktrees/*` lanes.
   - INV-GOV-04: Tech-debt & institutionalization ledger (`docs/audits/tech_debt_ledger.yml`) schema
                 validity and mandatory `mechanized_as` closure proof (NEVER quarantines itself).
+  - INV-GOV-05: Cross-repo Dual-SSOT knowledge & dataset reference integrity (`study:*`,
+                `platform:*`, `testdata:<id>@v<N>`, and `study/sources/*/datapackage.json`
+                `external_origins[]` / `testdata_refs` active-status & digest parity).
   - INV-ARCH-01: Deployment template `@PREFIX@/bin/<exe>` refs resolve to real CMake targets.
   - INV-ARCH-02: No sanitizer anti-tamper hooks (`__tsan_default_*`, `__tsan_acquire/release`, ...)
                  in non-test production C/C++ sources or public headers.
@@ -800,6 +803,19 @@ RE_RETIRED_CPP_NAMESPACE = re.compile(
     r"\bmuon::(?:bb|gw|calib|mon|ctl|telem_tap|online)\b"
     r"|\bnamespace\s+(?:[A-Za-z0-9_]+::)*(?:bb|gw|calib|mon|ctl|telem_tap|online)\b"
 )
+RE_XREF_STUDY = re.compile(
+    r"(?<![A-Za-z0-9_/-])study:(EXP-[A-Z]+-\d+|METHOD-[A-Z]+-\d+|WF-[A-Z]+-\d+|SPEC-\d+|ADR-\d+|Q-[A-Z]+-\d+)\b"
+)
+RE_XREF_PLATFORM = re.compile(
+    r"(?<![A-Za-z0-9_/-])platform:(ADR-\d+|TD-[A-Z0-9-]+|INV-(?:GOV|ARCH)-\d+)\b"
+)
+RE_XREF_TESTDATA = re.compile(r"(?<![A-Za-z0-9_/-])testdata:([a-z0-9-]+)@(v\d+)\b")
+RE_PLAIN_DATASET_REF = re.compile(r"^([a-z0-9-]+)@(v\d+)$")
+KNOWN_DOCTOR_INVARIANTS = frozenset(
+    {f"INV-GOV-0{i}" for i in range(1, 6)} | {f"INV-ARCH-0{i}" for i in range(1, 10)}
+)
+XREF_TEXT_EXTS = (".md", ".yml", ".yaml", ".json")
+XREF_SKIP_DIRS = SKIP_DIRS | frozenset({"cache", "scratch", ".venv", "raw", "pictures", ".pytest_cache", ".ruff_cache"})
 RE_RETIRED_BACKBONE_HEADER = re.compile(r"\bmuon/backbone/(?:rpc|slab_store)\.hh\b")
 RE_NANOBIND_BLOCK = re.compile(
     r"\b(?:macro|function)\s*\(\s*muon_provide_nanobind\b(.*?)\b(?:endmacro|endfunction)\s*\(",
@@ -1192,6 +1208,249 @@ def _check_sbom_and_lgpl_boundaries(ws, quarantines):
     return findings, True
 
 
+def _collect_study_targets(study_dir):
+    """Collect canonical IDs present in `study/` (`EXP-*`, `METHOD-*`, `WF-*`, `SPEC-*`, `ADR-*`, `Q-*`)."""
+    targets = set()
+    cases_dir = os.path.join(study_dir, "experience", "cases")
+    if os.path.isdir(cases_dir):
+        for entry in os.listdir(cases_dir):
+            full = os.path.join(cases_dir, entry)
+            m = re.match(r"^(EXP-[A-Z]+-\d+)(?:_|$)", entry)
+            if m and os.path.isdir(full) and os.path.isfile(os.path.join(full, "card.md")):
+                targets.add(m.group(1))
+    methods_dir = os.path.join(study_dir, "experience", "methods")
+    if os.path.isdir(methods_dir):
+        for entry in os.listdir(methods_dir):
+            m = re.match(r"^(METHOD-[A-Z]+-\d+)_.*\.md$", entry)
+            if m and not entry.endswith(".zh-CN.md"):
+                targets.add(m.group(1))
+    wf_root = os.path.join(study_dir, "experience", "workflows")
+    if os.path.isdir(wf_root):
+        for dirpath, dirnames, filenames in os.walk(wf_root):
+            dirnames[:] = [d for d in dirnames if d not in XREF_SKIP_DIRS]
+            for fn in filenames:
+                if fn.endswith(".zh-CN.md") or not fn.endswith(".md"):
+                    continue
+                m = re.match(r"^(WF-[A-Z]+-\d+)_.*\.md$", fn)
+                if m:
+                    targets.add(m.group(1))
+    specs_dir = os.path.join(study_dir, "governance", "specs")
+    if os.path.isdir(specs_dir):
+        for fn in os.listdir(specs_dir):
+            if fn.endswith(".zh-CN.md") or not fn.endswith(".md"):
+                continue
+            m = re.match(r"^(SPEC-\d+)-.*\.md$", fn)
+            if m:
+                targets.add(m.group(1))
+    adrs_dir = os.path.join(study_dir, "governance", "decisions")
+    if os.path.isdir(adrs_dir):
+        for fn in os.listdir(adrs_dir):
+            m = re.match(r"^(ADR-\d+)-.*\.md$", fn)
+            if m and fn.endswith(".md"):
+                targets.add(m.group(1))
+    q_file = os.path.join(study_dir, "research", "QUESTIONS.md")
+    if os.path.isfile(q_file):
+        try:
+            q_txt = open(q_file, encoding="utf-8", errors="ignore").read()
+            targets.update(re.findall(r"\bQ-[A-Z]+-\d+\b", q_txt))
+        except OSError:
+            pass
+    return targets
+
+
+def _collect_platform_targets(hub_dir):
+    """Collect canonical `platform:*` IDs (`ADR-*`, `TD-*`, `INV-GOV-*`, `INV-ARCH-*`)."""
+    targets = set(KNOWN_DOCTOR_INVARIANTS)
+    adr_dir = os.path.join(hub_dir, "docs", "adr")
+    if os.path.isdir(adr_dir):
+        for fn in os.listdir(adr_dir):
+            m = re.match(r"^(ADR-\d+)[_-].*\.md$", fn)
+            if m:
+                targets.add(m.group(1))
+    ledger_path = os.path.join(hub_dir, LEDGER_REL)
+    if os.path.isfile(ledger_path):
+        try:
+            doc = yaml.safe_load(open(ledger_path, encoding="utf-8")) or {}
+            for item in (doc.get("items") or []):
+                if isinstance(item, dict) and item.get("id"):
+                    targets.add(str(item["id"]).strip())
+        except (OSError, yaml.YAMLError):
+            pass
+    return targets
+
+
+def _load_testdata_catalog(ws):
+    cat_path = os.path.join(ws.topdir, "testdata", "catalog.yml")
+    if not os.path.isfile(cat_path):
+        return None
+    try:
+        doc = yaml.safe_load(open(cat_path, encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    datasets = doc.get("datasets")
+    if not isinstance(datasets, dict):
+        return {}
+    versions = {}
+    for ds_id, entry in datasets.items():
+        if not isinstance(entry, dict):
+            continue
+        for ver, vmeta in (entry.get("versions") or {}).items():
+            if isinstance(vmeta, dict):
+                versions[(str(ds_id), str(ver))] = vmeta
+    return versions
+
+
+def _check_cross_repo_references(ws, quarantines):
+    """INV-GOV-05: enforce Dual-SSOT cross-repo (`study:*`, `platform:*`, `testdata:*`) reference integrity."""
+    if not ws.hub:
+        return [], False
+
+    hub_dir = ws.hub.abspath
+    study_dir = os.path.join(ws.topdir, "study")
+    has_study = os.path.isdir(study_dir) and os.path.isfile(os.path.join(study_dir, "AGENTS.md"))
+    platform_targets = _collect_platform_targets(hub_dir)
+    study_targets = _collect_study_targets(study_dir) if has_study else None
+    td_versions = _load_testdata_catalog(ws)
+
+    scan_roots = []
+    for sub in (
+        os.path.join("docs", "architecture"),
+        os.path.join("docs", "requirements"),
+        os.path.join("docs", "adr"),
+        "governance",
+        os.path.join(".agents", "skills"),
+    ):
+        p = os.path.join(hub_dir, sub)
+        if os.path.isdir(p):
+            scan_roots.append(p)
+    if has_study:
+        for sub in ("governance", "sources", "research", "experience"):
+            p = os.path.join(study_dir, sub)
+            if os.path.isdir(p):
+                scan_roots.append(p)
+
+    if not scan_roots:
+        return [], False
+
+    findings = []
+    seen_keys = set()
+
+    def add_once(key, msg, hint):
+        if key not in seen_keys:
+            seen_keys.add(key)
+            findings.append(_finding(key, "INV-GOV-05", msg, hint, quarantines))
+
+    for root in scan_roots:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in XREF_SKIP_DIRS and not _should_skip_dir(d)]
+            for fn in sorted(filenames):
+                if not fn.endswith(XREF_TEXT_EXTS):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                if os.path.islink(fp):
+                    continue
+                rel = os.path.relpath(fp, ws.topdir).replace(os.sep, "/")
+                try:
+                    text = open(fp, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+
+                if study_targets is not None:
+                    for st_id in RE_XREF_STUDY.findall(text):
+                        if st_id not in study_targets:
+                            add_once(
+                                f"INV-GOV-05:study_ref:{rel}:study:{st_id}",
+                                f"dangling cross-repo reference `study:{st_id}` in {rel}",
+                                "create or fix the target EXP-*/METHOD-*/WF-*/SPEC-*/ADR-*/Q-* asset in study/",
+                            )
+
+                for pl_id in RE_XREF_PLATFORM.findall(text):
+                    if pl_id not in platform_targets:
+                        add_once(
+                            f"INV-GOV-05:platform_ref:{rel}:platform:{pl_id}",
+                            f"dangling cross-repo reference `platform:{pl_id}` in {rel}",
+                            "point to an existing platform/docs/adr/ADR-*.md, tech_debt_ledger.yml TD-*, or doctor INV-*",
+                        )
+
+                if td_versions is not None:
+                    for ds_id, ver in RE_XREF_TESTDATA.findall(text):
+                        if (ds_id, ver) not in td_versions:
+                            add_once(
+                                f"INV-GOV-05:testdata_ref:{rel}:{ds_id}@{ver}",
+                                f"dangling dataset reference `testdata:{ds_id}@{ver}` in {rel}",
+                                "import the dataset version into testdata/catalog.yml or fix the referenced version",
+                            )
+
+    # Structured check on study/sources/*/datapackage.json active dataset & fingerprint parity
+    if has_study and td_versions is not None:
+        sources_root = os.path.join(study_dir, "sources")
+        if os.path.isdir(sources_root):
+            for entry in sorted(os.listdir(sources_root)):
+                dp = os.path.join(sources_root, entry, "datapackage.json")
+                if not os.path.isfile(dp):
+                    continue
+                rel = os.path.relpath(dp, ws.topdir).replace(os.sep, "/")
+                try:
+                    obj = json.load(open(dp, encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                upstream = obj.get("upstream") or {}
+                if not isinstance(upstream, dict):
+                    continue
+
+                refs_to_check = []
+                for orig in (upstream.get("external_origins") or []):
+                    if not isinstance(orig, dict):
+                        continue
+                    uri = str(orig.get("origin_uri_or_path") or "").strip()
+                    if uri.startswith("testdata:"):
+                        m = RE_XREF_TESTDATA.match(uri)
+                        if not m:
+                            add_once(
+                                f"INV-GOV-05:bad_testdata_uri:{rel}:{uri}",
+                                f"malformed logical testdata URI `{uri}` in {rel}",
+                                "use canonical `testdata:<dataset-id>@v<N>` syntax",
+                            )
+                        else:
+                            refs_to_check.append((m.group(1), m.group(2), str(orig.get("revision_or_digest") or "").strip()))
+                for raw_ref in (upstream.get("testdata_refs") or []):
+                    sref = str(raw_ref).strip()
+                    m = RE_PLAIN_DATASET_REF.match(sref)
+                    if not m:
+                        add_once(
+                            f"INV-GOV-05:bad_testdata_ref:{rel}:{sref}",
+                            f"malformed upstream.testdata_refs entry `{sref}` in {rel}",
+                            "use `<dataset-id>@v<N>` syntax",
+                        )
+                    else:
+                        refs_to_check.append((m.group(1), m.group(2), ""))
+
+                for ds_id, ver, digest in refs_to_check:
+                    vmeta = td_versions.get((ds_id, ver))
+                    if vmeta is None:
+                        add_once(
+                            f"INV-GOV-05:testdata_ref:{rel}:{ds_id}@{ver}",
+                            f"unknown dataset `testdata:{ds_id}@{ver}` referenced in {rel}",
+                            "register the dataset version in testdata/catalog.yml",
+                        )
+                        continue
+                    if vmeta.get("status") == "retired":
+                        add_once(
+                            f"INV-GOV-05:retired_testdata:{rel}:{ds_id}@{ver}",
+                            f"active study source {rel} references retired dataset `{ds_id}@{ver}`",
+                            "upgrade the datapackage external_origins receipt to the active dataset version",
+                        )
+                    cat_fp = str(vmeta.get("fingerprint") or "").strip()
+                    if digest.startswith("sha256:") and cat_fp and digest != cat_fp:
+                        add_once(
+                            f"INV-GOV-05:digest_mismatch:{rel}:{ds_id}@{ver}",
+                            f"{rel} digest `{digest}` for `{ds_id}@{ver}` does not match testdata/catalog.yml (`{cat_fp}`)",
+                            "sync revision_or_digest with testdata/catalog.yml immutable fingerprint",
+                        )
+
+    return findings, True
+
+
 def run_doctor_checks(ws, check, advise):
     """Run all governance & architecture invariants and report through `muon doctor` callbacks."""
     quarantines, ledger_errors, ledger_present = load_ledger(ws)
@@ -1209,6 +1468,7 @@ def run_doctor_checks(ws, check, advise):
 
     f_gov1, f_gov2 = _check_openspec(ws, quarantines)
     f_gov3 = _check_iterations_and_lanes(ws, quarantines)
+    f_gov5, gov5_ran = _check_cross_repo_references(ws, quarantines)
     f_arch1, arch1_ran = _check_deploy_cmake_refs(ws, quarantines)
     f_arch2 = _check_sanitizer_tamper(ws, quarantines)
     f_arch3 = _check_fake_data_shortcuts(ws, quarantines)
@@ -1223,6 +1483,7 @@ def run_doctor_checks(ws, check, advise):
         ("INV-GOV-01", "OpenSpec trunk & dependency integrity", f_gov1, True),
         ("INV-GOV-02", "active/stable repo OpenSpec baselines", f_gov2, True),
         ("INV-GOV-03", "all-iteration decision landing & lane hygiene", f_gov3, True),
+        ("INV-GOV-05", "Dual-SSOT cross-repo knowledge & testdata reference integrity", f_gov5, gov5_ran),
         ("INV-ARCH-01", "systemd/template binary refs match CMake targets", f_arch1, arch1_ran),
         ("INV-ARCH-02", "no inline sanitizer suppression/sync hooks in production code", f_arch2, True),
         ("INV-ARCH-03", "no synthetic RNG/fake tracks or implicit mocks in non-simulator runtime paths", f_arch3, True),

@@ -21,6 +21,8 @@ owning documents, and the note becomes a record that maps every section to its n
 
    | Kind of content | Destination | Label |
    |---|---|---|
+   | **Class A**: Detector physics, gas/HV/vibration/calibration mechanisms, FAT physical criteria & hardware-scoped thresholds | `study/experience/{cases,methods,workflows}/` (`EXP-*`, `METHOD-*`, `WF-*`); **never dual-write** physics prose in engineering repos — cite via `` `study:<ID>` `` tokens (`INV-GOV-05`) | Dual-SSOT Class A |
+   | **Class B**: Software architecture, CLI/JSON/wire contracts, code & CTest automation gates | `platform/` (`docs/adr/`, `governance/`) or owning `<repo>/SPEC.md`; `study/` cites back via inline code `` `platform:<ID>` `` / `` `testdata:<id>@<ver>` `` (never `../../platform/...` links) | Dual-SSOT Class B |
    | Required behaviour, acceptance | component spec (`<repo>/…/SPEC.md`, `specs/`) or `platform/docs/requirements/` with an ID (engineering process §3) | normative |
    | Boundary, ownership, data flow | `platform/docs/architecture/` | current |
    | Consequential choice with alternatives | new ADR (owner decides) | proposed until accepted |

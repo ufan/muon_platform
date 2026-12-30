@@ -522,3 +522,112 @@ def test_inv_arch_09_naming_constitution_three_bus_and_x86_64_python_boundary(tm
     assert any("retired C++ namespace `namespace muon::telem_tap`" in m for m in failed), failed
     assert any("preset `cross-test` does not enforce `\"MUON_INSTRUMENT_BUILD_PYTHON\": \"OFF\"`" in m for m in failed), failed
     assert any("muon_provide_nanobind" in m for m in failed), failed
+
+
+def test_inv_gov_05_cross_repo_dual_ssot_and_testdata_integrity(tmp_path):
+    ws = _make_ws(tmp_path, ledger_items=[{
+        "id": "TD-QUAL-28",
+        "severity": "P1",
+        "failure_class": "async_poll",
+        "phase": "wave-3",
+        "status": "open",
+        "repos": ["instrument"],
+        "title": "hv stale tolerance",
+        "quarantined_checks": [],
+    }])
+    top = tmp_path / "ws"
+    plat = top / "platform"
+
+    _write(str(plat / "docs" / "adr" / "ADR-029_conditions_v3.md"), "# ADR-029\n")
+    _write(
+        str(plat / "governance" / "qualification_and_qc_standard.md"),
+        "Class-A refs: `study:EXP-PIPE-01`, `study:WF-FAT-04`, `study:METHOD-TRACK-01`, `study:Q-PIPE-05`.\n"
+        "Class-B refs: `platform:ADR-029`, `platform:TD-QUAL-28`, `platform:INV-GOV-05`.\n"
+        "Dataset ref: `testdata:shentie4-v3-quick@v1`.\n",
+    )
+
+    # 1. When study/ and testdata/ are absent (partial checkout), INV-GOV-05 skips study:/testdata: gracefully
+    #    while still enforcing platform:* integrity!
+    oks, _ = _run_checks(ws)
+    assert all(ok for ok, _, _ in oks), oks
+
+    # 2. Populate valid study/ and testdata/ repositories -> full 3-way cross-repo resolution passes
+    study = top / "study"
+    testdata = top / "testdata"
+    _write(str(study / "AGENTS.md"), "# study Tier-0\n")
+    _write(str(study / "experience" / "cases" / "EXP-PIPE-01_adas1128" / "card.md"), "See `platform:ADR-029`.\n")
+    _write(str(study / "experience" / "methods" / "METHOD-TRACK-01_tag_probe.md"), "# Method\n")
+    _write(str(study / "experience" / "workflows" / "factory-qc" / "WF-FAT-04_commissioning.md"), "# WF-FAT-04\n")
+    _write(str(study / "governance" / "specs" / "SPEC-02-input.md"), "# SPEC-02\n")
+    _write(str(study / "governance" / "decisions" / "ADR-0008-bridge.md"), "# ADR-0008\n")
+    _write(str(study / "research" / "QUESTIONS.md"), "| `Q-PIPE-05` | `P1` | open |\n")
+
+    fp_active = "sha256:" + "a" * 64
+    fp_retired = "sha256:" + "b" * 64
+    _write(
+        str(testdata / "catalog.yml"),
+        yaml.safe_dump({
+            "datasets": {
+                "shentie4-v3-quick": {
+                    "versions": {
+                        "v1": {"status": "active", "tier": "T1", "fingerprint": fp_active},
+                    }
+                },
+                "shentie4-golden-soak": {
+                    "versions": {
+                        "v1": {"status": "retired", "tier": "T2", "fingerprint": fp_retired},
+                    }
+                },
+            }
+        }),
+    )
+    _write(
+        str(study / "sources" / "shentie-device-4-v3" / "datapackage.json"),
+        '{\n'
+        '  "name": "shentie-device-4-v3",\n'
+        '  "upstream": {\n'
+        '    "external_origins": [\n'
+        '      {\n'
+        '        "origin_label": "muon_testdata",\n'
+        '        "origin_uri_or_path": "testdata:shentie4-v3-quick@v1",\n'
+        f'        "revision_or_digest": "{fp_active}",\n'
+        '        "pulled_at": "2026-12-30",\n'
+        '        "artifacts": []\n'
+        '      }\n'
+        '    ]\n'
+        '  }\n'
+        '}\n',
+    )
+    oks, _ = _run_checks(ws)
+    assert all(ok for ok, _, _ in oks), oks
+
+    # 3. Inject dangling study:*, platform:*, testdata:*, and retired/mismatched datapackage origin -> all caught!
+    _write(
+        str(plat / "governance" / "broken_refs.md"),
+        "Bad refs: `study:EXP-PIPE-99`, `platform:ADR-999`, `testdata:ghost-ds@v1`.\n",
+    )
+    _write(
+        str(study / "sources" / "shentie-device-4-v3" / "datapackage.json"),
+        '{\n'
+        '  "name": "shentie-device-4-v3",\n'
+        '  "upstream": {\n'
+        '    "external_origins": [\n'
+        '      {\n'
+        '        "origin_label": "muon_testdata",\n'
+        '        "origin_uri_or_path": "testdata:shentie4-golden-soak@v1",\n'
+        '        "revision_or_digest": "sha256:' + ("c" * 64) + '",\n'
+        '        "pulled_at": "2026-12-30",\n'
+        '        "artifacts": []\n'
+        '      }\n'
+        '    ]\n'
+        '  }\n'
+        '}\n',
+    )
+    oks_bad, _ = _run_checks(ws)
+    failed = [m for ok, m, _ in oks_bad if not ok and m.startswith("INV-GOV-05:")]
+    assert any("`study:EXP-PIPE-99`" in m for m in failed), failed
+    assert any("`platform:ADR-999`" in m for m in failed), failed
+    assert any("`testdata:ghost-ds@v1`" in m for m in failed), failed
+    assert any("retired dataset `shentie4-golden-soak@v1`" in m for m in failed), failed
+    assert any("does not match testdata/catalog.yml" in m for m in failed), failed
+

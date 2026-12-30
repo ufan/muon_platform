@@ -1,7 +1,7 @@
 # ADR-011 Test Data Management
 
 Version: 1.0
-Status: Accepted (2026-10-22); amended 2026-10-23
+Status: Accepted (2026-10-22); amended 2026-10-23, 2026-12-30
 Related: [ADR-008](ADR-008_data_sources_and_verification.md) (data sources), [engineering process](../../governance/engineering_process.md) (golden data in domain iterations, hardening triggers)
 
 ## Decision
@@ -48,3 +48,23 @@ exists, copy `golden/` with rsync, or point `MUON_DATA_ROOT` at a shared copy. `
 the data root it uses. When a second host needs the data routinely (a hardening trigger, engineering process §5), add an optional
 remote (NAS, rsync target or object storage) to `tools/testdata.py`, with `fetch <id>@<v>` and `publish <id>@<v>`
 commands that verify against the catalog fingerprints. The `id@version` interface is unchanged.
+
+## Amendment 2026-12-30: two-tier storage (`T1` local + `T2` remote archive) & zero-copy server batch root
+
+*(Promoted from `platform/docs/notes/testdata_tiering_and_knowledge_ssot_plan.md` §4.)*
+
+To keep workstation checkouts compact (`< 300 MiB` local golden bytes instead of `~100 GiB`) while preserving
+immutable multi-hour commissioning and soak archives for batch reprocessing:
+
+1. **Explicit `tier: T1 | T2` per catalogued version (`testdata/catalog.yml`)**:
+   - **`T1` (Local Quick-Iteration Tier, `< 300 MiB` workspace total)**: Resident locally under `testdata/golden/`
+     (and mirrored to `MUON_DATA_REMOTE`) for mandatory CTest golden fixtures and `< 2 s` offline pipeline smoke/regression runs.
+     Missing `T1` data fails `muon testdata verify` unless `--allow-missing` is passed, and `muon testdata evict` refuses `T1` datasets.
+   - **`T2` (Remote Bulk Golden Archive Tier)**: Full multi-hour calibration, commissioning, and cosmic soak captures.
+     `catalog.yml` retains complete metadata and `sha256` fingerprints; bulk bytes reside read-only on `MUON_DATA_REMOTE`
+     and are normally evicted locally (`T2-remote-only`), fetched on demand (`muon testdata fetch`), and skipped cleanly by local `muon testdata verify`.
+2. **Role-separated remote archive (`MUON_DATA_REMOTE`, default `jw-srv-muon:/data/muon/testdata/golden`)**:
+   - The server archive root `/data/muon/testdata/golden` is owned `2755 muon:muon-user` (setgid `muon-user`, version trees locked read-only `2555`/`0444`).
+   - `muon testdata publish` writes via `jw-srv-muon` (`muon` account) using atomic sibling staging (`rsync -rltpD`, preserving exact integer `mtime`s and `muon-user` group inheritance) verified against `catalog.yml` fingerprints before rename; `muon testdata verify --remote` audits all active `T1 + T2` versions on the remote archive; `muon testdata evict` deletes local `T2` caches **only** after a live SSH fingerprint check against `MUON_DATA_REMOTE` succeeds.
+   - Developer sessions in `muon-user` (e.g., on `jw-srv-dev`) mount/read `/data/muon/testdata/golden` **strictly read-only** (`export MUON_DATA_ROOT=/data/muon/testdata/golden`) for zero-copy batch reprocessing without duplicating `.mcap` archives.
+
