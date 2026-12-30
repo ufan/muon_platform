@@ -895,7 +895,7 @@ items:
     failure_class: coupled_calibration_dag_inversion
     phase: bench-qual-2026-12-campaign
     status: resolved
-    resolved_commit: "core:8cf3a20,platform:HEAD"
+    resolved_commit: "core:8cf3a20,platform:7cd198e"
     repos: [core, platform]
     title: "ChamberResponseTuner writes planar.chamber_response (recording Pass-1 planar.alignment SHA-256 in upstream_conditions) before post-tune alignment polish overwrites planar.alignment, leaving dangling upstream_conditions provenance and un-refreshed LOO pull variance; generalize 3-stage Seed-Calibrate -> Tune -> Polish-Calibrate closure across D1..D4 (including build-thresholds --hot-mask)"
     evidence:
@@ -920,7 +920,7 @@ items:
     failure_class: slowctrl_single_thread_staleness_interlock
     phase: bench-qual-2026-12-campaign
     status: resolved
-    resolved_commit: "instrument:8aee2e8,platform:HEAD"
+    resolved_commit: "instrument:8aee2e8,platform:84ed396"
     repos: [instrument, platform]
     title: "StationHost::TickAll ticks all 8 slow-control domains and SQLite telem_historian serially on one thread (with blocking PollRemoteLocalEnv RPC inside HV TickOnce), allowing a 2.48s OS I/O burst (apt-daily-upgrade.service at 06:32:47) to trip zero-debounce 7.0s required_hv_stale(observed_time_out_of_range) SAFETY_STATE_INTERLOCKED; isolate per-physical-bus workers + async historian, track monotonic sample age, and split two-stage stale_warn_s (10s) -> stale_interlock_s (30s)"
     evidence:
