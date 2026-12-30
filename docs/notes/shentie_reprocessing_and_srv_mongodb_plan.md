@@ -379,8 +379,8 @@ db.createUser({
   ]
 });
 JS
-  mongosh --quiet --host 127.0.0.1 --port 27018 admin --eval 'assert(db.auth("muon_ingestor", process.env.INGEST_PW) === 1); print("INGEST_AUTH_OK");'
-  mongosh --quiet --host 127.0.0.1 --port 27018 admin --eval 'assert(db.auth("muon_reader", process.env.READER_PW) === 1); print("READER_AUTH_OK");'
+  mongosh --quiet --host 127.0.0.1 --port 27018 admin --eval 'assert(db.auth("muon_ingestor", process.env.INGEST_PW).ok === 1); print("INGEST_AUTH_OK");'
+  mongosh --quiet --host 127.0.0.1 --port 27018 admin --eval 'assert(db.auth("muon_reader", process.env.READER_PW).ok === 1); print("READER_AUTH_OK");'
 
   umask 077
   cat >/root/.muon-data-admin.env <<EOF
