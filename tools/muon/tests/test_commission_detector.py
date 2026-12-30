@@ -69,3 +69,70 @@ def test_adas1128_gain_snr_multi_objective_selector():
     sel = mod.select_optimal_adas1128_gain_code(cands)
     # F=30 cuts saturation to 1.8% (<=3%) while retaining ~89.7% of F=15 SNR (whereas F=42 drops SNR to 67%)!
     assert sel["recommended_adc_gain_code"] == 30
+
+
+def test_td_qual_27_acyclic_closure_certificate_verification():
+    mod = _load_commission_module()
+    geom_sha = "1" * 64
+    aln_sha = "a" * 64
+    resp_sha = "b" * 64
+    resp1_sha = "c" * 64
+
+    valid_aln = {"inputs": {"upstream_conditions": {"planar.geometry": geom_sha, "planar.chamber_response": resp1_sha}}}
+    valid_resp = {"inputs": {"upstream_conditions": {"planar.geometry": geom_sha, "planar.alignment": aln_sha}}}
+    res_ok = mod.verify_acyclic_closure_certificates(
+        valid_aln, valid_resp, align_sha256=aln_sha, response_sha256=resp_sha, geometry_sha256=geom_sha
+    )
+    assert res_ok["ok"] is True
+    assert res_ok["errors"] == []
+
+    # Cyclic provenance (Align references final Response SHA) must fail.
+    cyclic_aln = {"inputs": {"upstream_conditions": {"planar.geometry": geom_sha, "planar.chamber_response": resp_sha}}}
+    res_cyc = mod.verify_acyclic_closure_certificates(
+        cyclic_aln, valid_resp, align_sha256=aln_sha, response_sha256=resp_sha, geometry_sha256=geom_sha
+    )
+    assert res_cyc["ok"] is False
+    assert any("cyclic provenance" in e for e in res_cyc["errors"])
+
+    # Mismatched Response -> Align upstream SHA must fail.
+    stale_resp = {"inputs": {"upstream_conditions": {"planar.geometry": geom_sha, "planar.alignment": "d" * 64}}}
+    res_stale = mod.verify_acyclic_closure_certificates(
+        valid_aln, stale_resp, align_sha256=aln_sha, response_sha256=resp_sha, geometry_sha256=geom_sha
+    )
+    assert res_stale["ok"] is False
+    assert any("planar.alignment" in e for e in res_stale["errors"])
+
+
+def test_td_qual_27_three_stage_closure_plan_and_cli_parser():
+    mod = _load_commission_module()
+    plan = mod.build_three_stage_closure_plan(
+        "/opt/bin/muon-pipe",
+        "/opt/share/T1.toml",
+        "/data/conditions.db",
+        "/data/cosmic",
+        "/tmp/work",
+        detector="shentie",
+        hot_mask_csv="/tmp/hot.csv",
+        from_base_survey=True,
+        neg_control_input="/data/neg.mcap",
+        valid_from_utc_ns=1798527169310807750,
+    )
+    assert "--from-base-survey" in plan["stage1_seed_align"]
+    assert "--hot-mask" in plan["stage1_seed_align"]
+    assert "--out-alignment" in plan["stage2_tune_and_polish"]
+    assert "--neg-control" in plan["stage2_tune_and_polish"]
+    assert "--emit-hot-mask" in plan["stage3_verify_qc"]
+
+    ap = mod.build_parser()
+    a4 = ap.parse_args(
+        ["c4-locked-pedestal-thresholds", "--baseline-input", "/tmp/base.mcap", "--hot-mask-csv", "/tmp/hot.csv"]
+    )
+    assert a4.cmd == "c4-locked-pedestal-thresholds"
+    assert a4.hot_mask_csv == "/tmp/hot.csv"
+
+    a5 = ap.parse_args(
+        ["c5-closure", "--db", "/tmp/cond.db", "--cosmic-input", "/tmp/cos.mcap", "--from-base-survey", "--dry-run"]
+    )
+    assert a5.cmd == "c5-closure"
+    assert a5.from_base_survey is True
+    assert a5.dry_run is True

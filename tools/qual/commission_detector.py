@@ -371,6 +371,165 @@ def select_per_layer_hv_working_point(
     }
 
 
+def verify_acyclic_closure_certificates(
+    align_cert: dict[str, Any],
+    response_cert: dict[str, Any],
+    *,
+    align_sha256: str,
+    response_sha256: str,
+    geometry_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Verify the ADR-029 acyclic closure DAG invariant (`Align(*) -> Response(*)`, zero cycle).
+
+    Checks:
+      1. `Response(*)` certificate `upstream_conditions["planar.alignment"] == align_sha256`.
+      2. `Align(*)` certificate does NOT list `response_sha256` as its `planar.chamber_response`
+         upstream (strictly acyclic).
+      3. When `geometry_sha256` is provided, both certificates pin `planar.geometry == geometry_sha256`.
+    """
+    errors: list[str] = []
+    align_up = ((align_cert.get("inputs") or {}).get("upstream_conditions")) or {}
+    resp_up = ((response_cert.get("inputs") or {}).get("upstream_conditions")) or {}
+
+    if not align_sha256 or len(align_sha256) != 64:
+        errors.append("align_sha256 must be a 64-char hex digest")
+    if not response_sha256 or len(response_sha256) != 64:
+        errors.append("response_sha256 must be a 64-char hex digest")
+
+    resp_aln = resp_up.get("planar.alignment", "")
+    if resp_aln != align_sha256:
+        errors.append(
+            f"response upstream planar.alignment '{resp_aln}' != align_sha256 '{align_sha256}'"
+        )
+
+    aln_resp = align_up.get("planar.chamber_response", "")
+    if aln_resp and aln_resp == response_sha256:
+        errors.append(
+            "cyclic provenance detected: align certificate references final response_sha256"
+        )
+
+    if geometry_sha256:
+        if align_up.get("planar.geometry") != geometry_sha256:
+            errors.append(
+                f"align upstream planar.geometry '{align_up.get('planar.geometry', '')}' != '{geometry_sha256}'"
+            )
+        if resp_up.get("planar.geometry") != geometry_sha256:
+            errors.append(
+                f"response upstream planar.geometry '{resp_up.get('planar.geometry', '')}' != '{geometry_sha256}'"
+            )
+
+    return {
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "align_sha256": align_sha256,
+        "response_sha256": response_sha256,
+    }
+
+
+def build_three_stage_closure_plan(
+    muon_pipe: str,
+    topology_config: str,
+    conditions_db: str,
+    cosmic_input: str,
+    work_dir: str,
+    *,
+    detector: str = "shentie",
+    hot_mask_csv: str | None = None,
+    from_base_survey: bool = False,
+    neg_control_input: str | None = None,
+    valid_from_utc_ns: int | None = None,
+) -> dict[str, Any]:
+    """Build the canonical 3-stage `Seed-Calibrate -> Parameter-Tune -> Polish-Calibrate` CLI plan."""
+    wdir = pathlib.Path(work_dir)
+    cand_db = str(wdir / "candidate_closure.cond.db")
+    seed_align_out = str(wdir / "stage1_seed_align.cond.toml")
+    resp_out = str(wdir / "planar.chamber_response.cond.toml")
+    polish_align_out = str(wdir / "planar.alignment.cond.toml")
+    qc_out = str(wdir / "stage3_closure_qc.json")
+    emitted_hot_mask = str(wdir / "stage3_hot_mask.csv")
+
+    stage1 = [
+        muon_pipe,
+        "align",
+        "-i",
+        cosmic_input,
+        "-c",
+        topology_config,
+        "--db",
+        conditions_db,
+        "--detector",
+        detector,
+        "-o",
+        seed_align_out,
+        "--out-candidate",
+        cand_db,
+    ]
+    if from_base_survey:
+        stage1.append("--from-base-survey")
+    if hot_mask_csv:
+        stage1.extend(["--hot-mask", hot_mask_csv])
+    if valid_from_utc_ns is not None and valid_from_utc_ns >= 0:
+        stage1.extend(["--valid-from-utc-ns", str(valid_from_utc_ns)])
+
+    stage2 = [
+        muon_pipe,
+        "tune",
+        "-i",
+        cosmic_input,
+        "-c",
+        topology_config,
+        "--db",
+        conditions_db,
+        "--overlay",
+        cand_db,
+        "--detector",
+        detector,
+        "-o",
+        resp_out,
+        "--out-alignment",
+        polish_align_out,
+        "--out-candidate",
+        cand_db,
+    ]
+    if hot_mask_csv:
+        stage2.extend(["--hot-mask", hot_mask_csv])
+    if neg_control_input:
+        stage2.extend(["--neg-control", neg_control_input])
+    if valid_from_utc_ns is not None and valid_from_utc_ns >= 0:
+        stage2.extend(["--valid-from-utc-ns", str(valid_from_utc_ns)])
+
+    stage3 = [
+        muon_pipe,
+        "qc",
+        "-i",
+        cosmic_input,
+        "-c",
+        topology_config,
+        "--db",
+        conditions_db,
+        "--overlay",
+        cand_db,
+        "--detector",
+        detector,
+        "-o",
+        qc_out,
+        "--emit-hot-mask",
+        emitted_hot_mask,
+    ]
+
+    return {
+        "candidate_overlay_db": cand_db,
+        "seed_align_toml": seed_align_out,
+        "polish_align_toml": polish_align_out,
+        "chamber_response_toml": resp_out,
+        "qc_json": qc_out,
+        "emitted_hot_mask_csv": emitted_hot_mask,
+        "stage1_seed_align": stage1,
+        "stage2_tune_and_polish": stage2,
+        "stage3_verify_qc": stage3,
+    }
+
+
 # ============================================================================
 # 2. WireFx3 `0x0F` Raw Baseline Cleanliness & `planar.channel_map` Helpers
 # ============================================================================
@@ -894,6 +1053,7 @@ def calibrate_pedestal_and_thresholds(
     work_dir: pathlib.Path,
     *,
     k_sigma: float = 3.2,
+    hot_mask_csv: pathlib.Path | None = None,
 ) -> tuple[pathlib.Path, pathlib.Path, dict[str, Any]]:
     """Run `muon-pipe calibrate` + `muon-pipe build-thresholds` on captured `0x0F` baseline MCAPs."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -920,27 +1080,27 @@ def calibrate_pedestal_and_thresholds(
         ],
         check=True,
     )
-    benv.run_cmd(
-        [
-            benv.muon_pipe,
-            "build-thresholds",
-            "--pedestal",
-            str(ped_ecsv),
-            "--conditions-package",
-            str(benv.cond_pkg),
-            "--detector",
-            "shentie",
-            "--policy",
-            "field_tbm_4sigma",
-            "--k-sigma",
-            f"{k_sigma:.3f}",
-            "-o",
-            str(th_cond_ecsv),
-            "--daq-th-csv",
-            str(thr_csv),
-        ],
-        check=True,
-    )
+    th_cmd = [
+        benv.muon_pipe,
+        "build-thresholds",
+        "--pedestal",
+        str(ped_ecsv),
+        "--conditions-package",
+        str(benv.cond_pkg),
+        "--detector",
+        "shentie",
+        "--policy",
+        "field_tbm_4sigma",
+        "--k-sigma",
+        f"{k_sigma:.3f}",
+        "-o",
+        str(th_cond_ecsv),
+        "--daq-th-csv",
+        str(thr_csv),
+    ]
+    if hot_mask_csv is not None and hot_mask_csv.is_file():
+        th_cmd.extend(["--hot-mask", str(hot_mask_csv)])
+    benv.run_cmd(th_cmd, check=True)
     cal_summary: dict[str, Any] = {}
     try:
         cal_summary = json.loads(cal_res.stdout.strip().splitlines()[-1])
@@ -1799,6 +1959,63 @@ def cmd_plot_atlas(out_dir: pathlib.Path, mirror_dir: pathlib.Path | None = None
     return 0
 
 
+def cmd_c4_locked_pedestal_thresholds(benv: BenchEnv, args: argparse.Namespace) -> int:
+    """C4: Build locked pedestal + trigger thresholds with optional QC hot-strip mask overlay."""
+    work_dir = benv.out_dir / "c4_locked_pedestal_thresholds"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    base_p = pathlib.Path(os.path.expanduser(args.baseline_input))
+    mcaps = sorted(base_p.rglob("*.mcap")) if base_p.is_dir() else [base_p]
+    hot_csv = pathlib.Path(os.path.expanduser(args.hot_mask_csv)) if args.hot_mask_csv else None
+    ped_ecsv, thr_csv, cal_summary = calibrate_pedestal_and_thresholds(
+        benv, mcaps, work_dir, k_sigma=args.k_sigma, hot_mask_csv=hot_csv
+    )
+    out = {
+        "ok": True,
+        "stage": "c4-locked-pedestal-thresholds",
+        "pedestal_ecsv": str(ped_ecsv),
+        "daq_threshold_csv": str(thr_csv),
+        "hot_mask_csv": str(hot_csv) if hot_csv else "",
+        "k_sigma": args.k_sigma,
+        "cal_summary": cal_summary,
+    }
+    (work_dir / "c4_summary.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_c5_closure(benv: BenchEnv, args: argparse.Namespace) -> int:
+    """C5: Execute the generalized 3-stage Seed-Calibrate -> Tune -> Polish-Calibrate closure."""
+    work_dir = benv.out_dir / "c5_closure"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    topo = (
+        args.config
+        if args.config
+        else str(benv.bench_dir / "share" / "muon_core" / "topologies" / "T1_standard_muon.toml")
+    )
+    plan = build_three_stage_closure_plan(
+        benv.muon_pipe,
+        topo,
+        os.path.expanduser(args.db),
+        os.path.expanduser(args.cosmic_input),
+        str(work_dir),
+        detector=args.detector,
+        hot_mask_csv=os.path.expanduser(args.hot_mask_csv) if args.hot_mask_csv else None,
+        from_base_survey=bool(args.from_base_survey),
+        neg_control_input=os.path.expanduser(args.neg_control) if args.neg_control else None,
+        valid_from_utc_ns=args.valid_from_utc_ns if args.valid_from_utc_ns >= 0 else None,
+    )
+    if args.dry_run:
+        print(json.dumps(plan, indent=2))
+        return 0
+    benv.run_cmd(plan["stage1_seed_align"], check=True)
+    benv.run_cmd(plan["stage2_tune_and_polish"], check=True)
+    benv.run_cmd(plan["stage3_verify_qc"], check=True)
+    summary = {"ok": True, "stage": "c5-closure", "plan": plan}
+    (work_dir / "c5_closure_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Muon L1.5 Multi-Parameter Detector Commissioning & Factory Fingerprint Tool")
     ap.add_argument("--bench-dir", default=os.environ.get("MUON_BENCH_DIR", os.path.expanduser("~/muon-bench")))
@@ -1833,6 +2050,28 @@ def build_parser() -> argparse.ArgumentParser:
     p3.add_argument("--cosmic-s", type=float, default=180.0)
     p3.add_argument("--alignment", default="")
 
+    p4 = sub.add_parser(
+        "c4-locked-pedestal-thresholds",
+        help="Build locked pedestal & trigger thresholds with optional QC hot-strip mask CSV",
+    )
+    p4.add_argument("--baseline-input", required=True, help="0x0F baseline .mcap file or run dir")
+    p4.add_argument("--k-sigma", type=float, default=3.25)
+    p4.add_argument("--hot-mask-csv", default="", help="Optional hot-strip mask CSV from muon-pipe qc --emit-hot-mask")
+
+    p5 = sub.add_parser(
+        "c5-closure",
+        help="Run generalized 3-stage Seed-Calibrate -> Tune -> Polish-Calibrate acyclic closure",
+    )
+    p5.add_argument("--db", required=True, help="Base conditions SQLite DB (opened read-only)")
+    p5.add_argument("--cosmic-input", required=True, help="Cosmic .mcap/.dat file or run dir")
+    p5.add_argument("--config", default="", help="Optional pipeline topology TOML")
+    p5.add_argument("--detector", default="shentie")
+    p5.add_argument("--hot-mask-csv", default="", help="Optional hot-strip mask CSV")
+    p5.add_argument("--neg-control", default="", help="Optional negative-control capture")
+    p5.add_argument("--from-base-survey", action="store_true")
+    p5.add_argument("--valid-from-utc-ns", type=int, default=-1)
+    p5.add_argument("--dry-run", action="store_true", help="Print 3-stage closure command plan without executing")
+
     pp = sub.add_parser("plot-atlas", help="Render Commissioning & Factory Fingerprint Atlas PNGs")
     pp.add_argument("--mirror-dir", default="")
     return ap
@@ -1855,6 +2094,10 @@ def main() -> int:
         return cmd_c2_hv_fingerprint(benv, args)
     if args.cmd == "c3-hv-plateau":
         return cmd_c3_hv_plateau(benv, args)
+    if args.cmd == "c4-locked-pedestal-thresholds":
+        return cmd_c4_locked_pedestal_thresholds(benv, args)
+    if args.cmd == "c5-closure":
+        return cmd_c5_closure(benv, args)
     return 1
 
 
