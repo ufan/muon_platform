@@ -819,21 +819,30 @@ items:
     severity: P1
     failure_class: conditions_genesis_hv_off_trap
     phase: bench-qual-2026-12-campaign
-    status: open
+    status: resolved
+    resolved_commit: "core:8cf3a20,instrument:1ff7675"
     repos: [core, instrument]
     title: "ConditionsEditor::InitStore seeds genesis gas.operating_state at valid_from_ns=0 with hv_state='off' (mesh=[0,0,0] V), zeroing PlanarAcceptanceModel expected acceptance (angular_tvd_vs_cos2=1.0) whenever an offline query resolves pre-live-commit IOV"
     evidence:
       - core/conditions/src/v3/exposure.cc:151
       - core/conditions/src/v3/editor.cc
+      - core/conditions/src/v3/provider.cc
+      - core/conditions/src/v3/derivations.cc
       - instrument/src/conditions_bridge.cc
       - platform/docs/audits/2026-12-29-shentie4-5day-3way-comparison-and-dedx-study.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-23) + instrument/tests/wave2_qual_remediations_test.cc (instrument.TD-QUAL-23)"
+      verification: "muon verify core instrument"
+      lesson: "Day-0 t=0 genesis seeding (InitStore and EnsureInitGenesis) and synthetic package defaults must seed nominal hv_state='on' at package ref_mesh_hv_v (relative_gain=1.0) while preserving strict 0.0 gain enforcement when hv_state is explicitly 'off' or 'tripped'."
 
   - id: TD-QUAL-24
     severity: P1
     failure_class: offline_mcap_iov_utc_anchoring
     phase: bench-qual-2026-12-campaign
-    status: open
+    status: resolved
+    resolved_commit: "core:8cf3a20"
     repos: [core]
     title: "Offline muon-pipe replay of raw .mcap segments queries ConditionsSlice at FX3 device-relative 8 ns ticks (utc_ns ~ 0) instead of anchoring via MCAP /daq/clock_corr or Message::logTime, and calibrate --out-candidate on raw .dat defaults valid_from_ns to NowUtcNs() ahead of tick-0 frames"
     evidence:
@@ -842,6 +851,11 @@ items:
       - core/cli/src/calib_commands.cc
       - platform/docs/audits/2026-12-29-shentie4-5day-3way-comparison-and-dedx-study.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-24)"
+      verification: "muon verify core + real Golden Run 1 seg_0000.mcap qc sanity check"
+      lesson: "McapFileSource must share one ClockCorrelation.v1 + run_provenance (started_utc_ns/started_mono_ns) extraction helper across Open()/NextBatch() and InitialTimestampUtcNs(), and calibration CLI commands must query conditions at dataset eff_valid_from_ns rather than wall-clock NowUtcNs()."
 
   - id: TD-QUAL-25
     severity: P2
@@ -860,29 +874,46 @@ items:
     severity: P1
     failure_class: realignment_idempotency_overwrite
     phase: bench-qual-2026-12-campaign
-    status: open
+    status: resolved
+    resolved_commit: "core:8cf3a20"
     repos: [core]
     title: "PlanarSpacePointBuilder treats alignment_mode='base_survey_only' identically to 'full_3d' (applying active PlanarEffectiveGeometry alignment), causing standalone muon-pipe align on an already-aligned store/overlay to solve a relative residual delta and overwrite absolute planar.alignment"
     evidence:
       - core/recon/src/planar/planar_space_point_builder.cc:167-169
+      - core/preprocess/src/v3_slice_lookup.hh
       - core/calibration/src/alignment_calibrator.cc:461-561
       - platform/docs/audits/2026-12-30-calibration-closure-and-overnight-run2-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-26)"
+      verification: "muon verify core"
+      lesson: "alignment_mode='base_survey_only' must strictly strip active planar.alignment translations and rotations, while AlignmentCalibrator auto-seeds SE(2)xR_z refinement from active non-zero alignment (with --from-base-survey cold-start override and non-inflating posterior sigmas)."
 
   - id: TD-QUAL-27
     severity: P1
     failure_class: coupled_calibration_dag_inversion
     phase: bench-qual-2026-12-campaign
-    status: open
+    status: resolved
+    resolved_commit: "core:8cf3a20,platform:HEAD"
     repos: [core, platform]
     title: "ChamberResponseTuner writes planar.chamber_response (recording Pass-1 planar.alignment SHA-256 in upstream_conditions) before post-tune alignment polish overwrites planar.alignment, leaving dangling upstream_conditions provenance and un-refreshed LOO pull variance; generalize 3-stage Seed-Calibrate -> Tune -> Polish-Calibrate closure across D1..D4 (including build-thresholds --hot-mask)"
     evidence:
-      - core/calibration/src/chamber_response_tuner.cc:969-1085
-      - core/calibration/src/auto_recalibrator.cc:553-611
+      - core/conditions/src/v3/builtin_codecs.cc
+      - core/conditions/src/v3/editor.cc
+      - core/calibration/src/chamber_response_tuner.cc
+      - core/calibration/src/auto_recalibrator.cc
+      - core/calibration/src/threshold_builder.cc
       - core/cli/src/calib_commands.cc
+      - platform/tools/qual/commission_detector.py
       - platform/docs/adr/ADR-029_calibration_lifecycle_management_certificates_and_cascade_governance.md
       - platform/docs/audits/2026-12-30-calibration-closure-and-overnight-run2-audit.md
     quarantined_checks: []
+    mechanized_as:
+      kind: regression_test
+      target: "core/tests/wave1_qual_remediations_test.cc (core.TD-QUAL-27) + platform/tools/muon/tests/test_commission_detector.py"
+      verification: "muon verify core platform"
+      lesson: "Coupled 3-stage calibration closure must enforce a strictly acyclic provenance DAG (Align(*) committed first using in-memory Response(1), conditional LOO pull variance refresh, Response(*) committed second pinning Align(*) SHA-256) with order-independent atomic patch pre-indexing and CSV hot-mask ingestion."
 
   - id: TD-QUAL-28
     severity: P1
