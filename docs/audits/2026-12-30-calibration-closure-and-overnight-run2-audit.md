@@ -57,8 +57,28 @@ Deployed latest `main` stack (`contracts:b66a0a7`, `backbone:96dc4ba`, `core:8d5
 - **Acquisition Window**: `2026-12-29T23:32:43+08:00` → `2026-12-30T06:32:49+08:00` (**`7.002 h`**)
 - **Sealed Locations (`0444` files / `0555` dirs, `64/64` SHA-256 verified, `58/58` `.mcap` headers & footers verified, `375.82 MiB`)**:
   - Bench host: `shentie-device-4:/home/muon/muon-bench/data/longrun_20261229_run2_overnight/`
-  - Workstation mirror: `testdata/scratch/golden_shentie4_20261229_run2_7h/longrun_20261229_run2_overnight/` (preserved alongside Daytime `7.041 h` Golden Run 1 `testdata/scratch/golden_shentie4_20261229_run1_7h/longrun_20261229_opt/`)
+  - `ADR-011` testdata catalog (`muon testdata path shentie4-golden-soak@v2`): **`shentie4-golden-soak@v2`** (`run2_7h_20261229_overnight/` alongside Daytime `7.041 h` Golden Run 1 `run1_7h_20261229_day/` and `legacy_5day_20261224_29_stratified/`; supersedes pre-seal `@v1` which was retired)
 - **Online Physics & Readout Totals**: `438,689` valid frames (`0` CRC errors, `0` framing errors, `0` dropped frames across the first `6h 59m`), `145,970` events, **`113,503` tight 3D tracks**, `Muon::Qc = SCIENCE_READY (12/12 PASS)`.
+
+### 2.1 Daytime Golden Run 1 vs. Overnight Golden Run 2 Controlled Comparison
+
+Both `7`-hour sealed baselines ran on `shentie-device-4` at the identical `L1.5`-locked working point (`HV* = 875 / 880 / 865 / 975 V`, `ADAS1128 F* = 30`, `155.95 fC` rail, `field_relative`, `trigger_layers = 3`, `fired_strips = 2`, `k_sigma* = 3.25`, `Gas = 15.00 sccm` continuous, flat horizontal pose) and were evaluated with matched `29`-segment offline `MuonCore v3` (`muon-pipe qc`, `LIVE_ONLINE` + `gas.operating_state` override) and `TelemHistorian` 1-minute rollups:
+
+| Metric / Observable | Daytime Golden Run 1 (`run1_7h_20261229_day`) | Overnight Golden Run 2 (`run2_7h_20261229_overnight`) | Delta / Stability Assessment |
+|---|---|---|---|
+| **Acquisition Window & Exposure** | `2026-12-29 14:52:45–21:55:12 +08:00` (`7.041 h` / `422.5 min`) | `2026-12-29 23:32:43–12-30 06:32:49 +08:00` (`7.002 h` / `420.1 min`) | Matched `7 h` day/night pair (`14.04 h` combined) |
+| **Software Stack & Stop Mode** | Pre-Wave-1/2 `L1.5` build; manual graceful stop | Post-merge `main` (`core:8d5b143`, `daq:0da1e54`, `instrument:edbbe74`); clean `SafetySupervisor` seal on `06:32` `apt-daily-upgrade` `required_hv_stale` (`TD-QUAL-28`) | Gas (`15.00 sccm`) preserved uninterrupted (`TD-QUAL-22`) |
+| **Sealed Archive (`ADR-011` `@v2`)** | `62/62` SHA-256 verified (`369.71 MiB`, `29` raw + `29` track `.mcap`) | `64/64` SHA-256 verified (`375.82 MiB`, `29` raw + `29` track `.mcap` + `DEPLOYMENT.json` + `instrument_journal_run2_snapshot.db`) | `100%` header/footer & SHA-256 verified |
+| **USB Readout & Online Bus Shedding** | `445,867` frames, `1` CRC err (`2.2e-6`), `0` raw loss; `1` transient live-bus shed at `t=+5.73 h` (`1,606` frames / `0.36%`, `TD-QUAL-25`) | `438,689` frames, **`0` CRC err**, `0` raw loss; **`0` shed across first `6 h 59 m` (`419/420` min)**, `2,799` frames (`0.64%`) only during `06:32` host stall | Zero CRC errors & zero steady-state live-bus shedding |
+| **Events & Tight 3D Tracks (`Online / Offline`)** | `148,478 / 148,537` ev (`5.86 Hz`) → `115,717 / 115,708` tracks (`273.9 / min`, `99.992%` parity; `96.22%` 6p) | `145,970 / 146,118` ev (`5.80 Hz`) → `113,503 / 113,381` tracks (`270.2 / 269.9 / min`, `99.89%` parity; `96.09%` 6p) | `-1.0%` event rate / `-1.5%` track rate (barometric/thermal modulation), `> 99.89%` online/offline parity |
+| **Hardware Trigger Purity (`Offline / Online`)** | `77.90% / 77.94%` | `77.60% / 77.76%` | Stable within `-0.30 pp` |
+| **2D Intrinsic Efficiency (`Ch0 / Ch1 / Ch2`)** | `96.77% / 95.88% / 96.91%` (1D: `98.84%–99.25%`) | `96.96% / 96.21% / 96.52%` (1D: `99.01%–99.22%`) | Reproducible within `±0.39 pp` across all 3 chambers |
+| **Layer Residual Means & Pull `MAD σ`** | `\|<res>\| <= 4.50 μm`, `pull_sigma = 0.914–0.938` | `\|<res>\| <= 5.57 μm`, `pull_sigma = 0.931–0.949` | `< 1.5 μm` mechanical stability despite `-2.72 °C` cooling |
+| **3D Track `RMSE` (`p50 / p90`) & `χ²_med`** | `0.307 / 0.550 mm`, `chi2_med = 1.151` | `0.311 / 0.558 mm`, `chi2_med = 1.179` | Spatial resolution invariant within `+4..8 μm` |
+| **Zenith `θ_p50`, `cos²θ TVD` & Attitude** | `25.83°`, `TVD = 0.0649` (seg mean; `0.0627` full), pitch `+0.801°`, roll `-1.070°` | `25.81°`, `TVD = 0.0659` (seg mean), pitch `+0.793°`, roll `-1.065°` | `< 0.01°` pose drift, identical flat-sky zenith shape |
+| **On-Track 2D Charge `MPV` & `0x0000` Clip** | `27.87 fC` (seg mean), `2.31%` on-track clip | `27.76 fC` (seg mean), `2.34%` on-track clip | `-0.4%` gain invariance over `14 h` |
+| **Thermal & HV Slow-Control Telemetry** | Ext `18.82 °C` / Box `29.81 °C` (`13.25%` RH, dew `-1.32 °C`); HV `879.9/886.4/870.5/982.8 V`, `I = 2.13/2.68/2.23/-1.45 nA` (`0` trips) | Ext `15.72 °C` / Box `27.09 °C` (`14.13%` RH, dew `-2.58 °C`); HV `880.0/886.5/870.6/982.8 V`, `I = 2.19/2.64/2.18/-1.70 nA` (`0` trips) | `-3.10 °C` ambient / `-2.72 °C` box cooling; `0` physical HV trips in `14.04 h` |
+| **`Muon::Qc` Automated Verdict** | **`SCIENCE_READY`** (`13/13 PASS` on `28/28` full segs; `seg_0028` partial `INCONCLUSIVE_LOW_STATS`) | **`SCIENCE_READY`** (`13/13 PASS` on `28/28` full segs offline; `12/12 PASS` online; `seg_0028` `6 s` partial `INCONCLUSIVE_LOW_STATS`) | Full day/night qualification closure |
 
 ---
 
