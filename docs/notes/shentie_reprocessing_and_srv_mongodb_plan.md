@@ -67,7 +67,7 @@ To eliminate swap thrashing and prevent OOM kills when reprocessing runs concurr
 | Role | Linux Identity | Privileges & Boundaries |
 |---|---|---|
 | **Data & Reprocessing Manager** | `muon` (`uid=1001`, primary `muon`, added to `muon-user`, **zero `sudo`/docker**) | Owns `/data/muon/{shentie, testdata/golden}` and `/srv/muon-data/{app, etc, conditions, ledger, blobs, logs}`. Runs `muon-reproc` systemd units (`UMask=0027`). Passwordless SSH via `jw-srv-muon`. Blast-radius contained from OS, `/data/mongodb`, and KVM VMs. |
-| **Read-Only Consumers** | `muon-user` (`gid=1004`: `yong`, `wyb`) | **`yong` stays strictly in `muon-user`** (no `muon` group membership needed). Zero-copy read access to `/data/muon/*` (`2755` / `D555,F444`) and `/srv/muon-data/{etc, conditions, ledger, blobs, logs}` (`2750`); read-execute access to pinned `muon-pipe` under `/srv/muon-data/app/`. Optional per-user scratch `/srv/muon-data/workspaces/<user>/` (`0750 <user>:muon-user`). |
+| **Read-Only Consumers** | `muon-user` (`gid=1004`: `yong`, `wyb`) | **`yong` stays strictly in `muon-user`** (no `muon` group membership needed). Zero-copy read access to `/data/muon/*` (`2755` / `D555,F444`) and `/srv/muon-data/{etc, conditions, ledger, blobs, logs}` (`2750`; `/srv/muon-data` root itself is `2751` traverse-only so `User=mongodb` can enter `mongodb/` without listing sibling dirs); read-execute access to pinned `muon-pipe` under `/srv/muon-data/app/`. Optional per-user scratch `/srv/muon-data/workspaces/<user>/` (`0750 <user>:muon-user`). |
 | **Database Engine** | `mongodb` (`uid=117`) | Exclusive owner of `/srv/muon-data/mongodb/` (`0750 mongodb:mongodb`) and `/var/log/mongodb-muon-data/`. Neither `muon` nor `yong` touches WiredTiger files directly. |
 
 *(Rejected alternatives: using `yong` conflates `sudo`/`docker` sysadmin powers with batch pipelines; creating a new `muon-reproc` UID splits ownership with `/data/muon` (`muon`) and requires fragile cross-UID POSIX ACLs.)*
@@ -221,8 +221,9 @@ sudo bash -euo pipefail <<'EOS'
 usermod -aG muon-user muon
 install -d -o muon -g muon-user -m 2755 /data/muon/testdata /data/muon/testdata/golden
 
+# `/srv/muon-data` root uses `2751` (traverse-only for `User=mongodb`; others cannot list contents)
+install -d -o muon -g muon-user -m 2751 /srv/muon-data
 install -d -o muon -g muon-user -m 2750 \
-  /srv/muon-data \
   /srv/muon-data/app /srv/muon-data/app/releases \
   /srv/muon-data/etc /srv/muon-data/conditions /srv/muon-data/ledger \
   /srv/muon-data/blobs /srv/muon-data/blobs/ephemeral \
@@ -231,6 +232,8 @@ install -d -o muon -g muon-user -m 2750 \
   /srv/muon-data/logs /srv/muon-data/workspaces
 install -d -o yong -g muon-user -m 0750 /srv/muon-data/workspaces/yong
 install -d -o mongodb -g mongodb -m 0750 /srv/muon-data/mongodb /var/log/mongodb-muon-data
+chmod g-s /srv/muon-data/mongodb /var/log/mongodb-muon-data
+chmod 0750 /srv/muon-data/mongodb /var/log/mongodb-muon-data
 install -d -o muon -g muon -m 0700 /home/muon/.config/muon-reproc
 
 # 2. Prevent sequential raw reads from evicting VM/DB memory into swap
@@ -317,45 +320,26 @@ EOF
 systemctl daemon-reload
 systemctl enable --now mongod-muon-data.service
 
-# Wait for :27018 readiness
+# Wait for :27018 readiness (fail fast before touching RBAC or credential files)
+ok=0
 for i in $(seq 1 30); do
   if mongosh --quiet --host 127.0.0.1 --port 27018 --eval 'db.adminCommand({ping:1}).ok' 2>/dev/null | grep -q 1; then
+    ok=1
     break
   fi
   sleep 1
 done
+if [[ "$ok" -ne 1 ]]; then
+  echo "ERROR: mongod-muon-data failed to become ready on :27018" >&2
+  tail -n 30 /var/log/mongodb-muon-data/mongod.log >&2 || true
+  exit 1
+fi
 
-# 6. Idempotent RBAC & credential file generation (URL-safe hex passwords; never on argv)
+# 6. Idempotent RBAC & credential file generation (write env files only AFTER mongosh succeeds)
 if [[ ! -f /root/.muon-data-admin.env ]]; then
   ADMIN_PW="$(openssl rand -hex 24)"
   INGEST_PW="$(openssl rand -hex 24)"
   READER_PW="$(openssl rand -hex 24)"
-
-  umask 077
-  cat >/root/.muon-data-admin.env <<EOF
-MUON_MONGO_V3_ADMIN_USER=muon_admin
-MUON_MONGO_V3_ADMIN_PASSWORD=${ADMIN_PW}
-MUON_MONGO_V3_ADMIN_URI=mongodb://muon_admin:${ADMIN_PW}@127.0.0.1:27018/admin?authSource=admin
-EOF
-  chown root:root /root/.muon-data-admin.env
-  chmod 0600 /root/.muon-data-admin.env
-
-  cat >/home/muon/.config/muon-reproc/credentials.env <<EOF
-MUON_MONGO_V3_INGEST_USER=muon_ingestor
-MUON_MONGO_V3_INGEST_PASSWORD=${INGEST_PW}
-MUON_MONGO_V3_INGEST_URI=mongodb://muon_ingestor:${INGEST_PW}@127.0.0.1:27018/shentie?authSource=admin
-EOF
-  chown muon:muon /home/muon/.config/muon-reproc/credentials.env
-  chmod 0600 /home/muon/.config/muon-reproc/credentials.env
-
-  cat >/srv/muon-data/etc/reader.env <<EOF
-# Read-only MongoDB :27018 credentials for muon-user group (replace 127.0.0.1 with server LAN/DNS host for remote clients)
-MUON_MONGO_V3_READER_USER=muon_reader
-MUON_MONGO_V3_READER_PASSWORD=${READER_PW}
-MUON_BENCH_MONGO_V3_URI=mongodb://muon_reader:${READER_PW}@127.0.0.1:27018/shentie?authSource=admin
-EOF
-  chown muon:muon-user /srv/muon-data/etc/reader.env
-  chmod 0640 /srv/muon-data/etc/reader.env
 
   export ADMIN_PW INGEST_PW READER_PW
   mongosh --quiet --host 127.0.0.1 --port 27018 admin <<'JS'
@@ -395,8 +379,37 @@ db.createUser({
   ]
 });
 JS
+  mongosh --quiet --host 127.0.0.1 --port 27018 admin --eval 'assert(db.auth("muon_ingestor", process.env.INGEST_PW) === 1); print("INGEST_AUTH_OK");'
+  mongosh --quiet --host 127.0.0.1 --port 27018 admin --eval 'assert(db.auth("muon_reader", process.env.READER_PW) === 1); print("READER_AUTH_OK");'
+
+  umask 077
+  cat >/root/.muon-data-admin.env <<EOF
+MUON_MONGO_V3_ADMIN_USER=muon_admin
+MUON_MONGO_V3_ADMIN_PASSWORD=${ADMIN_PW}
+MUON_MONGO_V3_ADMIN_URI=mongodb://muon_admin:${ADMIN_PW}@127.0.0.1:27018/admin?authSource=admin
+EOF
+  chown root:root /root/.muon-data-admin.env
+  chmod 0600 /root/.muon-data-admin.env
+
+  cat >/home/muon/.config/muon-reproc/credentials.env <<EOF
+MUON_MONGO_V3_INGEST_USER=muon_ingestor
+MUON_MONGO_V3_INGEST_PASSWORD=${INGEST_PW}
+MUON_MONGO_V3_INGEST_URI=mongodb://muon_ingestor:${INGEST_PW}@127.0.0.1:27018/shentie?authSource=admin
+EOF
+  chown muon:muon /home/muon/.config/muon-reproc/credentials.env
+  chmod 0600 /home/muon/.config/muon-reproc/credentials.env
+
+  cat >/srv/muon-data/etc/reader.env <<EOF
+# Read-only MongoDB :27018 credentials for muon-user group (replace 127.0.0.1 with server LAN/DNS host for remote clients)
+MUON_MONGO_V3_READER_USER=muon_reader
+MUON_MONGO_V3_READER_PASSWORD=${READER_PW}
+MUON_BENCH_MONGO_V3_URI=mongodb://muon_reader:${READER_PW}@127.0.0.1:27018/shentie?authSource=admin
+EOF
+  chown muon:muon-user /srv/muon-data/etc/reader.env
+  chmod 0640 /srv/muon-data/etc/reader.env
+
   unset ADMIN_PW INGEST_PW READER_PW
-  echo "RBAC bootstrapped and credential files created (0600/0640)."
+  echo "RBAC bootstrapped, auth verified, and credential files created (0600/0640)."
 else
   echo "Skipping RBAC bootstrap: /root/.muon-data-admin.env already exists."
 fi
