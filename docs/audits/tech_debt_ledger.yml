@@ -855,3 +855,48 @@ items:
       - instrument/online_pipe/src/online_pipe_app.cc
       - platform/docs/audits/2026-12-29-shentie4-5day-3way-comparison-and-dedx-study.md
     quarantined_checks: []
+
+  - id: TD-QUAL-26
+    severity: P1
+    failure_class: realignment_idempotency_overwrite
+    phase: bench-qual-2026-12-campaign
+    status: open
+    repos: [core]
+    title: "PlanarSpacePointBuilder treats alignment_mode='base_survey_only' identically to 'full_3d' (applying active PlanarEffectiveGeometry alignment), causing standalone muon-pipe align on an already-aligned store/overlay to solve a relative residual delta and overwrite absolute planar.alignment"
+    evidence:
+      - core/recon/src/planar/planar_space_point_builder.cc:167-169
+      - core/calibration/src/alignment_calibrator.cc:461-561
+      - platform/docs/audits/2026-12-30-calibration-closure-and-overnight-run2-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-27
+    severity: P1
+    failure_class: coupled_calibration_dag_inversion
+    phase: bench-qual-2026-12-campaign
+    status: open
+    repos: [core, platform]
+    title: "ChamberResponseTuner writes planar.chamber_response (recording Pass-1 planar.alignment SHA-256 in upstream_conditions) before post-tune alignment polish overwrites planar.alignment, leaving dangling upstream_conditions provenance and un-refreshed LOO pull variance; generalize 3-stage Seed-Calibrate -> Tune -> Polish-Calibrate closure across D1..D4 (including build-thresholds --hot-mask)"
+    evidence:
+      - core/calibration/src/chamber_response_tuner.cc:969-1085
+      - core/calibration/src/auto_recalibrator.cc:553-611
+      - core/cli/src/calib_commands.cc
+      - platform/docs/adr/ADR-029_calibration_lifecycle_management_certificates_and_cascade_governance.md
+      - platform/docs/audits/2026-12-30-calibration-closure-and-overnight-run2-audit.md
+    quarantined_checks: []
+
+  - id: TD-QUAL-28
+    severity: P1
+    failure_class: slowctrl_single_thread_staleness_interlock
+    phase: bench-qual-2026-12-campaign
+    status: open
+    repos: [instrument, platform]
+    title: "StationHost::TickAll ticks all 8 slow-control domains and SQLite telem_historian serially on one thread (with blocking PollRemoteLocalEnv RPC inside HV TickOnce), allowing a 2.48s OS I/O burst (apt-daily-upgrade.service at 06:32:47) to trip zero-debounce 7.0s required_hv_stale(observed_time_out_of_range) SAFETY_STATE_INTERLOCKED; isolate per-physical-bus workers + async historian, track monotonic sample age, and split two-stage stale_warn_s (10s) -> stale_interlock_s (30s)"
+    evidence:
+      - instrument/src/station_host.cc:758-770
+      - instrument/domains/src/backbone_domain_server.cc:367-399
+      - instrument/src/station_core_host.cc:856-889
+      - instrument/src/safety_supervisor_service.cc:117-125
+      - instrument/config/shentie_device_4/station_topology.toml:12-13
+      - platform/tools/muon/src/muon_cli/bench.py
+      - platform/docs/audits/2026-12-30-calibration-closure-and-overnight-run2-audit.md
+    quarantined_checks: []
